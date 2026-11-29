@@ -58,7 +58,7 @@ A minor test-environment issue (an old Rust toolchain that could not build the n
 
 ## 4. Phase 3: Operating system and first network configuration
 
-A planned fresh installation turned out to be unnecessary: the server (a Lenovo ThinkCentre, hostname thinkcentre720q) already ran Ubuntu 26.04.1 LTS, the current long-term release.
+A planned fresh installation turned out to be unnecessary: the server (a Lenovo ThinkCentre, hostname thinkcentre720q) already ran Ubuntu 26.04.1 LTS, the current long-term release. (Since 28.11.2026 the gateway runs on an HP EliteDesk 800 G6 Mini instead, see §18.)
 
 **Hiccup: no USB stick for installation.** The standard route (bootable USB stick) was not possible. Alternatives were evaluated: other USB storage, the server's remote management, network boot, moving the disk to another machine, and booting the installer ISO directly from the existing disk via GRUB. The GRUB route was prepared in detail, including the main risk: the installer wipes the disk that holds the ISO, which the `toram` boot option is meant to avoid by copying the installer into RAM.
 
@@ -605,3 +605,23 @@ On 23.10 the gateway was prepared for the live runs from 25.10 ([Deployment.md �
 
 `dhcp4: true` remains. Reason: the static route would also have applied on the new WiFi, where `172.20.10.1` does not exist, so the gateway would have had no internet there. Applied by Thierry with `netplan try` (automatic rollback), backup in `/root/netplan-backup-*.yaml`. Check: the gateway got 172.20.10.3 from the hotspot, default route via DHCP, internet, Tailscale and all services up. **SSH to 172.20.10.10 no longer works; use Tailscale (`kathy@can-my-network-gw`).** dnsmasq forwards to 9.9.9.9/1.1.1.1 and the firewall refers to the interface `wlp2s0`, so neither depends on the uplink network. A wired uplink (`enp1s0f0`) would need nftables changes, because NAT and forwarding only use `wlp2s0`.
 
+
+## 18. Addendum (28.–29.11.2026): new gateway hardware, HP EliteDesk 800 G6 Mini
+
+**Why.** The ThinkCentre M720q has 8 GB RAM. Capture, ingest, the UniFi controller, the traffic runner and the portal already used most of it (§17), and the portal's local model, the Streamlit app, the evaluation and the synthesizer were still running on laptops. The HP EliteDesk 800 G6 Mini (32 GB RAM) takes over all of it, so every computation runs on the gateway.
+
+**What changed.** Since 28.11.2026, about 18:00, the HP is the gateway. The architecture of §13 is unchanged: same networks (`eno1` 10.42.0.1/24 to the access point, `br-sim`, `br-peer`), same tapcap, tapfeed and tapingest units, same nftables and dnsmasq configuration. The differences:
+
+| | ThinkCentre (until 28.11.) | HP (since 28.11.) |
+| --- | --- | --- |
+| Host name | `thinkcentre720q` | `cmn-gateway` |
+| Tailscale | `can-my-network-gw` / `minipc`, 100.124.37.62 | `cmn-gateway`, 100.76.162.44 |
+| Uplink | WiFi `wlp2s0` | WiFi `wlp0s20f3` (only `define WAN` in nftables differs) |
+| RAM | 8 GB | 32 GB |
+| Portal link | `https://minipc.<tailnet>` | `https://cmn-gateway.tail24b64c.ts.net` |
+
+**How it was moved.** Ubuntu Server 26.04 was installed fresh, the configuration was copied from the ThinkCentre, and tapcap was rebuilt from its source. The data went over the home WiFi with `rsync`: 7 GB of home pcaps, 288 GB of simulation pcaps, Parquet, the ingest state, runner sessions and portal data. That took about 20 h at about 4 MB/s. The UniFi console password was unknown, so the controller was rebuilt from the automatic backup of 31.10. The access point came back without re-adoption. At the switch-over, only the access point's cable was moved from the ThinkCentre's `eno1` to the HP's `eno1`. The full plan, the switch-over steps and the problems are in `GatewayMigration.md`.
+
+**Since then.** Karla's own iPhone is recorded on the study WiFi (`gw_karla_a`). On 29.11. a fourth capture interface was added: `wg0`, the WireGuard VPN for mobile data (`tapcap@wg0`, 10.42.2.0/24, see `MobileDataVPN.md`). The ThinkCentre is idle, with capture, ingest, runner devices and portal stopped. It is kept as a fallback for about two weeks and then wiped.
+
+**Deploys.** `frontend/deploy/_common.sh` now points to the HP (`GW_HOST` 100.76.162.44, host alias `cmn-gateway`). SSH commands in §14 and §17 that use `can-my-network-gw` refer to the old box.
