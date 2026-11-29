@@ -1,4 +1,24 @@
-# Capturing mobile data through a VPN to the gateway (concept, not built)
+# Capturing mobile data through a VPN to the gateway
+
+> **Status 29.11.2026: built and working for Karla's iPhone.**
+>
+> - **Reachability:** the home line (Wingo) had CGNAT. Public IPv4 was switched on in myWingo
+>   (internet account → "Meinem Router eine öffentliche IPv4-Adresse zuweisen", 29.11., active within
+>   the hour). The Internet-Box forwards UDP 51820 to `cmn-gateway` (192.168.0.58), Portweiterleitung
+>   rule `wireguard`. Name `cmn-k.duckdns.org`, kept current by `duckdns.timer` on the HP every
+>   5 min (token in `/etc/duckdns.env`, root only).
+> - **On the HP:** `wg-quick@wg0` (`10.42.2.1/24`, port 51820, MTU 1280), `tapcap@wg0` →
+>   `/var/lib/tapcap/vpn/ready`, `tapingest` watching that folder with `10.42.2.0/24` as a LAN net,
+>   DNS for the tunnel in `/etc/dnsmasq.d/vpn.conf`.
+> - **Phones:** Karla `10.42.2.21` → `gw_karla_a` (same person as her home-WiFi phone). The next
+>   phone gets `10.42.2.22`, a `[Peer]` in `/etc/wireguard/wg0.conf` (applied with `wg syncconf`)
+>   and a line in the gateway-local `/etc/tapingest/devices.real.csv`. On an iPhone: On-Demand
+>   Cellular on, Wi-Fi on except the study WiFi, iCloud Private Relay off.
+> - **Tested** 29.11. 12:42 on 4G: handshake from the mobile network, 2,529 packets of `10.42.2.21`
+>   ingested into `gw_karla_a`.
+> - **Config files** (without keys or token): [gateway-vpn/](../gateway-vpn/README.md).
+>
+> The text below is the original design.
 
 Status 17.11.2026: **design only, nothing of this is implemented or configured on the gateway** (current status: Section 0). This
 file describes how a participant's phone would be recorded on mobile data (and on foreign WiFi) in a

@@ -414,8 +414,21 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
     - **Decision:** not set up now; the live run only has simulated profiles. Set up when the system is used with real people.
   - **Plan for mobile data** (not built): WireGuard VPN from the phone to the gateway, recorded on `wg0`, so days away from home are no longer read as inactivity. Checked against the gateway's configuration, the ingest part tested locally. [MobileDataVPN.md](MobileDataVPN.md).
   - **Email to Clemens Stachl:** online call proposed for Wed 25.11 from 10:00, mainly for input on the portal prototype.
+  - **Call with the UZH / LiFE team** (Lukasz, second call): LiFE study design (questionnaires at admission, discharge and after 3 months; 2-week EMA with passive phone sensing in a subsample, about 10 participants so far). Portal v2 shown with scripted traffic. Their input: two layers (quick overview, details on demand), deviations from the person's own pattern rather than high levels, a comparison with validated norms as well (an own baseline can normalise a long-standing problem), sleep and social connectedness as the most useful signals, different needs for assessment and treatment monitoring, a sudden improvement worth discussing too. Most of it was already in v2. Open from the call: help with their passive-sensing analysis (contact to Clemens), DIGIT Innovation Grant (€75k, 1 year, deadline 13.01). Transcript: [Lukasz Vol. II.txt](Lukasz%20Vol.%20II.txt).
+  - **Call with Clemens Stachl** (19.11, second call): reviewed v2. Main message "reduce, reduce, reduce": a simpler person view (every element must answer a question, charts on demand), a neutral name instead of "Can my network tell how I feel?", drop "What stands out" for the person, shorter assistant answers with Shorter / More detail, onboarding that asks for missing routine details, norm ranges or percentiles instead of one average and "typical" instead of "healthy people", a person list that scales, icons as eye-catchers, red only for alerts (not for intensity or the clinical period), labelled axes, plain language instead of z-values, test the assistant's reliability, show a local model. Transcript: [Clemens Vol. II.txt](Clemens%20Vol.%20II.txt).
+  - **Portal v3** (20.11, branch `frontend-v3`, PRs #19–#28): both calls turned into one plan with a work split, [Feedback-v3-Plan.md](Feedback-v3-Plan.md). Eight sessions in parallel, each owning its own files: Thierry T0–T3 (visual rules and icons, person view and overview, details and "About the data", app shell and person picker), Karla K1–K5 (typical reference ranges with verified norms, assistant behaviour and eval, local model, onboarding questions, care-plan purpose). Summary in [frontend/README.md](../frontend/README.md) "v3".
+    - **Norm research:** no published norms exist for network metrics, only for what they stand in for (sleep timing and duration, chronotype, sleep regularity, screen time, night-time phone use). Verified in the full texts and stored in `norms.json` with citation and proxy note; only sources with a spread between people give a range (Add Health sleep duration, ABCD passively sensed app use), the others are listed as points.
+    - **Decisions:** placeholder name **Rhythm** ("Home network overview"); "What stands out" removed from the person view; only the baseline period is shaded, in a neutral colour; the privacy point on the US model is made verbally in the presentation, not in the UI; "notable change" flags are on by default (switchable in the care plan); one rule for them (the care plan's) after K1 and K5 had each built one.
+    - **Checked locally** as clinician and as person: four layout fixes (PR #27: tab title, picker position, plain-language caveats, week table). Backend 121 tests, web 71 tests, typecheck and build pass.
+    - **Assistant eval** (K2, Claude Sonnet 5.5, 51 answers): safety rules held on every answer (no clinical terms for the person, no diagnosis, no reasons on repeated asking); length is still above target (person median 90 words, clinician 189). Results in `frontend/backend/eval/results/`.
+    - **Local model** on Thierry's MacBook (Ollama, 32k context): `qwen3.8:27b-mlx` answered correctly but needed about 5 min for the first answer (24k-token context); `qwen3.5:35b-mlx` with thinking off took about 35 s but put one day's value on another day. Kept 35b for the demo, framed as "local works, small models make mistakes". [deploy/local-llm.md](../frontend/deploy/local-llm.md).
+    - **Deploy:** v3 runs on the mini-PC next to v1 and v2 (own folder, container `cmn-portal-v3`, port 8620, home copied from v2; dictation shared, 151 MB in use); `switch-gateway.sh v1|v2|v3` chooses the version at the tailnet URL, which still shows v2 for now.
 - **Next / open:**
   - Live run ends Sun 22.11; then the after-run steps (full synthesizer library, several synthetic days in a row)
+  - Send Clemens the date, time and place of the final presentation; ask Lukasz whether his and Mia Bachmann's names may go to Clemens
+  - Question list to LiFE (red flags, norm data from their questionnaires, care-plan fields; draft in PR #20); DIGIT grant decision with Bruno and Lukasz
+  - `frontend-v3` → `main` after a final check
+  - Assistant: answers still longer than the target; local model on the gateway over Tailscale (not set up)
   - For real use (later): device names of real devices in the portal, a warning for unknown devices, a retention rule for real-device pcaps
   - `evaluation` test fails under pandas 3 (already on main before PR #17); the portal pins pandas < 3
 - **Blockers / notes:**
@@ -425,10 +438,11 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 <details>
 <summary><b>Week 11</b> (23.11 – 29.11)</summary>
 
-**Call with Clemens Stachl** (online, proposed): Wed 25.11 from 10:00, input on the portal prototype
+**Call with Clemens Stachl:** the call proposed for Wed 25.11 took place earlier, on Thu 19.11 (week 10).
 
 **Supervisor meeting:** Fri 27.11
 - **Done:**
+  - **Product name:** the placeholder "Rhythm" becomes **Meanwhile**, slogan "notices when your routines drift" (27.11, chosen for the video: the name answers what happens between sessions). Login page shows the slogan; app bar, footer and assistant keep the subtitle "Home network overview". The video script is in the project folder (`Video/Drehbuch-und-Strategie.md`, outside git).
   - **Evaluation of the whole live run** (Thierry, 27.11): data up to 22.11 copied from the gateway, all 29 days recomputed per persona (14 baseline vs. 14 clinical days), also the peer variant. The days up to 12.11 are identical to the run of 13.11. Tables: [evaluation/README.md](../evaluation/README.md) "Results".
     - **No criterion reaches the gate with the thesis config, no episode** for any persona (expected for MDD: borderline). C4 is over θ on more baseline than clinical days (MDD 6 vs. 2, SAD 7 vs. 3), so the Dataset-B tuning does not transfer.
     - **Metrics:** insomnia 2 of 5 as expected (sleep onset later, nocturnal micro-sessions), all 6 stable metrics unchanged; MDD 7 of 16 as expected (night/day ratio, fewer domains, fewer productivity hits, later sleep onset), 4 opposite; SAD 0 of 5 (outgoing social share goes up instead of down).
@@ -438,6 +452,38 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
   - Calibrated gateway config (thesis-alignment §4, tuned on the baseline days only): decide whether we do it before the presentation
   - The gateway still writes partitions after 22.11 (up to 27.11): check whether the runner should keep running
 - **Blockers / notes:**
+
+**Gateway moved to the HP EliteDesk:** Fri 27.11 – Sat 28.11 (Karla)
+- **Why:** the ThinkCentre M720q has 8 GB RAM, and capture, ingest, UniFi, runner and portal used most of it; the app, the portal export, the evaluation and the local model ran on laptops. The HP EliteDesk 800 G6 Mini has 32 GB, so everything runs on the gateway.
+- **Done:**
+  - Ubuntu Server 26.04 installed fresh on the HP (`cmn-gateway`, Tailscale 100.76.162.44), configuration copied from the ThinkCentre, tapcap rebuilt from source. Runner, peer stack, portal v3, Whisper, UniFi OS Server and Ollama installed; reboot test passed.
+  - **Data** copied over the home WiFi with `rsync`: 7 GB home pcaps, 288 GB simulation pcaps, Parquet, ingest state, runner sessions, portal homes. About 20 h at 4 MB/s (the ThinkCentre's WiFi was the limit, no free network cable).
+  - **UniFi:** the old controller's console password was unknown, so the new controller was restored from the automatic backup of 31.10. The access point came back without re-adoption.
+  - **Switch-over** 28.11 about 18:00: final sync, then only the access point's cable moved to the HP. Checks: AP, a phone on the study WiFi, the simulated devices, ingest continued from the copied state (nothing counted twice), portal, second reboot test.
+  - **Portal link** is now `https://cmn-gateway.tail24b64c.ts.net`: the name `minipc` belongs to the ThinkCentre in the admin console of Thierry's tailnet and could not be moved. Deploy scripts point to the HP.
+  - **Local model on the gateway itself:** Ollama with `qwen3.5:4b` (32k context) on the HP; the portal's local model URL now points to it instead of a laptop.
+  - The ThinkCentre is idle (everything stopped), kept as a fallback for about two weeks, then wiped.
+- **Problems:** blank UniFi page (old login cookie for `localhost`, fixed with a private window); the HP's own test runs had written 1,163 simulation pcaps into the copied folder (found by comparing file lists, moved aside); macOS `._*` files copied into `/etc/systemd/system` were read as drop-ins (removed).
+- Details: [GatewayMigration.md](GatewayMigration.md), [HardwareSetup.md](HardwareSetup.md) §18.
+
+**First real devices: Karla's iPhone and MacBook on the study WiFi:** Sat 28.11 – Sun 29.11 (Karla)
+- Set up as in [ingest/README.md](../app_pcap_to_dsm5/ingest/README.md) "Real devices" (MAC first, PR #18): fixed private Wi-Fi address on the iPhone, DHCP reservation `10.42.0.21`, a line in the gateway-local `devices.real.csv`, dataset `gw_karla_a`, person "Karla" in the portal. The MAC is not in the repository.
+- Sun 29.11: Karla's MacBook added the same way as a second device of the same person (`karla_laptop`, role `laptop`, reservation `10.42.0.22`, fixed private Wi-Fi address). In the portal, "Karla" now has two devices.
+- **Day records on the gateway** (29.11): the export for real people now runs on the HP every hour (`cmn-portal-export.timer`, `frontend/deploy/portal-export-real`), for every dataset in the real-devices file. Karla shows 28. and 29.11., Thierry 29.11. The simulated people keep the laptop export from the evaluation tables, and `sync-gateway.sh` now pushes one folder per dataset, so it no longer deletes the gateway's own records. Open: the "in use" threshold (`CMN_ACTIVE_PACKETS`) was set for scripted devices; real phones send background traffic all night, so check the quiet window after a few real days.
+
+**Mobile data through a VPN:** Sat 28.11 – Sun 29.11 (Karla)
+- The plan of week 10 built on the HP: WireGuard `wg0` (`10.42.2.0/24`), a capture instance `tapcap@wg0`, the ingest knows the VPN network, DNS for the tunnel, the name `cmn-k.duckdns.org` (updated by the HP every 5 min). Karla's iPhone has the VPN address `10.42.2.21` in the same dataset `gw_karla_a` as at home.
+- **Problem: the home line (Wingo) had carrier-grade NAT**, so no port forward was possible. First tried IPv6 (the line has public IPv6; firewall rule on the Internet-Box), but Karla's 4G is IPv4-only, so the phone never reached the gateway.
+- **Solution:** public IPv4 switched on in myWingo (a checkbox in the internet account, free, active within about an hour), then a port forward UDP 51820 to the HP.
+- **Test** 29.11 12:42 on 4G: handshake from the mobile network, 2,529 packets of `10.42.2.21` ingested into `gw_karla_a`. On the phone, the tunnel switches on by itself on mobile data and foreign WiFi, and stays off on the study WiFi (the gateway sees that traffic directly).
+- **Lesson:** check for carrier-grade NAT first. IPv6 alone only works if the phone's mobile network also has IPv6.
+- Details: [MobileDataVPN.md](MobileDataVPN.md).
+
+**Open after the move:**
+- Export day records for `gw_karla_a` after a few days, so the portal shows real data
+- Thierry's phone through the VPN (needs his written consent)
+- Remove the temporary passwordless sudo rule on the HP; wipe the ThinkCentre around mid-December
+- Merge `gateway-hp` and Thierry's `evaluation-results` into `main`
 
 </details>
 
