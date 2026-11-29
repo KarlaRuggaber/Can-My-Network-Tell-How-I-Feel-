@@ -13,6 +13,10 @@ export interface Config {
   metric_labels: Record<string, string>;
   metric_criterion: Record<string, CritKey>;
   fasl_config_path: string;
+  // clinicians and parents only:
+  observability?: Record<CritKey, Observability>;
+  risk_criteria?: Record<string, CritKey[]>;
+  risks?: { id: string; title: string; track: string; icon?: string }[];
 }
 
 export type Role = "single" | "multi";
@@ -22,7 +26,13 @@ export interface ProfileListItem {
   id: string; name: string; condition: string; source: string; scripted: boolean;
   first_day: string | null; last_day: string | null; n_days: number;
   config: Profile;
+  attention?: ProfileAttention;   // added by the backend (v3); absent until then
 }
+
+/** What needs a clinician's look per person: new flags, and whether crisis/self-harm sites appeared. */
+export interface ProfileAttention { flags: number; alert: boolean }
+/** Same as ProfileAttention (K1 name). */
+export type Attention = ProfileAttention;
 
 export interface DeviceRef { ip: string; label: string }
 
@@ -30,6 +40,7 @@ export interface DeviceRef { ip: string; label: string }
 export interface Profile {
   id: string; name: string; source: string; all_devices: boolean; devices: DeviceRef[];
   baseline_first: string | null; baseline_last: string | null; persona: string | null; view_key: string;
+  reference: "none" | "baseline" | "all" | null; reference_mode: "none" | "baseline" | "all";
 }
 
 export interface Source { source: string; n_days: number; first_day: string | null; last_day: string | null; has_plan: boolean }
@@ -42,6 +53,7 @@ export interface SourceDevice {
 export interface ProfileBody {
   id?: string; name: string; source: string; all_devices: boolean; devices: DeviceRef[];
   baseline_first: string | null; baseline_last: string | null;
+  reference?: "none" | "baseline" | "all" | null;
 }
 
 export type Expectation = "present" | "no" | "elevated" | "borderline" | "flag";
@@ -67,6 +79,7 @@ export interface Day {
   ground_truth: GroundTruthSummary | null;   // only for scripted sources
   metrics: Record<string, number | string | boolean | null>;
   hourly: number[] | null;   // packets per hour of the day
+  observed?: DayObserved | null;
   L: Record<CritKey, number | null>;
   parts: Partial<Record<CritKey, Record<string, MetricPart>>>;
 }
@@ -81,6 +94,128 @@ export interface PhaseInfo {
   counted: string[]; in_progress: string[];
 }
 
+/** Layer 1: what the network saw on a day (times in minutes from midnight; negative = evening before). */
+export interface DayObserved {
+  quiet_start: number | null; quiet_end: number | null; quiet_hours: number | null;
+  online_hours: number | null; night_minutes: number | null;
+  chat_sessions: number | null; sites: number | null;
+  active_hourly: number[] | null;     // minutes in use per hour
+  has_data: boolean;
+  deviation: Record<string, number | null>;   // z against the person's usual range
+  deviation_ref?: Record<string, number | null>;   // z against the typical range (from percentile_ref; clinicians and parents)
+  quiet_start_sd7?: number | null;   // SD of the went-quiet time over the last 7 nights (min)
+  sensitive?: { metric: string; label: string; value: number | null; visits?: number; starts?: string[]; minutes?: number }[];   // clinicians and parents only
+  site_visits?: Record<string, { visits: number; starts: string[]; minutes: number }>;   // per site group (clinicians and parents)
+  sensitive_days?: number;
+  percentile_ref?: Record<string, number | null>;   // v3 (K1): position in the typical range, 0–100, per track
+}
+
+export interface ObservedTrack {
+  key: string; label: string; unit: string; sensitive: boolean;
+  risk: number[];          // direction(s) that count as a risk: 1 higher than usual, -1 lower
+  icon?: string;           // Icon name
+}
+export interface RiskFlag {
+  id: string; title: string; track: string; direction: number; days: string[]; count: number;
+  window: number; unit: string; phrase: string; text: string; sensitive: boolean; names?: string[];
+  basis: "own" | "reference";     // compared with the person's usual weeks, or with the typical range
+  kind?: "risk" | "change";       // v3 (K1): change = notable change in the other direction, "to discuss"
+  icon?: string;                  // v3 (K1): one of the Icon names
+  sensitivity?: string;
+}
+export type FlagKind = "risk" | "change";
+export type ReferenceSource = "pooled" | "external";
+export type AgeBand = "15-18" | "19-24";
+
+/** Typical range of one track: P16-P84 (central 68 %), with the source for external norms. */
+export interface TypicalTrack {
+  p16: number; p50: number; p84: number; n?: number;
+  citation?: string; proxy_note?: string; label?: string; location?: string; population?: string; url?: string;
+  normal_assumption?: boolean; day?: string; age?: number[] | null;
+}
+/** A published centre without a spread (median, mean, pooled mean): shown, never used for percentiles. */
+export interface NormPoint {
+  stat: string; unit: string; values: Record<string, number>; ci95?: Record<string, number[]> | null;
+  citation: string; proxy_note: string; label: string; location: string; population: string; url: string;
+  age?: number[] | null; age_note?: string | null;
+}
+/** The typical (reference-group) range: other people's usual weeks (pooled) or published norms (external). */
+export interface TypicalReference {
+  source: ReferenceSource;
+  label: string;                  // "typical (other people's usual weeks)" / "typical 15–18 y (published norms, proxies)"
+  tracks: Record<string, TypicalTrack>;
+  normal_assumption?: boolean;    // percentiles from mean ± SD under a normal assumption
+  available?: ReferenceSource[];
+  age_band?: AgeBand;             // external only
+  points?: Record<string, NormPoint[]>;   // external only
+  context?: (Omit<NormPoint, "values"> & { values: Record<string, number> | null; iqr?: number[] | null })[];
+  // v2 fields, kept
+  stats: Record<string, { mean: number; sd: number; n: number }>; n_days: number; people: string[];
+}
+/** v3 (K1): typical range per track as percentiles (P16–P84 = central 68 %). */
+export interface ReferenceTrack { p16: number; p50: number; p84: number; n?: number; citation?: string; proxy_note?: string }
+export interface Observed {
+  tracks: ObservedTrack[];
+  usual: Record<string, { mean: number; sd: number; n: number }>;
+  // v2: stats (mean ± SD of the pooled reference); v3 (K1): source, label, tracks (percentiles)
+  reference: {
+    stats?: Record<string, { mean: number; sd: number; n: number }>; n_days?: number;
+    people?: string[];      // only the reference people this user may see
+    n_people?: number;      // everyone in the reference group
+    source?: "pooled" | "external"; label?: string; tracks?: Record<string, ReferenceTrack & Partial<TypicalTrack>>;
+    // v3 (K1) extras, see TypicalReference
+    normal_assumption?: boolean; available?: ReferenceSource[]; age_band?: AgeBand;
+    points?: Record<string, NormPoint[]>; context?: TypicalReference["context"];
+  } | null;
+  flags: RiskFlag[];
+  params: { active_packets: number; deviation_z: number; flag_days: number; flag_window: number;
+    sensitive_window: number; night_from_hour: number; night_to_hour: number;
+    irregular_window?: number; typical_range?: [number, number]; changes?: boolean };
+}
+
+export interface Note { id: string; date: string; text: string; author: string; created: string }
+
+export type DayType = "away" | "home" | "free";
+export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type Weekday = typeof WEEKDAYS[number];
+export interface NamedDevice { id?: string; name: string; kind: string; shared: boolean; ip?: string | null }
+/** The patient's routine (onboarding, changeable later). */
+export type Half = "am" | "pm";
+/** One weekday: the morning (until about noon) and the afternoon. */
+export type HalfDays = Record<Half, DayType>;
+export interface Routine {
+  week: Record<Weekday, HalfDays>;
+  away_from: string | null; away_to: string | null;
+  bedtime: string | null; wake: string | null; bedtime_free: string | null; wake_free: string | null;
+  devices: NamedDevice[]; note: string;
+}
+export interface AwayPeriod { id?: string; from: string; to: string; reason: string }
+export type Sensitivity = "strict" | "standard" | "relaxed";
+/** The clinician's setup (clinicians and parents only). */
+export interface Clinical {
+  history: string; concerns: string; treatment: string; criteria: CritKey[];
+  focus: Record<string, { enabled: boolean; sensitivity: Sensitivity }>;
+  normals: Record<string, { min: number | null; max: number | null }>;
+  purpose?: CarePurpose;
+  change_flags?: boolean | null;    // null: default (on)
+}
+/** Why a person is monitored: assessment (status vs. the typical range first) or treatment
+ *  monitoring (change over time first, "notable change" flags on by default). */
+export type CarePurpose = "assessment" | "treatment";
+export interface Care {
+  routine: Routine | null; away_periods: AwayPeriod[]; clinical: Clinical | null;
+  updated: Record<string, { by: string; at: string }>;
+  purpose?: CarePurpose;            // clinicians and parents only; "assessment" without a setup
+  change_flags?: boolean;           // effective: whether "notable change" flags are shown
+}
+export interface FocusSuggestion {
+  criteria: { criterion: CritKey; priority: "high" | "medium" | "low"; reason: string }[];
+  risks: { id: string; enabled: boolean; sensitivity: Sensitivity; reason: string }[];
+  caveats: string[];
+}
+export interface Observability { level: "good" | "partial" | "none"; observes: string; cannot: string; caveats: string[]; scored: boolean }
+export type SeenMarks = Record<string, { last_day: string; by: string; at: string }>;
+
 export interface Timeline {
   profile: Profile & { has_plan: boolean; phase_labels: Record<PhaseKey, string> };
   persona: PersonaMeta;
@@ -94,6 +229,10 @@ export interface Timeline {
     rolling: { present: Partial<Record<CritKey, boolean[]>>; episode: boolean[]; note: string };
   };
   baseline_stats: Record<string, { mean: number; sd: number; n: number }>;
+  observed?: Observed;
+  notes?: Note[];            // clinicians and parents only
+  care?: Care;
+  seen?: SeenMarks;          // flags marked as seen (clinicians and parents only)
 }
 
 export interface Block {
@@ -136,20 +275,72 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const get = <T,>(path: string) => call<T>("GET", path);
 const enc = encodeURIComponent;
 
+export type AssistantProviderId = "anthropic" | "local";
+export interface AssistantProvider { id: AssistantProviderId; label: string; default_model: string; default_base_url?: string }
 export interface AssistantStatus {
   enabled: boolean; notice: string;
   // multi-profile users only:
-  provider?: string; model?: string; has_key?: boolean;
-  providers?: Record<string, { label: string; default_model: string }>;
+  model?: string; default_model?: string; has_key?: boolean;
+  provider?: AssistantProviderId; base_url?: string; providers?: AssistantProvider[]; has_claude_key?: boolean;
+  fallback?: boolean;         // local: Claude answers when the local model cannot be reached
+  fallback_ready?: boolean;   // ... and Claude credentials exist
 }
-export interface AssistantSettingsBody { enabled: boolean; provider: string; model: string; api_key?: string | null }
-export interface ChatTurn { role: "user" | "assistant"; content: string }
+export interface AssistantSettingsBody {
+  enabled: boolean; model: string; api_key?: string | null;
+  provider?: AssistantProviderId; base_url?: string | null; fallback?: boolean | null;
+}
+export interface AssistantCheck { ok: boolean; message: string; models: string[] }
+/** One thing an answer was based on (the backend's sources.py validates and fills it from the data). */
+export interface SourceItem {
+  kind: "day" | "metric" | "criterion" | "flag";
+  id: string;                    // day: ISO date; metric: observed track or metric code; criterion: C1..C9 (clinician) or area name; flag: flag id
+  name: string;                  // display name; the person view has area names, never criterion codes
+  icon: string | null;           // an Icon name, when one has a fixed meaning
+  unit: string | null;
+  values: { day: string; text: string }[];   // the value on a day, as text from the data
+  usual: string | null;          // the usual range, as text
+  detail: string | null;
+  code: string | null;           // clinician only: criterion code, or the metric code of a scored metric
+  days: string[];                // days to jump to
+}
+export interface AnswerSources { items: SourceItem[]; fallback: boolean; no_data: boolean }
+export interface ChatTurn { role: "user" | "assistant"; content: string; sources?: AnswerSources }
 
-/** Ask the explanation assistant; calls onText for every streamed chunk. */
-async function ask(id: string, messages: ChatTurn[], focus: string | null, onText: (t: string) => void): Promise<void> {
+/** ASCII record separator: after the answer text, the stream carries one record, this character and JSON. */
+export const RECORD_SEP = "\x1e";
+
+/**
+ * Splits the answer stream into text and the final sources record. The record is never passed to
+ * onText, however the stream is cut into chunks; it is parsed at the end (a broken record is dropped).
+ */
+export function splitSources(onText: (t: string) => void, onSources?: (s: AnswerSources) => void) {
+  let record: string | null = null;
+  return {
+    push(chunk: string) {
+      if (record !== null) { record += chunk; return; }
+      const i = chunk.indexOf(RECORD_SEP);
+      if (i < 0) { if (chunk) onText(chunk); return; }
+      if (i > 0) onText(chunk.slice(0, i));
+      record = chunk.slice(i + 1);
+    },
+    end() {
+      if (record === null) return;
+      try {
+        const s = JSON.parse(record) as AnswerSources;
+        if (s && Array.isArray(s.items)) onSources?.(s);
+      } catch { /* a cut-off record: no sources shown */ }
+      record = null;
+    },
+  };
+}
+
+/** Ask the explanation assistant; calls onText for every streamed chunk and onSources once at the end. */
+async function ask(id: string, messages: ChatTurn[], focus: string | null, onText: (t: string) => void,
+  onSources?: (s: AnswerSources) => void): Promise<void> {
   const r = await fetch(`/api/profiles/${encodeURIComponent(id)}/assistant`, {
     method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, focus }),
+    // the sources of earlier answers stay in the browser; the model gets the conversation text only
+    body: JSON.stringify({ messages: messages.map(({ role, content }) => ({ role, content })), focus }),
   });
   if (!r.ok || !r.body) {
     let msg = `${r.status} ${r.statusText}`;
@@ -159,26 +350,62 @@ async function ask(id: string, messages: ChatTurn[], focus: string | null, onTex
   }
   const reader = r.body.getReader();
   const dec = new TextDecoder();
+  const split = splitSources(onText, onSources);
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    onText(dec.decode(value, { stream: true }));
+    split.push(dec.decode(value, { stream: true }));
   }
+  split.push(dec.decode());
+  split.end();
+}
+
+export interface SpeechStatus { available: boolean; max_seconds?: number }
+export interface Transcript { text: string; language?: string | null; seconds?: number | null }
+
+/** Send a recording to the local speech-to-text service (Whisper on the portal's own machine). */
+async function transcribe(audio: Blob): Promise<Transcript> {
+  const r = await fetch("/api/transcribe", {
+    method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": audio.type || "audio/webm" }, body: audio,
+  });
+  if (!r.ok) {
+    let msg = `${r.status} ${r.statusText}`;
+    try { const d = (await r.json()).detail; if (typeof d === "string") msg = d; } catch { /* not JSON */ }
+    if (r.status === 401) onUnauthorized();
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<Transcript>;
 }
 
 export const api = {
+  speechStatus: () => get<SpeechStatus>("/api/transcribe"),
+  transcribe,
   assistant: () => get<AssistantStatus>("/api/assistant"),
   saveAssistant: (b: AssistantSettingsBody) => call<AssistantStatus>("PUT", "/api/assistant", b),
+  checkAssistant: (b: { base_url: string; model: string }) => call<AssistantCheck>("POST", "/api/assistant/check", b),
+  /** Local model only: read this page's data in the background, so the first question is fast. */
+  warmAssistant: (id: string) => call<{ warm: string }>("POST", `/api/profiles/${enc(id)}/assistant/warm`),
   ask,
   login: (username: string, password: string) => call<Me>("POST", "/api/login", { username, password }),
   logout: () => call<{ ok: boolean }>("POST", "/api/logout"),
   me: () => get<Me>("/api/me"),
   config: () => get<Config>("/api/config"),
   profiles: () => get<ProfileListItem[]>("/api/profiles"),
-  timeline: (id: string) => get<Timeline>(`/api/profiles/${enc(id)}`),
+  timeline: (id: string, ref?: { reference?: ReferenceSource; age_band?: AgeBand }) =>
+    get<Timeline>(`/api/profiles/${enc(id)}${ref ? "?" + new URLSearchParams(ref as Record<string, string>).toString() : ""}`),
   day: (id: string, day: string) => get<DayDetail>(`/api/profiles/${enc(id)}/days/${day}`),
   sources: () => get<Source[]>("/api/sources"),
   sourceDevices: (source: string) => get<SourceDevice[]>(`/api/sources/${enc(source)}/devices`),
+  putRoutine: (id: string, routine: Routine) => call<Care>("PUT", `/api/profiles/${enc(id)}/care/routine`, { routine }),
+  putAway: (id: string, away_periods: AwayPeriod[]) => call<Care>("PUT", `/api/profiles/${enc(id)}/care/away`, { away_periods }),
+  putClinical: (id: string, clinical: Clinical) => call<Care>("PUT", `/api/profiles/${enc(id)}/care/clinical`, { clinical }),
+  suggestRoutine: (id: string, text: string) => call<{ routine: Routine }>("POST", `/api/profiles/${enc(id)}/setup-suggestion`, { kind: "routine", text }),
+  suggestFocus: (id: string, text: string) => call<{ focus: FocusSuggestion }>("POST", `/api/profiles/${enc(id)}/setup-suggestion`, { kind: "focus", text }),
+  addNote: (id: string, date: string, text: string) => call<{ notes: Note[] }>("POST", `/api/profiles/${enc(id)}/notes`, { date, text }),
+  deleteNote: (id: string, noteId: string) => call<{ notes: Note[] }>("DELETE", `/api/profiles/${enc(id)}/notes/${enc(noteId)}`),
+  markSeen: (id: string, flag: string, lastDay: string) => call<{ seen: SeenMarks }>("PUT", `/api/profiles/${enc(id)}/flags/${enc(flag)}/seen`, { last_day: lastDay }),
+  unmarkSeen: (id: string, flag: string) => call<{ seen: SeenMarks }>("DELETE", `/api/profiles/${enc(id)}/flags/${enc(flag)}/seen`),
   createProfile: (b: ProfileBody) => call<Profile & { pending: boolean }>("POST", "/api/profiles", b),
   updateProfile: (id: string, b: ProfileBody) => call<Profile & { pending: boolean }>("PUT", `/api/profiles/${enc(id)}`, b),
   deleteProfile: (id: string) => call<{ ok: boolean }>("DELETE", `/api/profiles/${enc(id)}`),

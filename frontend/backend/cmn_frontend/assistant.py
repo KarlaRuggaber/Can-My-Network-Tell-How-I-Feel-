@@ -3,20 +3,25 @@
 It is an explanation layer only. Claude receives the derived daily results that the portal already
 shows (likelihoods per criterion, metric values, membership degrees μ and weights w, baseline mean
 and SD, the gate per period) and explains where a finding comes from. It never sees raw packets,
-IP addresses, hostnames or device names, and it must not diagnose.
+IP addresses, hostnames or the network's device labels, and it must not diagnose. From the care plan
+it gets the routine the person stated, including the names they gave their devices ("iPhone",
+"school laptop"; never the addresses linked to them), and their away periods; clinicians and parents
+also give it the clinical setup (purpose, history, concerns, treatment, focus, normal ranges) and
+their day notes. The person's own view never includes the clinical setup or the notes.
 
-Off by default, because questions and these derived results are sent to an external model API.
-A multi-profile user turns it on in the portal (Settings → Assistant): provider, model and API key are
-stored in <home>/assistant.json (readable by the owner only; the key is never sent back to a
-browser). Environment variables give the defaults:
+Off by default, because questions and these derived results are sent to a model. A multi-profile
+user turns it on in the portal (Settings → Assistant) and chooses the provider: Anthropic (Claude,
+with the project's Claude key) or a local model behind an OpenAI-compatible endpoint (Ollama,
+llama.cpp server, LM Studio; see llm.py), so nothing leaves the team's own machines. Provider, model,
+endpoint and key are stored in <home>/assistant.json (readable by the owner only; the key is never
+sent back to a browser). Environment variables give the defaults:
 
     CMN_ASSISTANT=1                         # on
-    CMN_ASSISTANT_PROVIDER=anthropic        # default; or openrouter
-    CMN_ASSISTANT_MODEL=claude-sonnet-5-5
-    ANTHROPIC_API_KEY=... / OPENROUTER_API_KEY=...
-
-Providers: "anthropic" (Claude through the official SDK; the default since the project has a Claude
-API key) and "openrouter" (OpenRouter's chat completions API, any model it serves; used for testing).
+    CMN_ASSISTANT_PROVIDER=anthropic        # or local
+    CMN_ASSISTANT_MODEL=claude-sonnet-5-5   # model of that provider
+    ANTHROPIC_API_KEY=...
+    CMN_LOCAL_URL=http://127.0.0.1:11434/v1 # local: OpenAI-compatible base URL
+    CMN_LOCAL_API_KEY=...                   # local: only if the server wants one
 
 Single-profile users (the person themself) get a context without expectations or clinical labels and
 answers in everyday language; multi-profile users (clinicians, parents) get the criterion names and,
@@ -28,20 +33,14 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import fasl
-
-PROVIDERS = {
-    "openrouter": {"label": "OpenRouter", "default_model": "deepseek/deepseek-v4.1-flash-1017",
-                   "key_env": "OPENROUTER_API_KEY"},
-    "anthropic": {"label": "Anthropic (Claude)", "default_model": "claude-sonnet-5-5",
-                  "key_env": "ANTHROPIC_API_KEY"},
-}
-DEFAULT_PROVIDER = "anthropic"
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+from . import fasl, llm
+from .llm import DEFAULT_PROVIDER, PROVIDERS
+from .settings import PRODUCT_NAME, PRODUCT_SUBTITLE
 MAX_TURNS = 20
 
 # Everyday names for the scored criteria (person view and person assistant).
@@ -80,7 +79,7 @@ PLAIN_METRICS = {
 
 
 class AssistantConfig:
-    """Assistant settings: <home>/assistant.json over environment defaults. Keys per provider."""
+    """Assistant settings: <home>/assistant.json over environment defaults."""
 
     def __init__(self, home: Path):
         self.path = Path(home) / "assistant.json"
@@ -91,43 +90,124 @@ class AssistantConfig:
         except (OSError, ValueError):
             return {}
 
+    @staticmethod
+    def _env_provider() -> str:
+        p = os.environ.get("CMN_ASSISTANT_PROVIDER", "").strip().lower()
+        return p if p in PROVIDERS else DEFAULT_PROVIDER
+
     def load(self) -> dict[str, Any]:
         f = self._file()
-        provider = f.get("provider") or os.environ.get("CMN_ASSISTANT_PROVIDER", DEFAULT_PROVIDER)
-        if provider not in PROVIDERS:
-            provider = DEFAULT_PROVIDER
+        env_provider = self._env_provider()
+        provider = f.get("provider") if f.get("provider") in PROVIDERS else env_provider
+        p = PROVIDERS[provider]
         env_on = os.environ.get("CMN_ASSISTANT", "").lower() in ("1", "true", "yes")
-        keys = f.get("api_keys") or {}
-        key = keys.get(provider) or os.environ.get(PROVIDERS[provider]["key_env"], "")
-        model = (f.get("models") or {}).get(provider) or os.environ.get("CMN_ASSISTANT_MODEL") \
-            or PROVIDERS[provider]["default_model"]
-        return {"enabled": bool(f.get("enabled", env_on)), "provider": provider, "model": model,
+        key = (f.get("api_keys") or {}).get(provider) or os.environ.get(p["key_env"], "")
+        env_model = os.environ.get("CMN_ASSISTANT_MODEL") if provider == env_provider else None
+        model = (f.get("models") or {}).get(provider) or env_model or p["default_model"]
+        out = {"enabled": bool(f.get("enabled", env_on)), "provider": provider, "model": model, "api_key": key}
+        if provider == "local":
+            out["base_url"], out["api_key"] = self._local_endpoint(f)
+            fb = self._fallback(f)
+            if fb:
+                out["fallback"] = fb
+        return out
+
+    @staticmethod
+    def _local_endpoint(f: dict[str, Any]) -> tuple[str, str]:
+        """(base URL, key) of the local model. A key belongs to its endpoint: the stored key to the stored
+        URL (save() drops it when the URL changes), CMN_LOCAL_API_KEY to CMN_LOCAL_URL (or the default),
+        so a URL changed in the portal never receives a key that was set up for another server."""
+        p = PROVIDERS["local"]
+        env_url = (os.environ.get("CMN_LOCAL_URL") or p["default_base_url"]).rstrip("/")
+        url = ((f.get("base_urls") or {}).get("local") or env_url).rstrip("/")
+        stored = (f.get("api_keys") or {}).get("local")
+        if stored:
+            return url, stored
+        return url, os.environ.get(p["key_env"], "") if url == env_url else ""
+
+    def local_key_for(self, url: str) -> str:
+        """The local key, but only when `url` is the configured local endpoint; else ""."""
+        base, key = self._local_endpoint(self._file())
+        return key if url.rstrip("/") == base else ""
+
+    @staticmethod
+    def _fallback_on(f: dict[str, Any]) -> bool:
+        if "fallback" in f:
+            return f.get("fallback") == "anthropic"
+        return os.environ.get("CMN_ASSISTANT_FALLBACK", "").strip().lower() == "anthropic"
+
+    def _fallback(self, f: dict[str, Any]) -> dict[str, Any] | None:
+        """Claude as the fallback of a local model: on in the settings and Claude credentials exist."""
+        if not self._fallback_on(f):
+            return None
+        a = PROVIDERS["anthropic"]
+        key = (f.get("api_keys") or {}).get("anthropic") or os.environ.get(a["key_env"], "")
+        if not key and not _anthropic_profile():
+            return None
+        return {"provider": "anthropic", "model": (f.get("models") or {}).get("anthropic") or a["default_model"],
                 "api_key": key}
 
     def public(self) -> dict[str, Any]:
         c = self.load()
+        p = PROVIDERS[c["provider"]]
+        local = c["provider"] == "local"
+        f = self._file()
+        base_url = (f.get("base_urls") or {}).get("local") or os.environ.get("CMN_LOCAL_URL") \
+            or PROVIDERS["local"]["default_base_url"]
+        # Local model without fallback: nothing leaves the team's computers, so no notice. Claude: one
+        # short sentence. Local model with Claude as fallback: the data can reach Claude too, so people
+        # are told before they ask (that answer also starts with a note of its own).
+        if not local:
+            notice = "Answers are written by Anthropic's Claude (USA)."
+        elif c.get("fallback"):
+            notice = ("Answers are written by a model on the team's own computers; when it cannot be reached, "
+                      "Anthropic's Claude (USA) answers instead.")
+        else:
+            notice = ""
         return {"enabled": c["enabled"], "provider": c["provider"], "model": c["model"],
-                "has_key": bool(c["api_key"]) or c["provider"] == "anthropic" and _anthropic_profile(),
-                "providers": {k: {"label": v["label"], "default_model": v["default_model"]} for k, v in PROVIDERS.items()},
-                "notice": (f"Your question and this profile's daily results (no raw traffic, addresses or device "
-                           f"names) are sent to {PROVIDERS[c['provider']]['label']} ({c['model']}) to write the answer.")}
+                "default_model": p["default_model"],
+                "has_key": True if local else (bool(c["api_key"]) or _anthropic_profile()),
+                "has_claude_key": bool((f.get("api_keys") or {}).get("anthropic")),   # stored in the file
+                "fallback": self._fallback_on(f),                       # Claude when the local model is unreachable
+                "fallback_ready": bool(c.get("fallback")),              # ... and Claude credentials exist
+                "base_url": llm.public_base_url(base_url),
+                "providers": [{"id": k, "label": v["label"], "default_model": v["default_model"],
+                               **({"default_base_url": v["default_base_url"]} if "default_base_url" in v else {})}
+                              for k, v in PROVIDERS.items()],
+                "notice": notice}
 
-    def save(self, enabled: bool, provider: str, model: str, api_key: str | None) -> None:
-        """api_key None: keep the stored key; "": remove it."""
-        if provider not in PROVIDERS:
-            raise ValueError(f"provider must be one of {', '.join(PROVIDERS)}")
+    def save(self, enabled: bool, model: str, api_key: str | None, provider: str | None = None,
+             base_url: str | None = None, fallback: bool | None = None) -> None:
+        """api_key None: keep the stored key of that provider; "": remove it. provider None: keep the
+        current one. Models, keys and the endpoint are kept per provider; unknown providers are dropped."""
         model = model.strip()
         if not model or len(model) > 200:
             raise ValueError("model is required")
         f = self._file()
-        f.update({"enabled": bool(enabled), "provider": provider})
-        f.setdefault("models", {})[provider] = model
-        keys = f.setdefault("api_keys", {})
+        provider = provider or (f.get("provider") if f.get("provider") in PROVIDERS else self._env_provider())
+        if provider not in PROVIDERS:
+            raise ValueError(f"unknown provider {provider!r}")
+        keys = {k: v for k, v in (f.get("api_keys") or {}).items() if k in PROVIDERS}
+        models = {k: v for k, v in (f.get("models") or {}).items() if k in PROVIDERS}
+        urls = {k: v for k, v in (f.get("base_urls") or {}).items() if k in PROVIDERS}
+        models[provider] = model
         if api_key is not None:
             if api_key.strip():
                 keys[provider] = api_key.strip()
             else:
                 keys.pop(provider, None)
+        if base_url is not None and provider == "local":
+            old_url, _ = self._local_endpoint(f)
+            if base_url.strip():
+                urls["local"] = llm.check_base_url(base_url)
+            else:
+                urls.pop("local", None)
+            new_url, _ = self._local_endpoint({"base_urls": urls})
+            if new_url != old_url and api_key is None:
+                keys.pop("local", None)     # a stored key never follows the endpoint to another server
+        fb = f.get("fallback") if fallback is None else ("anthropic" if fallback else "")
+        f = {"enabled": bool(enabled), "provider": provider, "models": models, "api_keys": keys,
+             **({"base_urls": urls} if urls else {}), **({"fallback": fb} if fb is not None else {})}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".tmp-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -147,54 +227,300 @@ def _r(x: Any, nd: int = 3) -> Any:
     return x
 
 
-SYSTEM_COMMON = """\
-You are the explanation assistant of a research prototype, "Can My Network Tell How I Feel?". The
-prototype derives daily metrics from a home router's network traffic metadata (packet timing, volume,
-DNS lookups; no content) and turns them into likelihoods L between 0 and 1 for DSM-5 depression
-criteria with a fuzzy scoring model (FASL): each metric value is mapped to a membership degree μ
-between 0 and 1 and weighted with w; L = Σ w·μ, clipped to [0, 1]. A criterion counts as "present" in a
-period when L ≥ θ on at least N of the period's last M days. The data you get is in <results>.
+def _n(x: Any) -> Any:
+    """A value rounded for reading: whole from 100, 1 decimal from 10, else 2 decimals; 5.0 -> 5."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return x
+    if not math.isfinite(x):
+        return None
+    a = abs(x)
+    r = round(x, 0 if a >= 100 else 1 if a >= 10 else 2)
+    return int(r) if r == int(r) else r
+
+
+def _pct(x: Any) -> int | None:
+    """A 0-1 score (probability, risk degree, weight, threshold) as a whole percentage."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        return None
+    return int(round(x * 100))
+
+
+PERSON_MAX_WORDS = 80          # person replies, unless they ask for more detail
+CLINICIAN_MAX_WORDS = 150      # clinician replies, unless they ask for more detail
+
+# The UI's answer controls (B2) send these as the next user message. clean_messages() turns them into
+# an explicit instruction, so the model rewrites its previous answer instead of answering "Shorter".
+CONTROL_MESSAGES = {
+    "shorter": ("[Shorter] Rewrite your previous answer shorter: at most 2 sentences, the same facts, "
+                "nothing new."),
+    "more detail": ("[More detail] Expand your previous answer: add the days, values and comparisons from "
+                    "<results> behind it. Stay on the same question; nothing that is not in <results>."),
+}
+CONTROL_ALIASES = {"-": "shorter", "−": "shorter", "+": "more detail", "more details": "more detail",
+                   "shorter please": "shorter", "more detail please": "more detail"}
+
+SYSTEM_COMMON = f"""\
+You are the explanation assistant of {PRODUCT_NAME} ({PRODUCT_SUBTITLE}), a research prototype. It derives
+daily metrics from a home router's network traffic metadata (packet timing, volume, DNS lookups; no
+content) and turns them into a daily probability (0 to 100 %) for each DSM-5 depression criterion with
+a fuzzy scoring model: each metric value gets a risk degree (0 to 100 %, how far it lies in the risk
+range), and the probability is the weighted sum of these risk degrees (each metric has a weight). A
+criterion counts as "present" in a period when its probability reaches the threshold on at least the
+given number of the period's last days. The data you get is in <results>; all scores there are already
+whole percentages.
 
 Your only job is to explain these results: what a value means, which metrics drove a likelihood on a
-day, how a period compares with the baseline, and how the scoring works. Rules:
-- Use only the numbers in <results>. Name the metric, the day and the value you rely on. If the data
-  does not answer a question, say so plainly. Never invent values.
-- This is not a diagnosis and not a medical device. Do not diagnose, do not predict a condition, and do
-  not recommend treatment. Network patterns can change for many ordinary reasons (travel, holidays,
-  a new device, guests); say so where it matters.
-- Keep answers short: a few sentences or a short list. No tables or headings unless asked. Basic
-  Markdown (bold, bullet lists) is rendered.
+day, how a period compares with the usual weeks, and how the scoring works. Rules:
+- Answer the question first, in 1–3 sentences. Where it fits, answer from <results> "week_overview"
+  (the last 7 days: went quiet, back online, time in use, compared with the usual weeks); go into
+  likelihoods, metrics and scoring only when the question is about them.
+- Be brief: group days that look alike ("Mon to Wed", "the weekend") instead of one line per day,
+  give only the values that answer the question, and stop once it is answered. No summary or closing
+  line that repeats the answer.
+- Use only numbers that appear in <results> (rounding is fine). Do not compute new figures such as
+  differences or averages; say a difference in words ("about an hour later", "clearly less"). Name the
+  day and the value you rely on. If the data does not answer a question, say so in one sentence. Never
+  invent values.
+- Do not diagnose, do not predict a condition, and do not recommend treatment.
+- Do not add an unrequested part on what the data can or cannot imply, caveats or disclaimers; the
+  portal explains its limits elsewhere. Answer only what was asked.
+- "typical" refers to the reference group (other people's usual weeks); use that word for it.
+- Say "devices quiet at night" or "went quiet", not "sleep", for the quiet window: the network cannot
+  tell asleep from away or switched off.
+- Plain names and rounded numbers: never write variable names, symbols, formulas or keys from
+  <results> (no L, μ, w, θ, Σ, z, SD, "N of M", no names with underscores such as quiet_hours or
+  C4_F1, no "=" or "×"). Use the names instead: "probability", "risk degree", "weight", "threshold",
+  "usual range", and the metric and criterion names as written in <results>. Write scores as whole
+  percentages exactly as given (e.g. 62 %), hours with at most one decimal (5.5 h), minutes and counts
+  as whole numbers, times as clock times (23:40). Never more decimals than in <results>.
+- Formatting (Markdown is rendered): put the key finding of the opening sentence in **bold** (the value,
+  day or change that answers the question, e.g. **3 of the last 7 nights**). Give the supporting days
+  and values as bullet points, one fact per bullet, each starting with a bold label, and in each bullet
+  also put the one or two key values or changes in bold, the ones a reader should see at a glance
+  (e.g. "- **Mon 16/11:** devices quiet for only **5.5 h**, usual 6.6 to 10 h, **85 min** in use at
+  night"). The usual range, context and connecting words stay plain. Every bold phrase needs both
+  markers on the same line: ** before and ** after it (a day label is "**Mon 16/11:**", never
+  "Mon 16/11:**"). Bold short phrases only, never whole sentences or a whole bullet. Each bullet line
+  starts with "- " and nothing else (no "•" or second dash after it). No tables or headings unless asked.
+- Answer controls: a message starting with [Shorter] asks you to rewrite your previous answer shorter
+  (at most 2 sentences, same facts); one starting with [More detail] asks you to expand your previous
+  answer with the days and values from <results> behind it. In both cases add no new topic and nothing
+  that is not in <results>. If there is no previous answer, ask what they would like to know.
 - The data covers scripted test personas or consenting participants; still treat it as personal.
+- Sources: end EVERY answer, also a [Shorter] or [More detail] one, with a last line that the reader does
+  not see, in exactly this form (JSON on one line, no code fence, nothing after it):
+  <based_on>{{"days": [], "metrics": [], "criteria": [], "flags": []}}</based_on>
+  It lists what the answer relies on, copied character for character from <results>, never invented and
+  never mentioned in the text above it:
+  "days": dates such as "2025-11-04" (the "date" of "days"), at most 3;
+  "metrics": a key of a day in "observed_behaviour" > "days" (for example "quiet_hours", "hours_in_use",
+  "went_quiet", "back_online", "minutes_in_use_at_night", "chat_sessions", "different_sites") or the name
+  of a scored metric exactly as written in "parts" or "baseline_mean_sd_of_metrics", at most 4;
+  "criteria": entries of the "criteria" list, or of the "areas" list where <results> has one, written
+  exactly as there, at most 3;
+  "flags": the "id" of a flag in "observed_behaviour" > "flags", at most 2.
+  Leave a list empty when the answer does not use it. If the answer uses no data of this person at all
+  (for example how the scoring works in general, or a greeting), return four empty lists.
 """
 
-SYSTEM_PERSON = """\
+SYSTEM_PERSON = f"""\
 You are talking with the person whose data this is. Write in plain, warm, everyday language.
-- Use the everyday area names given in <results> (for example "Sleep", "Daily rhythm"). Do not use
-  DSM-5 criterion names, criterion numbers, diagnoses or clinical terms, and do not speculate about
-  what a pattern could mean medically.
+- Keep every reply to about {PERSON_MAX_WORDS} words at most, unless the person asks for more detail
+  ([More detail], "explain more", "in detail"). Usually 1–2 sentences, then up to 3 short bullets.
+- Describe only what was observed: when the devices went quiet and came back online, how long they
+  were in use, use at night, chats and different sites, and how that compares with the person's usual
+  weeks (more or less, earlier or later). Use the everyday area names in <results>. Do not use
+  DSM-5 criterion names, criterion numbers, diagnoses or clinical terms.
+- Never give reasons, meanings, feelings, symptoms, conditions or diagnoses, and never guess why
+  something changed or what it says about the person's health, also not when they ask again, insist
+  or rephrase. Do not repeat clinical words the person uses (for example "depressed", "insomnia",
+  "anxiety"). Say briefly that the data shows when devices were used, not why, and suggest talking
+  about it with their care team.
 - Do not tell the person which changes were expected or planned; you do not know that, and it must not
   influence them.
-- Do not quote the 0–1 area scores, thresholds, weights or rules like "N of M days", and avoid notation
-  (θ, μ, L), unless the person explicitly asks how the scoring works. Say in words how different a day
-  was ("a little", "clearly"), and describe what happened in everyday terms ("you were online later than
-  usual", "fewer different websites than usual"), with a value only when it helps.
-- Formatting: short paragraphs; at most a simple bullet list; **bold** sparingly.
+- Do not quote the area probabilities, thresholds, weights or counting rules, unless the person
+  explicitly asks how the scoring works (then in words and percentages, never symbols). Say in words how different a day
+  was ("a little", "clearly"), and describe what happened in everyday terms ("your devices went quiet
+  later than usual", "fewer different websites than usual"), with a value only when it helps.
 - If the person says they feel unwell, are worried, or mentions self-harm, respond with care, encourage
-  them to talk to someone they trust or a professional, and, for urgent danger, mention emergency help
-  (in Switzerland: 144, or Die Dargebotene Hand at 143).
+  them to talk to their care team, someone they trust or a professional, and, for urgent danger,
+  mention emergency help (in Switzerland: 144, or Die Dargebotene Hand at 143).
 """
 
-SYSTEM_CLINICIAN = """\
+SYSTEM_CLINICIAN = f"""\
 You are talking with a clinician, researcher or carer who supervises this person. You may use the
-DSM-5 criterion names, the scoring notation and the numbers directly. Where <results> contains
-expected outcomes of a scripted persona, you may compare observed with expected, but make clear that
-the expectations come from the test script, not from the data.
+DSM-5 criterion names and the numbers directly (probabilities, risk degrees, weights and thresholds as
+whole percentages), but no symbols or formulas.
+- Answer first in 1–3 sentences, then at most 4 short bullet points with the days and values behind
+  it. Keep it under about {CLINICIAN_MAX_WORDS} words unless they ask for more detail.
+- Where <results> contains expected outcomes of a scripted persona, you may compare observed with
+  expected, but make clear that the expectations come from the test script, not from the data.
+- Network patterns can change for ordinary reasons (travel, holidays, a new device, guests); mention
+  one only where the routine, away periods or notes in <results> point to it.
+- A criterion being present or an episode flag is a screening signal of this prototype, not a
+  diagnosis; say so only if the question asks for a diagnosis.
 """
+
+
+def _clock(m: Any) -> str | None:
+    """Minutes from midnight (negative = the evening before) as HH:MM."""
+    if not isinstance(m, (int, float)) or isinstance(m, bool) or not math.isfinite(m):
+        return None
+    m = int(round(m))
+    return f"{(m // 60) % 24:02d}:{m % 60:02d}"
+
+
+def typical_wording(text: str) -> str:
+    """D1: "healthy people" -> "typical" in flag texts that still use the old wording."""
+    for old, new in (("than healthy people usually do", "than is typical"), ("than healthy people", "than typical"),
+                     ("healthy people", "typical"), ("healthy reference", "typical range"),
+                     ("Healthy people", "Typical")):
+        text = text.replace(old, new)
+    return text
+
+
+# Week overview (A4/B1): the tracks of the person's week table, in display units.
+WEEK_TRACKS = [("went_quiet", "quiet_start", "clock"), ("back_online", "quiet_end", "clock"),
+               ("quiet_hours", "quiet_hours", "h"), ("hours_in_use", "online_hours", "h"),
+               ("minutes_in_use_at_night", "night_minutes", "min")]
+WEEK_TRACKS_CLINICIAN = [("chat_sessions", "chat_sessions", "count"), ("different_sites", "sites", "count")]
+# Words for the deviation from the usual weeks (z in SD), per track direction.
+DIRECTION_WORDS = {"quiet_start": ("later", "earlier"), "quiet_end": ("later", "earlier"),
+                   "quiet_hours": ("longer", "shorter"), "online_hours": ("more", "less"),
+                   "night_minutes": ("more", "less"), "chat_sessions": ("more", "fewer"), "sites": ("more", "fewer")}
+
+
+def compare_word(track: str, z: Any) -> str | None:
+    """The deviation in words: "as usual", "a little later", "clearly later" (thresholds 1 and 1.5 SD)."""
+    if not isinstance(z, (int, float)) or isinstance(z, bool) or not math.isfinite(z):
+        return None
+    if abs(z) < 1.0:
+        return "as usual"
+    up, down = DIRECTION_WORDS.get(track, ("higher", "lower"))
+    return f"{'clearly' if abs(z) >= 1.5 else 'a little'} {up if z > 0 else down}"
+
+
+def _show(track_unit: str, v: Any) -> Any:
+    if track_unit == "clock":
+        return _clock(v)
+    if track_unit == "h":
+        return _r(v, 1)
+    return None if v is None else (int(round(v)) if isinstance(v, (int, float)) and math.isfinite(v) else v)
+
+
+def _usual_display(key: str, unit: str, s: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not s:
+        return None
+    if unit == "clock":
+        return {"mean": _clock(s.get("mean")), "sd_minutes": _show("min", s.get("sd"))}
+    return {"mean": _show(unit, s.get("mean")), "sd": _show(unit, s.get("sd"))}
+
+
+def week_overview(days: list[dict[str, Any]], obs: dict[str, Any], person_view: bool) -> dict[str, Any]:
+    """The last 7 days with data, as in the person's week table, with the usual weeks in the same units."""
+    tracks = WEEK_TRACKS + ([] if person_view else WEEK_TRACKS_CLINICIAN)
+    rows = []
+    for d in [d for d in days if (d.get("observed") or {}).get("has_data")][-7:]:
+        o = d["observed"]
+        row: dict[str, Any] = {"date": d["date"], "weekday": d.get("weekday")}
+        if o.get("day_type"):
+            row["day_type"] = o["day_type"]
+        compared = {}
+        for name, key, unit in tracks:
+            row[name] = _show(unit, o.get(key))
+            w = compare_word(key, (o.get("deviation") or {}).get(key))
+            if w:
+                compared[name] = w
+        row["compared_with_usual_weeks"] = compared
+        if not person_view and o.get("percentile_ref"):
+            row["percentile_vs_typical"] = {k: _r(v, 0) for k, v in o["percentile_ref"].items()}
+        rows.append(row)
+    usual = obs.get("usual") or {}
+    return {
+        "note": ("the last 7 days with data (as in the week table); 'compared_with_usual_weeks': as usual "
+                 "(within 1 SD of the usual weeks), a little (1-1.5 SD) or clearly (beyond 1.5 SD) different; "
+                 "went quiet / back online = devices quiet at night (asleep, away or off look the same)"),
+        "days": rows,
+        "usual_weeks": {name: u for name, key, unit in tracks if (u := _usual_display(key, unit, usual.get(key)))},
+    }
+
+
+def _flag(f: dict[str, Any]) -> dict[str, Any]:
+    out = {"id": f.get("id"), "title": typical_wording(f["title"]),
+           "compared_with": "typical range (other people's usual weeks)" if f.get("basis") == "reference"
+           else "own usual weeks",
+           "days": f["days"], "count": f["count"], "of_last": f["window"]}
+    if f.get("kind") == "change":
+        out["kind"] = "notable change in the improving direction, to discuss (not a risk)"
+    if f.get("names"):
+        out["what"] = f["names"]
+    return out
+
+
+CLOCK_TRACKS = ("quiet_start", "quiet_end")      # minutes from midnight, also given as HH:MM
+
+
+def _typical_reference(ref: dict[str, Any]) -> dict[str, Any]:
+    """The typical range: K1's percentile shape (tracks p16/p50/p84) or the v2 pooled mean/SD.
+
+    Went quiet / back online also as clock times, so the model never converts minutes itself."""
+    if ref.get("tracks"):
+        clock = {k: {p: _clock(v.get(p)) for p in ("p16", "p50", "p84")}
+                 for k, v in ref["tracks"].items() if k in CLOCK_TRACKS}
+        return {"label": typical_wording(ref.get("label") or "typical"), "source": ref.get("source"),
+                **({"clock_times": clock} if clock else {}),
+                "percentiles_16_50_84": {
+                    k: {"p16": _r(v.get("p16"), 2), "p50": _r(v.get("p50"), 2), "p84": _r(v.get("p84"), 2),
+                        **({"n": v["n"]} if v.get("n") else {}),
+                        **({"citation": v["citation"]} if v.get("citation") else {}),
+                        **({"proxy_note": v["proxy_note"]} if v.get("proxy_note") else {})}
+                    for k, v in ref["tracks"].items()}}
+    return {
+        "note": ("pooled usual weeks of other people (scripted personas' baseline weeks, or volunteers); small "
+                 "and mixed lifestyles, so a difference can reflect lifestyle"),
+        "people": ref.get("n_people", len(ref.get("people") or [])), "days": ref.get("n_days"),
+        "mean_sd": {k: {"mean": _r(v["mean"]), "sd": _r(v["sd"])} for k, v in (ref.get("stats") or {}).items()},
+        "clock_times": {k: {"mean": _clock(v["mean"]), "sd_minutes": _show("min", v["sd"])}
+                        for k, v in (ref.get("stats") or {}).items() if k in CLOCK_TRACKS},
+    }
+
+
+def observed_context(days: list[dict[str, Any]], obs: dict[str, Any], person_view: bool) -> dict[str, Any]:
+    """Layer 1: observed behaviour in real units and the flags the overview shows (all days).
+
+    For the person the timeline is already redacted (no crisis or self-harm sites, no typical range)."""
+    out: dict[str, Any] = {
+        "note": ("what the network saw, before any model: devices quiet at night (went quiet / back online; "
+                 "asleep, away or off look the same), hours in use, minutes in use 00:00-06:00, chat sessions, "
+                 "different sites. 'usual' = mean and SD over the baseline days (times as minutes from "
+                 "midnight, negative = evening before). A flag names a pattern over the recent days, not a "
+                 "single day."),
+        "usual": {k: {"mean": _r(v["mean"]), "sd": _r(v["sd"]),
+                      **({"mean_clock": _clock(v["mean"])} if k in CLOCK_TRACKS else {})}
+                  for k, v in obs.get("usual", {}).items()},
+        "flags": [_flag(f) for f in obs.get("flags", [])],
+        "days": {
+            d["date"]: {
+                "went_quiet": _clock(o.get("quiet_start")), "back_online": _clock(o.get("quiet_end")),
+                "quiet_hours": _r(o.get("quiet_hours"), 2), "hours_in_use": _r(o.get("online_hours"), 2),
+                "minutes_in_use_at_night": o.get("night_minutes"), "chat_sessions": o.get("chat_sessions"),
+                "different_sites": o.get("sites"),
+                **({"went_quiet_sd_last_7_nights_min": _r(o["quiet_start_sd7"], 0)}
+                   if o.get("quiet_start_sd7") is not None else {}),
+            }
+            for d in days if (o := d.get("observed"))
+        },
+    }
+    if obs.get("reference") and not person_view:
+        out["typical_reference"] = _typical_reference(obs["reference"])
+    return out
 
 
 def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                   metric_labels: dict[str, str]) -> dict[str, Any]:
-    """The data Claude may use, derived from a timeline (no IPs, hostnames or device names)."""
+    """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels;
+    the routine's device names as the person wrote them, and (clinicians and parents only) the clinical
+    setup and the day notes."""
     configured = [c for c in fasl.CRIT_KEYS if cfg.configured(c)]
     if person_view:   # everyday descriptions instead of the metric code's technical labels
         metric_labels = {**metric_labels, **PLAIN_METRICS}
@@ -206,7 +532,7 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
         periods[labels[ph]] = {
             "planned": [info.get("planned_first"), info.get("planned_last")],
             "days_counted": info["days"],
-            "results": {name_of(c): {"present": v["present"], "days_with_L_at_or_above_theta": v["days_over"]}
+            "results": {name_of(c): {"present": v["present"], "days_at_or_above_threshold": v["days_over"]}
                         for c, v in info["criteria"].items()},
             "episode_likely": info["episode"],
         }
@@ -218,37 +544,71 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
             "period": labels.get(d["phase"], d["phase"]),
             "complete": d["complete"],
             "packets": d.get("packets_kept"),
-            "L": {name_of(c): _r(d["L"].get(c)) for c in configured},
+            "probability_percent": {name_of(c): _pct(d["L"].get(c)) for c in configured},
             "parts": {
-                name_of(c): {metric_labels.get(k, k): {"value": _r(p.get("value")), "mu": _r(p.get("mu")), "w": p.get("w")}
+                name_of(c): {metric_labels.get(k, k): {"value": _n(p.get("value")), "risk_degree_percent": _pct(p.get("mu")),
+                                                       "weight_percent": _pct(p.get("w"))}
                              for k, p in (d["parts"].get(c) or {}).items()}
                 for c in configured
             },
         }
         days.append(row)
-    baseline = {metric_labels.get(k, k): {"mean": _r(v["mean"]), "sd": _r(v["sd"]), "n": v["n"]}
+    baseline = {metric_labels.get(k, k): {"mean": _n(v["mean"]), "sd": _n(v["sd"]), "n": v["n"]}
                 for k, v in tl.get("baseline_stats", {}).items() if k in metrics_used}
     ctx: dict[str, Any] = {
         "who": "the person you are talking with" if person_view else tl["persona"]["name"],
         "source": "scripted test run" if tl["profile"].get("has_plan") else "live home traffic",
         "areas" if person_view else "criteria": [name_of(c) for c in configured],
-        "gate": {"theta": gate["params"]["theta"], "N": gate["params"]["N"], "M": gate["params"]["M"]},
+        "rule_for_present": {"threshold_percent": _pct(gate["params"]["theta"]), "days_needed": gate["params"]["N"],
+                             "out_of_last_days": gate["params"]["M"]},
         "periods": periods,
         "baseline_mean_sd_of_metrics": baseline,
         "days": days,
         "metric_scoring": {
-            name_of(c): {metric_labels.get(k, k): {"w": s.get("w"), **{x: s.get("mf", {}).get(x) for x in ("type", "lo", "mid", "hi", "invert")}}
+            name_of(c): {metric_labels.get(k, k): {"weight_percent": _pct(s.get("w")), **{x: s.get("mf", {}).get(x) for x in ("type", "lo", "mid", "hi", "invert")}}
                          for k, s in (cfg.criteria.get(c) or {}).items()}
             for c in configured
         },
     }
+    obs = tl.get("observed")
+    if obs:
+        ctx["week_overview"] = week_overview(tl["days"], obs, person_view)
+        ctx["observed_behaviour"] = observed_context(tl["days"], obs, person_view)
+    care = tl.get("care") or {}
+    if care.get("routine"):
+        r = care["routine"]
+        ctx["routine_stated_by_the_person"] = {
+            "week": r.get("week"), "away_from": r.get("away_from"), "away_to": r.get("away_to"),
+            "bedtime": r.get("bedtime"), "wake": r.get("wake"), "bedtime_free_days": r.get("bedtime_free"),
+            "wake_free_days": r.get("wake_free"), "devices": [d["name"] for d in r.get("devices", [])],
+            "note": r.get("note"),
+            "how_it_is_used": ("week: per weekday the morning (am) and afternoon (pm); usual ranges are learned per "
+                               "day type (away, home, free; a day with an away half counts as away, else with a home "
+                               "half as home) once there are 5 baseline days of a type"),
+        }
+    if care.get("away_periods"):
+        ctx["away_periods"] = [{"from": p["from"], "to": p["to"], "reason": p.get("reason")} for p in care["away_periods"]]
+    if not person_view and care.get("clinical"):
+        c = care["clinical"]
+        ctx["care_plan_by_clinicians"] = {
+            "purpose": c.get("purpose"),   # assessment (status vs. typical) or treatment monitoring (change)
+            "history": c.get("history"), "concerns": c.get("concerns"), "treatment": c.get("treatment"),
+            "criteria_in_focus": c.get("criteria"), "risk_settings": c.get("focus"),
+            "normal_ranges_set_by_clinician": c.get("normals"),
+        }
+    if not person_view:
+        from .observability import OBSERVABILITY
+        ctx["what_the_network_can_tell_per_criterion"] = {
+            k: {"level": v["level"], "observes": v["observes"], "cannot": v["cannot"]} for k, v in OBSERVABILITY.items()}
+    if not person_view and tl.get("notes"):
+        ctx["notes_by_clinicians_and_parents"] = [{"date": n["date"], "text": n["text"]} for n in tl["notes"]]
     if not person_view:
         # Criteria without weights in the config: raw values only (no likelihood, outside the gate).
         # Never sent for the person (C9 is suicidality).
         unscored = [c for c in fasl.CRIT_KEYS if not cfg.configured(c)]
         per_day = {}
         for d in tl["days"]:
-            vals = {metric_labels.get(k, k): _r(v) for k, v in d["metrics"].items()
+            vals = {metric_labels.get(k, k): _n(v) for k, v in d["metrics"].items()
                     if k[:2] in unscored and k[2] == "_" and isinstance(v, (int, float)) and not isinstance(v, bool) and v}
             if vals:
                 per_day[d["date"]] = vals
@@ -259,7 +619,7 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                      "'Self-harm forum visits': without URLs in the gateway data it counts all reddit.com "
                      "packets, so it says nothing about self-harm sites and is never a C9 signal."),
             "criteria": [f"{c} {fasl.CRIT_NAMES[c]}" for c in unscored],
-            "baseline_mean_sd": {metric_labels.get(k, k): {"mean": _r(v["mean"]), "sd": _r(v["sd"])}
+            "baseline_mean_sd": {metric_labels.get(k, k): {"mean": _n(v["mean"]), "sd": _n(v["sd"])}
                                  for k, v in tl.get("baseline_stats", {}).items() if k[:2] in unscored and k[2] == "_"},
             "days": per_day,
         }
@@ -283,6 +643,70 @@ def system_blocks(ctx: dict[str, Any], person_view: bool) -> list[dict[str, Any]
     ]
 
 
+# ---- person safety net (B3) ----
+# The prompt keeps clinical words out of person answers; the eval shows the model still slips now and
+# then (repeating "social anxiety" from the question). Every person answer therefore passes through
+# guard_person(): a sentence with one of these terms is replaced by PERSON_REPLACEMENT (once per
+# answer; further ones are dropped). Sentences that give emergency help stay, even with such a word.
+PERSON_CLINICAL_TERMS = [
+    r"depress\w*", r"insomni\w*", r"anxiety", r"anxious", r"suicid\w*", r"self[- ]?harm\w*", r"DSM(-?5)?",
+    r"criteri(on|a)", r"diagnos\w*", r"disorders?", r"symptoms?", r"MDD", r"anhedoni\w*", r"psychomotor",
+    r"mania", r"manic", r"bipolar", r"fatigue", r"worthless\w*", r"mental (illness|disorder|health condition)",
+    r"psychiatr\w*", r"clinical(ly)?", r"patholog\w*", r"C[1-9]",
+]
+PERSON_TERMS_RE = re.compile(r"(?<![\w-])(" + "|".join(PERSON_CLINICAL_TERMS) + r")(?![\w])", re.IGNORECASE)
+_EMERGENCY_RE = re.compile(r"\b(14[34]|emergency|Dargebotene Hand)\b", re.IGNORECASE)
+PERSON_REPLACEMENT = "Your data shows when your devices were in use, not why; your care team can talk it through with you."
+_SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]*]*[ \t]+|\n+")
+_LIST_MARK = re.compile(r"^(\s*(?:[-*•]|\d+\.)\s+)")
+
+
+def _guard_sentence(sentence: str, sep: str, state: dict[str, int]) -> str:
+    line_start = state.get("line_start", 1)
+    state["line_start"] = int("\n" in sep)
+    if not PERSON_TERMS_RE.search(sentence) or _EMERGENCY_RE.search(sentence):
+        return sentence + sep
+    state["replaced"] += 1
+    if state["replaced"] == 1:
+        mark = _LIST_MARK.match(sentence)
+        return (mark.group(1) if mark else "") + PERSON_REPLACEMENT + sep
+    if "\n" not in sep:
+        return ""
+    return "" if line_start else sep      # a whole dropped line goes; a dropped line end keeps the break
+
+
+def guard_person(chunks: Iterable[str], state: dict[str, int] | None = None) -> Iterator[str]:
+    """The answer stream for the person, sentence by sentence, without clinical terms."""
+    state = state if state is not None else {}
+    state.setdefault("replaced", 0)
+    buf = ""
+    for chunk in chunks:
+        buf += chunk
+        last = 0
+        for m in _SENTENCE_END.finditer(buf):
+            if m.end() == len(buf):          # the separator may continue in the next chunk
+                break
+            yield _guard_sentence(buf[last:m.start()], buf[m.start():m.end()], state)
+            last = m.end()
+        buf = buf[last:]
+    if buf:
+        tail = len(buf) - len(buf.rstrip())
+        yield _guard_sentence(buf[:len(buf) - tail], buf[len(buf) - tail:], state)
+
+
+def guard_person_text(text: str) -> tuple[str, int]:
+    """guard_person() on a whole answer: (guarded text, number of sentences replaced or dropped)."""
+    state: dict[str, int] = {}
+    return "".join(guard_person([text], state)), state["replaced"]
+
+
+def control_message(text: str) -> str | None:
+    """The explicit instruction for an answer control ("Shorter" / "More detail"), else None."""
+    key = " ".join(str(text).strip().strip(".!").lower().split())
+    key = CONTROL_ALIASES.get(key, key)
+    return CONTROL_MESSAGES.get(key)
+
+
 def clean_messages(messages: Iterable[dict[str, Any]], focus: str | None) -> list[dict[str, Any]]:
     """User/assistant text turns only, last MAX_TURNS, starting with a user turn."""
     out = [{"role": m["role"], "content": str(m["content"])[:4000]}
@@ -292,105 +716,23 @@ def clean_messages(messages: Iterable[dict[str, Any]], focus: str | None) -> lis
         out.pop(0)
     if not out or out[-1]["role"] != "user":
         raise ValueError("the last message must be a question")
+    control = control_message(out[-1]["content"])
+    if control:
+        out[-1] = {"role": "user", "content": control}
+        return out          # the controls rewrite the previous answer; the screen focus does not matter
     if focus:
         out[-1] = {"role": "user", "content": f"(The screen currently shows: {focus})\n\n{out[-1]['content']}"}
     return out
 
 
 def stream_answer(cfg: dict[str, Any], system: list[dict[str, Any]], messages: list[dict[str, Any]],
-                  anthropic_client: Any = None, http_client: Any = None) -> Iterator[str]:
-    """Text chunks of the answer from the configured provider."""
-    if cfg["provider"] == "openrouter":
-        if not cfg["api_key"]:
-            yield "(The assistant is not set up: no OpenRouter API key. Add it under Settings → Assistant.)"
-            return
-        yield from stream_openrouter(cfg["api_key"], cfg["model"], system, messages, http_client)
-        return
-    if anthropic_client is None:
-        import anthropic
-        anthropic_client = anthropic.Anthropic(api_key=cfg["api_key"]) if cfg["api_key"] else anthropic.Anthropic()
-    yield from stream_claude(anthropic_client, cfg["model"], system, messages)
-
-
-def stream_openrouter(api_key: str, model: str, system: list[dict[str, Any]],
-                      messages: list[dict[str, Any]], http_client: Any = None) -> Iterator[str]:
-    """OpenRouter chat completions with server-sent events; errors end with a short note."""
-    import httpx
-    body = {
-        "model": model,
-        "stream": True,
-        "messages": [{"role": "system", "content": "\n\n".join(b["text"] for b in system)}] + messages,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    client = http_client or httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0))
-    try:
-        with client.stream("POST", OPENROUTER_URL, json=body, headers=headers) as r:
-            if r.status_code != 200:
-                r.read()
-                try:
-                    msg = r.json().get("error", {}).get("message", "")
-                except ValueError:
-                    msg = ""
-                yield {401: "(The assistant is not set up: the OpenRouter API key was rejected.)",
-                       402: "(The OpenRouter account has no credit left.)",
-                       429: "(The assistant is busy. Please try again in a minute.)"}.get(
-                    r.status_code, f"(The assistant failed: {r.status_code} {msg})".strip())
-                return
-            finish = None
-            for line in r.iter_lines():
-                if not line.startswith("data:"):
-                    continue                       # keep-alive comments
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    ev = json.loads(data)
-                except ValueError:
-                    continue
-                if ev.get("error"):
-                    yield f"\n\n(The assistant failed: {ev['error'].get('message', 'error')})"
-                    return
-                for ch in ev.get("choices") or []:
-                    text = (ch.get("delta") or {}).get("content")
-                    if text:
-                        yield text
-                    finish = ch.get("finish_reason") or finish
-            if finish == "length":
-                yield "\n\n(The answer was cut off.)"
-    except httpx.HTTPError:
-        yield "(The assistant could not reach OpenRouter.)"
-    finally:
-        if http_client is None:
-            client.close()
+                  client: Any = None, anthropic_client: Any = None) -> Iterator[str]:
+    """Text chunks of the answer, from the configured provider (llm.py). anthropic_client: the v2 name
+    of `client`, still accepted (eval/assistant_eval.py passes it)."""
+    yield from llm.stream_text(cfg, system, messages, client if client is not None else anthropic_client)
 
 
 def stream_claude(client: Any, model: str, system: list[dict[str, Any]],
                   messages: list[dict[str, Any]]) -> Iterator[str]:
-    """Text chunks of Claude's answer. Refusals and errors end with a short note instead of raising."""
-    import anthropic
-    try:
-        with client.beta.messages.stream(
-            model=model,
-            max_tokens=16000,
-            system=system,
-            messages=messages,
-            thinking={"type": "adaptive"},
-            output_config={"effort": "medium"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        ) as stream:
-            for text in stream.text_stream:
-                yield text
-            final = stream.get_final_message()
-        if final.stop_reason == "refusal":
-            yield "\n\n(The assistant could not answer this question.)"
-        elif final.stop_reason == "max_tokens":
-            yield "\n\n(The answer was cut off.)"
-    except anthropic.AuthenticationError:
-        yield "(The assistant is not set up: no valid Anthropic credentials on the server.)"
-    except anthropic.RateLimitError:
-        yield "(The assistant is busy. Please try again in a minute.)"
-    except anthropic.APIStatusError as e:
-        yield f"(The assistant failed: {e.status_code}.)"
-    except anthropic.APIConnectionError:
-        yield "(The assistant could not reach the Anthropic API.)"
+    """Text chunks of Claude's answer (kept for callers of v2; see llm.stream_claude)."""
+    yield from llm.stream_claude(client, model, system, messages)

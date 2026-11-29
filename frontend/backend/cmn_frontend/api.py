@@ -14,7 +14,7 @@ import os
 import statistics
 from datetime import date, timedelta
 from functools import lru_cache
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
@@ -22,11 +22,13 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, fasl
+from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, setup_assist, speech as speech_mod
+from . import sources as based_on   # the route function `sources` below would shadow the name
+from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
 from .personas import PHASE_LABEL, persona_meta
-from .profiles import Device, Profile, ProfileStore
-from .settings import Settings, load_settings
+from .profiles import Device, Profile, ProfileStore, attention_summary
+from .settings import PRODUCT_NAME, Settings, load_settings
 from .store import DayStore
 
 DEFAULT_BASELINE_DAYS = 14
@@ -38,7 +40,8 @@ def _metric_labels(app_dir: str) -> tuple[dict[str, str], dict[str, str]]:
     try:
         from .daily import load_metric_code
         code = load_metric_code(app_dir)  # type: ignore[arg-type]
-        return code.labels, code.criterion_of
+        from .metric_names import plain_labels
+        return plain_labels(code.labels.keys()), code.criterion_of
     except Exception:
         return {}, {}
 
@@ -108,7 +111,12 @@ def profile_meta(p: Profile) -> dict[str, Any]:
             "scripted": bool(p.persona)}
 
 
-def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig) -> dict[str, Any]:
+def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
+                   reference_source: str | None = None, age_band: str | None = None,
+                   can_see: Callable[[str], bool] | None = None) -> dict[str, Any]:
+    """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names)."""
+    care = care_mod.CareStore(settings.home_dir).get(profile.id)
+    clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
     records = list(store.days(profile.cache_name))
     blocks = load_plan(settings.run_dir, profile.source)
@@ -149,6 +157,17 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig) -
     present = {c: fasl.gate_present_rolling([d["L"][c] for d in days], gate.theta, gate.need_days,
                                             gate.window)
                for c in configured}
+    baseline_stats = _baseline_stats(days)
+    labels, _ = _metric_labels(str(settings.app_dir))
+    day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
+                 for d in days}
+    obs = observed.build(days, [rec.get("activity") for _, rec in records], baseline_stats,
+                         lambda k: labels.get(k, k),
+                         reference=typical_reference(settings, profile, reference_source, age_band, can_see),
+                         day_types=day_types, focus=clinical.get("focus"), normals=clinical.get("normals"),
+                         changes=care_mod.change_flags_on(care.get("clinical")))   # one rule: the care plan's (K5)
+    if obs.get("reference") is not None:
+        obs["reference"]["available"] = list(REFERENCE_SOURCES)
     return {
         "profile": {**profile.to_json(), "has_plan": has_plan,
                     "phase_labels": {"baseline": "Baseline", "current": "Clinical" if has_plan else "Recent"}},
@@ -160,8 +179,147 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig) -
                  "phases": by_phase,
                  "rolling": {"present": present, "episode": fasl.episode_flags(present, gate),
                              "note": "rolling window over the last M days; mixes phases"}},
-        "baseline_stats": _baseline_stats(days),
+        "baseline_stats": baseline_stats,
+        "observed": obs,
+        "care": care,
     }
+
+
+_REF_CACHE: dict[tuple, dict[str, list[float]]] = {}
+
+
+def _folder_sig(p: Profile, settings: Settings) -> tuple[int, float]:
+    """(number of day records, newest mtime) of a person's cache folder: changes when a day is synced."""
+    folder = settings.cache_dir / p.cache_name
+    files = list(folder.glob("*.json")) if folder.is_dir() else []
+    return len(files), max((_mtime(f) for f in files), default=0.0)
+
+
+def _reference_values(p: Profile, settings: Settings) -> dict[str, list[float]]:
+    """Observed track values of one person's days that count as healthy reference (cached).
+
+    The person's away periods (holidays, hospital stays) are left out, as in their own usual range."""
+    key = (p.id, p.cache_name, p.reference_mode, p.baseline_first, p.baseline_last, observed.active_packets(),
+           *_folder_sig(p, settings), _mtime(settings.home_dir / "care.json"))
+    if key in _REF_CACHE:
+        return _REF_CACHE[key]
+    records = list(DayStore(settings.cache_dir).days(p.cache_name))
+    phase_of, _ = _periods(p, [d for d, _ in records], phase_by_day(load_plan(settings.run_dir, p.source)))
+    days = [{"date": day.isoformat(), "phase": phase_of.get(day, "unknown"), "complete": i + 1 < len(records),
+             "packets_kept": rec.get("packets_kept"), "metrics": rec.get("metrics", {})}
+            for i, (day, rec) in enumerate(records)]
+    care = care_mod.CareStore(settings.home_dir).get(p.id)
+    day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
+                 for d in days}
+    observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types)
+    mode = p.reference_mode
+    vals = observed.track_values(
+        days, lambda d: d["complete"] and d["observed"]["has_data"] and d["observed"]["day_type"] != "away_period"
+        and (mode == "all" or d["phase"] == "baseline"))
+    _REF_CACHE[key] = vals
+    return vals
+
+
+def reference_signature(settings: Settings) -> tuple:
+    """Changes whenever the pooled reference group could change (its people, their days, care plans)."""
+    return (_mtime(settings.home_dir / "care.json"),) + tuple(
+        (p.id, p.source, p.reference_mode, *_folder_sig(p, settings))
+        for p in ProfileStore(settings).all() if p.reference_mode != "none")
+
+
+def healthy_reference(settings: Settings, viewed: Profile, with_values: bool = False,
+                      can_see: Callable[[str], bool] | None = None) -> dict[str, Any] | None:
+    """Pooled days of the other people in the reference group (never the viewed person's own source).
+
+    By default the scripted personas' baseline days: they live a healthy everyday profile
+    (profiles/tier0-healthy) before their clinical phase. Healthy volunteers can be added by
+    setting a person's healthy reference to "all days".
+
+    `people` names only those the viewer may see (`can_see(profile id)`; None: nobody), so a parent
+    with access to one child never learns who else is in the group; `n_people` counts everyone.
+    """
+    pooled: dict[str, list[float]] = {}
+    people, n_people, n_days = [], 0, 0
+    for p in ProfileStore(settings).all():
+        if p.reference_mode == "none" or p.source == viewed.source:
+            continue
+        vals = _reference_values(p, settings)
+        if not vals:
+            continue
+        n_people += 1
+        if can_see is not None and can_see(p.id):
+            people.append(p.name)
+        n_days += max(len(v) for v in vals.values())
+        for k, v in vals.items():
+            pooled.setdefault(k, []).extend(v)
+    stats = observed.reference_stats(pooled)
+    if not stats:
+        return None
+    return {"stats": stats, "n_days": n_days, "people": people, "n_people": n_people,
+            **({"values": pooled} if with_values else {})}
+
+
+REFERENCE_SOURCES = ("pooled", "external")
+
+
+def reference_source_default() -> str:
+    src = os.environ.get("CMN_REFERENCE_SOURCE", "pooled")
+    return src if src in REFERENCE_SOURCES else "pooled"
+
+
+def typical_reference(settings: Settings, viewed: Profile, source: str | None = None,
+                      age_band: str | None = None,
+                      can_see: Callable[[str], bool] | None = None) -> dict[str, Any] | None:
+    """The typical (reference-group) range for the viewed person, from the chosen source.
+
+    "pooled" (default): other people's usual days, empirical percentiles. "external": published
+    norms for the behaviours our metrics stand in for (norms.json), by age band, normal assumption.
+    """
+    source = source if source in REFERENCE_SOURCES else reference_source_default()
+    if source == "external":
+        return norms.external_reference(age_band)
+    pooled = healthy_reference(settings, viewed, with_values=True, can_see=can_see)
+    if not pooled:
+        return None
+    ref = observed.pooled_reference(pooled["values"], pooled["n_days"], pooled["people"])
+    return {**ref, "n_people": pooled["n_people"]} if ref else None
+
+
+_ATTENTION_CACHE: dict[str, tuple[tuple, dict[str, Any]]] = {}
+
+
+def _mtime(path: Any) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[str, Any],
+                      ref_sig: tuple | None = None) -> dict[str, Any]:
+    """{flags, alert} for the person list: open risk flags and whether a crisis/self-harm flag is on.
+
+    Cached until the person's day records, the care plan, the notes, the profiles, the FASL config or
+    the reference group's days change (flags "than typical" depend on those), so a list of many people
+    does not rebuild every timeline on each request. `ref_sig`: reference_signature(), computed once
+    per list.
+    """
+    n_files, newest = _folder_sig(p, settings)
+    home = settings.home_dir
+    key = (repr(p.to_json()), n_files, newest,
+           _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
+           _mtime(settings.fasl_config), observed.active_packets(), reference_source_default(), norms.age_band(),
+           ref_sig if ref_sig is not None else reference_signature(settings))
+    hit = _ATTENTION_CACHE.get(p.id)
+    if hit and hit[0] == key:
+        return hit[1]
+    if not n_files:
+        out = {"flags": 0, "alert": False}
+    else:
+        tl = build_timeline(p, settings, cfg_fn())
+        out = attention_summary(tl["observed"]["flags"], seen)
+    _ATTENTION_CACHE[p.id] = (key, out)
+    return out
 
 
 def for_person(tl: dict[str, Any]) -> dict[str, Any]:
@@ -177,13 +335,50 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     tl["profile"] = {**tl["profile"], "persona": None, "has_plan": False, "source": "",
                      "devices": [{"ip": "", "label": f"Device {i + 1}"} for i in range(len(tl["profile"]["devices"]))],
                      "phase_labels": {"baseline": "Usual weeks", "current": "Recent"}}
-    tl["days"] = [{**d, "ground_truth": None} for d in tl["days"]]
+    # Raw metrics of every criterion are not needed for the person's view, and some (crisis lines,
+    # self-harm sites) must not reach their browser at all; the scored criteria's parts stay.
+    tl["days"] = [{**d, "ground_truth": None, "metrics": {},
+                   "observed": dict(d["observed"]) if "observed" in d else None} for d in tl["days"]]
+    unscored = ("C3_", "C5_", "C6_", "C7_", "C9_")
+    tl["baseline_stats"] = {k: v for k, v in tl.get("baseline_stats", {}).items() if not k.startswith(unscored)}
+    if "observed" in tl:
+        tl["observed"] = {**tl["observed"], "flags": list(tl["observed"]["flags"]), "focus": {}}
+        observed.for_person(tl["observed"], tl["days"])
+    if "care" in tl:     # the person sees their own routine and away periods, not the clinical setup
+        tl["care"] = {"routine": tl["care"].get("routine"), "away_periods": tl["care"].get("away_periods", []),
+                      "clinical": None, "updated": {k: v for k, v in tl["care"].get("updated", {}).items() if k != "clinical"}}
     return tl
 
 
 class ChatMessage(BaseModel):
     role: str
     content: str
+
+
+class NoteBody(BaseModel):
+    date: str
+    text: str
+
+
+class SeenBody(BaseModel):
+    last_day: str
+
+
+class RoutineBody(BaseModel):
+    routine: dict[str, Any]
+
+
+class AwayBody(BaseModel):
+    away_periods: list[dict[str, Any]]
+
+
+class ClinicalBody(BaseModel):
+    clinical: dict[str, Any]
+
+
+class SuggestBody(BaseModel):
+    kind: str                       # "routine" | "focus"
+    text: str = ""
 
 
 class AssistantBody(BaseModel):
@@ -193,9 +388,17 @@ class AssistantBody(BaseModel):
 
 class AssistantSettingsBody(BaseModel):
     enabled: bool
-    provider: str
     model: str
     api_key: str | None = None      # None: keep the stored key; "": remove it
+    provider: str | None = None     # "anthropic" | "local"; None: keep the current one
+    base_url: str | None = None     # local: OpenAI-compatible endpoint; None: keep
+    fallback: bool | None = None    # local: Claude answers when the local model is unreachable; None: keep
+
+
+class AssistantCheckBody(BaseModel):
+    base_url: str
+    model: str
+    api_key: str | None = None      # for an endpoint other than the stored one (the stored key never goes there)
 
 
 class LoginBody(BaseModel):
@@ -216,15 +419,20 @@ class ProfileBody(BaseModel):
     devices: list[DeviceBody] = []
     baseline_first: str | None = None
     baseline_last: str | None = None
+    reference: str | None = None       # healthy reference: none | baseline | all
 
 
-def create_app(settings: Settings | None = None, llm_client: Any = None, http_client: Any = None) -> FastAPI:
+def create_app(settings: Settings | None = None, llm_client: Any = None,
+               speech_transport: Any = None) -> FastAPI:
     settings = settings or load_settings()
     assistant_cfg = assistant.AssistantConfig(settings.home_dir)
-    app = FastAPI(title="Can My Network Tell How I Feel? – results API")
+    app = FastAPI(title=f"{PRODUCT_NAME} – results API")
     app.add_middleware(GZipMiddleware, minimum_size=2048)
     users = auth.UserStore(settings.home_dir)
     profiles = ProfileStore(settings)
+    notes = NoteStore(settings.home_dir)
+    carestore = care_mod.CareStore(settings.home_dir)
+    speech = speech_mod.Speech(transport=speech_transport)
 
     def config() -> fasl.FaslConfig:
         return fasl.load_config(settings.fasl_config)  # re-read: edits apply without restart
@@ -279,7 +487,13 @@ def create_app(settings: Settings | None = None, llm_client: Any = None, http_cl
     def get_config(user: auth.User = Depends(current_user)) -> dict[str, Any]:
         labels, crit_of = _metric_labels(str(settings.app_dir))
         cfg = config()
-        return {**cfg.to_json(), "criterion_names": fasl.CRIT_NAMES,
+        configured = [c for c in fasl.CRIT_KEYS if cfg.configured(c)]
+        extra = {} if user.role == "single" else {
+            "observability": observability.table(configured), "risk_criteria": observability.RISK_CRITERIA,
+            "risks": [{"id": r.id, "title": r.title, "track": r.track} for r in observed.RISKS]
+                     + [{"id": "sensitive_sites", "title": "Crisis or self-harm sites", "track": "sensitive_days"}],
+        }
+        return {**cfg.to_json(), **extra, "criterion_names": fasl.CRIT_NAMES,
                 "metric_labels": labels, "metric_criterion": crit_of,
                 "fasl_config_path": str(settings.fasl_config)}
 
@@ -287,6 +501,7 @@ def create_app(settings: Settings | None = None, llm_client: Any = None, http_cl
     def list_profiles(user: auth.User = Depends(current_user)) -> list[dict[str, Any]]:
         store = DayStore(settings.cache_dir)
         out = []
+        ref_sig = None if user.role == "single" else reference_signature(settings)   # once per list
         for p in visible(user):
             days = [d for d, _ in store.days(p.cache_name)]
             meta = profile_meta(p)
@@ -298,13 +513,132 @@ def create_app(settings: Settings | None = None, llm_client: Any = None, http_cl
             out.append({"id": p.id, "name": p.name, "condition": "" if person else meta["condition"],
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,
-                        "last_day": days[-1].isoformat() if days else None})
+                        "last_day": days[-1].isoformat() if days else None,
+                        **({} if person else {"attention": _attention(p, ref_sig)})})
         return out
 
+    def _attention(p: Profile, ref_sig: tuple | None = None) -> dict[str, Any]:
+        try:
+            return profile_attention(p, settings, config, notes.seen(p.id), ref_sig)
+        except Exception:     # a broken day record must not break the person list
+            return {"flags": 0, "alert": False}
+
     @app.get("/api/profiles/{pid}")
-    def timeline(pid: str, user: auth.User = Depends(current_user)) -> dict[str, Any]:
-        tl = build_timeline(profile_for(user, pid), settings, config())
-        return for_person(tl) if user.role == "single" else tl
+    def timeline(pid: str, reference: str | None = None, age_band: str | None = None,
+                 user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        if reference is not None and reference not in REFERENCE_SOURCES:
+            raise HTTPException(400, f"reference must be one of {', '.join(REFERENCE_SOURCES)}")
+        if age_band is not None and age_band not in norms.AGE_BANDS:
+            raise HTTPException(400, f"age_band must be one of {', '.join(norms.AGE_BANDS)}")
+        tl = build_timeline(profile_for(user, pid), settings, config(), reference, age_band,
+                            can_see=user.can_see)
+        if user.role == "single":
+            return for_person(tl)
+        return {**tl, "notes": notes.notes(pid), "seen": notes.seen(pid)}
+
+    # ---- onboarding and care plan ----
+
+    def _care_out(user: auth.User, pid: str) -> dict[str, Any]:
+        c = carestore.get(pid)
+        if user.role == "multi":
+            return c
+        out = {**c, "clinical": None}       # the purpose is part of the clinical setup
+        for k in ("purpose", "change_flags"):
+            out.pop(k, None)
+        return out
+
+    @app.put("/api/profiles/{pid}/care/routine")
+    def put_routine(pid: str, body: RoutineBody, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        profile_for(user, pid)       # the person edits their own routine; links stay with clinicians
+        try:
+            carestore.set_routine(pid, body.routine, user.username, keep_links=user.role == "single")
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return _care_out(user, pid)
+
+    @app.put("/api/profiles/{pid}/care/away")
+    def put_away(pid: str, body: AwayBody, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        try:
+            carestore.set_away(pid, body.away_periods, user.username)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return _care_out(user, pid)
+
+    @app.put("/api/profiles/{pid}/care/clinical")
+    def put_clinical(pid: str, body: ClinicalBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        try:
+            carestore.set_clinical(pid, body.clinical, user.username,
+                                   [r.id for r in observed.RISKS] + ["sensitive_sites"],
+                                   [t.key for t in observed.TRACKS])
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return _care_out(user, pid)
+
+    @app.post("/api/profiles/{pid}/setup-suggestion")
+    def setup_suggestion(pid: str, body: SuggestBody, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        st = assistant_cfg.load()
+        if not st["enabled"]:
+            raise HTTPException(503, "The assistant is turned off (Settings → Assistant).")
+        clients = {"client": llm_client}
+        try:
+            if body.kind == "routine":
+                if not body.text.strip():
+                    raise ValueError("describe the week first")
+                return {"routine": setup_assist.suggest_routine(st, body.text[:4000], **clients)}
+            if body.kind == "focus":
+                if user.role != "multi":
+                    raise HTTPException(403, "only for clinicians and parents")
+                c = carestore.get(pid)
+                notes_text = {k: (c.get("clinical") or {}).get(k, "") for k in ("history", "concerns", "treatment")}
+                if body.text.strip():
+                    notes_text["additional"] = body.text[:4000]
+                if not any(v.strip() for v in notes_text.values()):
+                    raise ValueError("enter the history or concerns first")
+                risks = [{"id": r.id, "title": r.title} for r in observed.RISKS] + \
+                        [{"id": "sensitive_sites", "title": "Crisis or self-harm sites"}]
+                return {"focus": setup_assist.suggest_focus(st, notes_text, c.get("routine"), risks, **clients)}
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        raise HTTPException(400, "kind must be routine or focus")
+
+    # ---- notes and flags marked as seen (clinicians and parents) ----
+
+    def _valid_day(day: str) -> str:
+        try:
+            return date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise HTTPException(400, "day must be YYYY-MM-DD")
+
+    @app.post("/api/profiles/{pid}/notes")
+    def add_note(pid: str, body: NoteBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        try:
+            notes.add(pid, _valid_day(body.date), body.text, user.username)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return {"notes": notes.notes(pid)}
+
+    @app.delete("/api/profiles/{pid}/notes/{note_id}")
+    def delete_note(pid: str, note_id: str, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        if not notes.delete(pid, note_id):
+            raise HTTPException(404, "no such note")
+        return {"notes": notes.notes(pid)}
+
+    @app.put("/api/profiles/{pid}/flags/{flag_id}/seen")
+    def mark_seen(pid: str, flag_id: str, body: SeenBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        notes.mark_seen(pid, flag_id[:40], _valid_day(body.last_day), user.username)
+        return {"seen": notes.seen(pid)}
+
+    @app.delete("/api/profiles/{pid}/flags/{flag_id}/seen")
+    def unmark_seen(pid: str, flag_id: str, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        profile_for(user, pid)
+        notes.unmark_seen(pid, flag_id[:40])
+        return {"seen": notes.seen(pid)}
 
     @app.get("/api/profiles/{pid}/days/{day}")
     def day_detail(pid: str, day: str, user: auth.User = Depends(current_user)) -> dict[str, Any]:
@@ -319,12 +653,37 @@ def create_app(settings: Settings | None = None, llm_client: Any = None, http_cl
         blocks = [] if user.role == "single" else blocks_on_day(load_plan(settings.run_dir, p.source), d)
         activity = rec.get("activity")
         if user.role == "single" and activity:
-            activity = {**activity, "devices": {f"Device {i + 1}": v for i, v in enumerate(activity.get("devices", {}).values())}}
+            activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
+            activity["devices"] = {f"Device {i + 1}": v for i, v in enumerate(activity.get("devices", {}).values())}
         return {"profile": pid, "date": day, "activity": activity,
                 "blocks": [b.to_json() for b in blocks],
                 "packets_raw": rec.get("packets_raw"), "packets_kept": rec.get("packets_kept"),
                 "n_partitions": rec.get("n_partitions"),
                 "last_partition_start": rec.get("last_partition_start")}
+
+    # ---- dictation: local speech to text (Whisper on this machine) ----
+
+    @app.get("/api/transcribe")
+    async def transcribe_status(user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        return await speech.status()
+
+    @app.post("/api/transcribe")
+    async def transcribe(request: Request, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        size = request.headers.get("content-length")
+        if size and size.isdigit() and int(size) > speech_mod.MAX_AUDIO_BYTES:
+            raise HTTPException(413, "The recording is too long.")
+        audio = await request.body()
+        if not audio:
+            raise HTTPException(400, "No recording received.")
+        if len(audio) > speech_mod.MAX_AUDIO_BYTES:
+            raise HTTPException(413, "The recording is too long.")
+        ctype = request.headers.get("content-type", "")
+        if not (ctype.startswith("audio/") or ctype.startswith("video/webm") or ctype == "application/octet-stream"):
+            raise HTTPException(415, "Not an audio recording.")
+        try:
+            return await speech.transcribe(audio, ctype)
+        except speech_mod.SpeechError as e:
+            raise HTTPException(e.status, str(e))
 
     # ---- explanation assistant ----
 
@@ -339,31 +698,63 @@ def create_app(settings: Settings | None = None, llm_client: Any = None, http_cl
     @app.put("/api/assistant")
     def assistant_settings(body: AssistantSettingsBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
         try:
-            assistant_cfg.save(body.enabled, body.provider, body.model, body.api_key)
+            assistant_cfg.save(body.enabled, body.model, body.api_key, body.provider, body.base_url, body.fallback)
         except ValueError as e:
             raise HTTPException(422, str(e))
         return assistant_cfg.public()
+
+    @app.post("/api/assistant/check")
+    def assistant_check(body: AssistantCheckBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        """Local provider: is the endpoint reachable from this server and does it serve the model?"""
+        try:
+            url = llm.check_base_url(body.base_url)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        if body.api_key is not None:
+            key = body.api_key.strip()
+        else:   # the stored key only goes to the endpoint it was set up for, never to a URL typed here
+            key = assistant_cfg.local_key_for(url)
+        return llm.check_local(url, body.model.strip(), key, client=llm_client)
+
+    def _assistant_context(pid: str, user: auth.User) -> tuple[dict[str, Any], bool, dict[str, str]]:
+        """The data the assistant gets for this page (the same for a question and for the warm-up)."""
+        p = profile_for(user, pid)
+        person = user.role == "single"
+        tl = build_timeline(p, settings, config())
+        if person:
+            tl = for_person(tl)
+        else:
+            tl["notes"] = notes.notes(pid)
+        if not tl["days"]:
+            raise HTTPException(409, "No data for this profile yet.")
+        labels, _ = _metric_labels(str(settings.app_dir))
+        return assistant.build_context(tl, config(), person, labels), person, labels
+
+    @app.post("/api/profiles/{pid}/assistant/warm")
+    def warm(pid: str, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        """Local model only: read this page's data now, in the background, so the first question is fast."""
+        st = assistant_cfg.load()
+        if not st["enabled"] or st.get("provider") != "local":
+            return {"warm": "not_local"}
+        ctx, person, _ = _assistant_context(pid, user)
+        return {"warm": llm.warm_local(st, assistant.system_blocks(ctx, person), client=llm_client)}
 
     @app.post("/api/profiles/{pid}/assistant")
     def ask(pid: str, body: AssistantBody, user: auth.User = Depends(current_user)) -> StreamingResponse:
         st = assistant_cfg.load()
         if not st["enabled"]:
             raise HTTPException(503, "The assistant is turned off (Settings → Assistant).")
-        p = profile_for(user, pid)
-        person = user.role == "single"
-        tl = build_timeline(p, settings, config())
-        if person:
-            tl = for_person(tl)
-        if not tl["days"]:
-            raise HTTPException(409, "No data for this profile yet.")
+        ctx, person, labels = _assistant_context(pid, user)
         try:
             msgs = assistant.clean_messages([m.model_dump() for m in body.messages], body.focus)
         except ValueError as e:
             raise HTTPException(422, str(e))
-        labels, _ = _metric_labels(str(settings.app_dir))
-        ctx = assistant.build_context(tl, config(), person, labels)
         chunks = assistant.stream_answer(st, assistant.system_blocks(ctx, person), msgs,
-                                         anthropic_client=llm_client, http_client=http_client)
+                                         client=llm_client)
+        # The hidden <based_on> block never reaches the text; one record follows it (sources.py).
+        # Safety net: no clinical terms reach the person, whatever the model writes (visible text only).
+        chunks = based_on.answer_stream(chunks, ctx, person, body.focus, labels,
+                                       guard=assistant.guard_person if person else None)
         return StreamingResponse(chunks, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
@@ -413,7 +804,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None, http_cl
         p = Profile(id=pid, name=body.name.strip(), source=body.source, all_devices=body.all_devices,
                     devices=[Device(d.ip.strip(), d.label.strip()) for d in body.devices],
                     baseline_first=body.baseline_first or None, baseline_last=body.baseline_last or None,
-                    persona=old.persona if old and old.source == body.source else None)
+                    persona=old.persona if old and old.source == body.source else None,
+                    reference=body.reference or None)
         try:
             profiles.upsert(p)
         except ValueError as e:
