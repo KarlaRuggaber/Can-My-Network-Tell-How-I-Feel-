@@ -110,13 +110,15 @@ From now on the tunnel switches on whenever the phone has internet. In the iOS s
 
 ## 6. Karla: add Thierry in the portal
 
-After the first day with data: portal → people settings → **+ Add a person**:
+Done on 29.11.2026, right after the test. For another person: as soon as the source has data,
+portal → people settings → **+ Add a person**:
 
 - Name `Thierry`
 - Traffic source `gw_thierry_a (live)`
 - Devices: "All devices of this source"
 
-As for Karla, he shows as pending until day records are exported (computed on the laptop).
+His day records are computed on the gateway every hour (`cmn-portal-export.timer`), as for Karla, so
+his numbers appear within the hour. Usual ranges and flags need one to two weeks of his own days.
 
 **What his data shows:** only traffic through the tunnel. He is never on the study WiFi, so there is no
 "home" part. For a test that is fine, but his portal view is not like a real participant's.

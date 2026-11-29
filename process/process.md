@@ -462,7 +462,7 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 **First real devices: Karla's iPhone and MacBook on the study WiFi:** Sat 28.11 – Sun 29.11 (Karla)
 - Set up as in [ingest/README.md](../app_pcap_to_dsm5/ingest/README.md) "Real devices" (MAC first, PR #18): fixed private Wi-Fi address on the iPhone, DHCP reservation `10.42.0.21`, a line in the gateway-local `devices.real.csv`, dataset `gw_karla_a`, person "Karla" in the portal. The MAC is not in the repository.
 - Sun 29.11: Karla's MacBook added the same way as a second device of the same person (`karla_laptop`, role `laptop`, reservation `10.42.0.22`, fixed private Wi-Fi address). In the portal, "Karla" now has two devices.
-- The portal shows her as pending until day records are exported.
+- **Day records on the gateway** (29.11): the export for real people now runs on the HP every hour (`cmn-portal-export.timer`, `frontend/deploy/portal-export-real`), for every dataset in the real-devices file. Karla shows 28. and 29.11., Thierry 29.11. The simulated people keep the laptop export from the evaluation tables, and `sync-gateway.sh` now pushes one folder per dataset, so it no longer deletes the gateway's own records. Open: the "in use" threshold (`CMN_ACTIVE_PACKETS`) was set for scripted devices; real phones send background traffic all night, so check the quiet window after a few real days.
 
 **Mobile data through a VPN:** Sat 28.11 – Sun 29.11 (Karla)
 - The plan of week 10 built on the HP: WireGuard `wg0` (`10.42.2.0/24`), a capture instance `tapcap@wg0`, the ingest knows the VPN network, DNS for the tunnel, the name `cmn-k.duckdns.org` (updated by the HP every 5 min). Karla's iPhone has the VPN address `10.42.2.21` in the same dataset `gw_karla_a` as at home.

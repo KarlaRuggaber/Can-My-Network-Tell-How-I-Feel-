@@ -28,7 +28,13 @@ once() {
   echo "== export on the laptop"
   (cd "$FRONTEND/backend" && .venv/bin/python -m cmn_frontend.export --jobs 3 $SOURCES 2>&1 | grep -E '^[0-9:]+ [^ ]+: \{' || true)
   echo "== push day records"
-  rsync -a --delete -e "$RSYNC_SSH" --rsync-path="sudo rsync" "$DATA/frontend_cache/" "$GW:$PORTAL_CACHE/"
+  # one folder at a time: --delete only inside the folders the laptop exported, so the real people's
+  # records that the gateway computes itself (portal-export-real) are never removed
+  for d in "$DATA/frontend_cache"/*/; do
+    [ -d "$d" ] || continue
+    rsync -a --delete -e "$RSYNC_SSH" --rsync-path="sudo mkdir -p $PORTAL_CACHE && sudo rsync" \
+      "$d" "$GW:$PORTAL_CACHE/$(basename "$d")/"
+  done
   echo "== done $(date '+%H:%M')"
 }
 
