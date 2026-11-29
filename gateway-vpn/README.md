@@ -29,7 +29,8 @@ Also part of the setup, but in other folders:
   `ipv6-privacy: false` for `wlp0s20f3` in `/etc/netplan/00-installer-config.yaml`, plus an IPv6
   allow rule for UDP 51820 in the Internet-Box firewall.
 
-**Adding a phone:** next free address (`10.42.2.22`, …), its public key as a `[Peer]` in `wg0.conf`,
+**Adding a phone:** `add-phone.sh` does the gateway part in one step (step-by-step guide for a
+new phone: [Setup-Thierry.md](Setup-Thierry.md)). By hand: next free address (`10.42.2.22`, …), its public key as a `[Peer]` in `wg0.conf`,
 applied with `wg syncconf wg0 <(wg-quick strip wg0)`, and the line in `devices.real.csv` (the ingest
 reloads it by itself). The person must agree in writing first. On an iPhone: On-Demand on for
 cellular, and for Wi-Fi except the study WiFi; iCloud Private Relay off.
