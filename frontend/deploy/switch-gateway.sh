@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Choose which portal the tailnet URL (https://minipc.<tailnet>.ts.net) shows, and stop the other
+# Choose which portal the tailnet URL (https://cmn-gateway.<tailnet>.ts.net) shows, and stop the other
 # one to free its memory. Stopped containers stay stopped after a reboot ("unless-stopped") and keep
 # their image, data and logins, so switching back is one command.
 #   frontend/deploy/switch-gateway.sh v3            # show v3 (+ dictation), stop v1 and v2

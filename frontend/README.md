@@ -355,7 +355,7 @@ One-time steps:
    in the portal under Settings → Assistant.
 4. Publish in the tailnet: `switch-gateway.sh v3` (runs `sudo tailscale serve --bg 8620`) and allow HTTPS on `tailscale0` in
    `/etc/nftables.conf` (`iifname "tailscale0" tcp dport 443 accept`, after a backup and
-   `sudo nft -c -f`). The portal is then at `https://minipc.<tailnet>.ts.net`.
+   `sudo nft -c -f`). The portal is then at `https://cmn-gateway.<tailnet>.ts.net`.
 
 **v1, v2 and v3 side by side.** v1 (tag `frontend-v1`) stays installed in `/opt/cmn-portal`
 (container `cmn-portal`, port 8600, home `/var/lib/cmn-portal/home`), v2 (tag `frontend-v2`) in

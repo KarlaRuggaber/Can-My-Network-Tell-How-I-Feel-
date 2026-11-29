@@ -2,11 +2,11 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FRONTEND="$(cd "$HERE/.." && pwd)"
 [ -f "$HERE/gateway.env" ] && . "$HERE/gateway.env"
-GW_HOST="${GW_HOST:-100.124.37.62}"
+GW_HOST="${GW_HOST:-100.76.162.44}"   # HP gateway "cmn-gateway" (since 28.11.2026; before: ThinkCentre 100.124.37.62)
 GW_USER="${GW_USER:-kathy}"
 GW_KEY="${GW_KEY:-$HOME/.ssh/minipc_deploy}"
 GW_KEY="${GW_KEY/#\~/$HOME}"
-GW_HOST_ALIAS="${GW_HOST_ALIAS:-can-my-network-gw}"
+GW_HOST_ALIAS="${GW_HOST_ALIAS:-cmn-gateway}"
 SOURCES="${SOURCES:-gw_insomnia_a gw_mdd_suicidality_a gw_social_anxiety_a}"
 SSH_OPTS=(-i "$GW_KEY" -o BatchMode=yes -o ConnectTimeout=20 -o HostKeyAlias="$GW_HOST_ALIAS")
 GW="$GW_USER@$GW_HOST"
