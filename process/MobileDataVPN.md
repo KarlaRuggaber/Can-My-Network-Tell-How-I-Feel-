@@ -16,6 +16,7 @@
 >   Cellular on, Wi-Fi on except the study WiFi, iCloud Private Relay off.
 > - **Tested** 29.11. 12:42 on 4G: handshake from the mobile network, 2,529 packets of `10.42.2.21`
 >   ingested into `gw_karla_a`.
+> - **Config files** (without keys or token): [gateway-vpn/](../gateway-vpn/README.md).
 >
 > The text below is the original design.
 
