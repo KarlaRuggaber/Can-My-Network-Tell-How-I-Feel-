@@ -459,8 +459,9 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 - **Problems:** blank UniFi page (old login cookie for `localhost`, fixed with a private window); the HP's own test runs had written 1,163 simulation pcaps into the copied folder (found by comparing file lists, moved aside); macOS `._*` files copied into `/etc/systemd/system` were read as drop-ins (removed).
 - Details: [GatewayMigration.md](GatewayMigration.md), [HardwareSetup.md](HardwareSetup.md) §18.
 
-**First real device: Karla's iPhone on the study WiFi:** Sat 28.11 (Karla)
+**First real devices: Karla's iPhone and MacBook on the study WiFi:** Sat 28.11 – Sun 29.11 (Karla)
 - Set up as in [ingest/README.md](../app_pcap_to_dsm5/ingest/README.md) "Real devices" (MAC first, PR #18): fixed private Wi-Fi address on the iPhone, DHCP reservation `10.42.0.21`, a line in the gateway-local `devices.real.csv`, dataset `gw_karla_a`, person "Karla" in the portal. The MAC is not in the repository.
+- Sun 29.11: Karla's MacBook added the same way as a second device of the same person (`karla_laptop`, role `laptop`, reservation `10.42.0.22`, fixed private Wi-Fi address). In the portal, "Karla" now has two devices.
 - The portal shows her as pending until day records are exported.
 
 **Mobile data through a VPN:** Sat 28.11 – Sun 29.11 (Karla)
