@@ -335,3 +335,12 @@ def test_api_attention_and_reference_switch(tmp_path):
     assert "attention" not in anna.get("/api/profiles").json()[0]
     me = anna.get("/api/profiles/tester?reference=external").json()
     assert me["observed"]["reference"] is None and all("percentile_ref" not in d["observed"] for d in me["days"])
+
+
+def test_person_view_drops_the_clinical_setup():
+    obs = {"tracks": [], "reference": {"x": 1}, "normals": {"quiet_start": {"min": 0, "max": 30}},
+           "focus": {"later_nights": {"enabled": True, "sensitivity": "strict"}},
+           "flags": [{"id": "later_nights", "sensitive": False, "basis": "own", "sensitivity": "strict"}]}
+    ob.for_person(obs, [])
+    assert obs["normals"] == {} and obs["focus"] == {} and obs["reference"] is None
+    assert obs["flags"] == [{"id": "later_nights", "sensitive": False, "basis": "own"}]

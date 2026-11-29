@@ -561,11 +561,15 @@ def for_person(observed: dict[str, Any], days: list[dict[str, Any]]) -> None:
     """Remove sensitive-site tracks and flags, and the comparison with the typical (reference) range.
 
     The person never sees crisis or self-harm sites. The comparison with a reference group is for
-    clinicians and parents: told to the person it could frame them (expectation effect).
+    clinicians and parents: told to the person it could frame them (expectation effect). The clinical
+    setup stays with them too (care.py): no normal ranges, risk focus or per-flag sensitivity.
     """
     observed["tracks"] = [t for t in observed["tracks"] if not t["sensitive"]]
-    observed["flags"] = [f for f in observed["flags"] if not f["sensitive"] and f.get("basis") != "reference"]
+    observed["flags"] = [{k: v for k, v in f.items() if k != "sensitivity"} for f in observed["flags"]
+                         if not f["sensitive"] and f.get("basis") != "reference"]
     observed["reference"] = None
+    observed["normals"] = {}
+    observed["focus"] = {}
     for d in days:
         if d.get("observed"):
             d["observed"].pop("sensitive", None)

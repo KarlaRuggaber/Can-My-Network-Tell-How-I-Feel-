@@ -159,7 +159,9 @@ export interface Observed {
   usual: Record<string, { mean: number; sd: number; n: number }>;
   // v2: stats (mean ± SD of the pooled reference); v3 (K1): source, label, tracks (percentiles)
   reference: {
-    stats?: Record<string, { mean: number; sd: number; n: number }>; n_days?: number; people?: string[];
+    stats?: Record<string, { mean: number; sd: number; n: number }>; n_days?: number;
+    people?: string[];      // only the reference people this user may see
+    n_people?: number;      // everyone in the reference group
     source?: "pooled" | "external"; label?: string; tracks?: Record<string, ReferenceTrack & Partial<TypicalTrack>>;
     // v3 (K1) extras, see TypicalReference
     normal_assumption?: boolean; available?: ReferenceSource[]; age_band?: AgeBand;

@@ -372,3 +372,29 @@ def test_dictation_goes_to_the_local_whisper_service_only(portal, monkeypatch):
     me = TestClient(create_app(portal))
     me.post("/api/login", json={"username": "anna", "password": "pw-anna"})
     assert me.get("/api/transcribe").json() == {"available": False}
+
+
+def test_reference_names_only_the_people_the_viewer_may_see(portal, monkeypatch):
+    from cmn_frontend import api
+    from cmn_frontend.profiles import Profile as P
+    group = [P("a", "Anna", "ds_a", persona="gw_a"), P("b", "Ben", "ds_b", persona="gw_b"), P("v", "Viewed", "ds_v")]
+    monkeypatch.setattr(api, "ProfileStore", lambda settings: type("S", (), {"all": lambda self: group})())
+    monkeypatch.setattr(api, "_reference_values", lambda p, settings: {"quiet_hours": [7.0 + i for i in range(8)]})
+    viewed = group[2]
+    assert api.healthy_reference(portal, viewed)["people"] == []                     # default: no names
+    ref = api.healthy_reference(portal, viewed, can_see=lambda pid: pid == "a")
+    assert ref["people"] == ["Anna"] and ref["n_people"] == 2
+    assert api.healthy_reference(portal, viewed, can_see=lambda pid: True)["people"] == ["Anna", "Ben"]
+    tr = api.typical_reference(portal, viewed, "pooled", can_see=lambda pid: pid == "a")
+    assert tr["people"] == ["Anna"] and tr["n_people"] == 2
+
+
+def test_dictation_reports_a_broken_whisper_answer():
+    import asyncio
+    import httpx
+    from cmn_frontend import speech
+    s = speech.Speech(url="http://127.0.0.1:8601",
+                      transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>proxy</html>")))
+    with pytest.raises(speech.SpeechError) as e:
+        asyncio.run(s.transcribe(b"x", "audio/webm"))
+    assert e.value.status == 502

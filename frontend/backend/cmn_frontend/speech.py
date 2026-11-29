@@ -70,6 +70,11 @@ class Speech:
                 detail = ""
             raise SpeechError(422 if r.status_code in (400, 413, 415, 422) else 502,
                               f"Could not turn the recording into text{': ' + detail if detail else ''}.")
-        d = r.json()
+        try:
+            d = r.json()
+        except ValueError:
+            raise SpeechError(502, "The speech-to-text service gave no usable answer.")
+        if not isinstance(d, dict):
+            raise SpeechError(502, "The speech-to-text service gave no usable answer.")
         return {"text": str(d.get("text", "")).strip(), "language": d.get("language"),
                 "seconds": d.get("seconds")}

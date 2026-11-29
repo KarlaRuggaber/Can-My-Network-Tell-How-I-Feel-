@@ -3,7 +3,11 @@
 It is an explanation layer only. Claude receives the derived daily results that the portal already
 shows (likelihoods per criterion, metric values, membership degrees μ and weights w, baseline mean
 and SD, the gate per period) and explains where a finding comes from. It never sees raw packets,
-IP addresses, hostnames or device names, and it must not diagnose.
+IP addresses, hostnames or the network's device labels, and it must not diagnose. From the care plan
+it gets the routine the person stated, including the names they gave their devices ("iPhone",
+"school laptop"; never the addresses linked to them), and their away periods; clinicians and parents
+also give it the clinical setup (purpose, history, concerns, treatment, focus, normal ranges) and
+their day notes. The person's own view never includes the clinical setup or the notes.
 
 Off by default, because questions and these derived results are sent to a model. A multi-profile
 user turns it on in the portal (Settings → Assistant) and chooses the provider: Anthropic (Claude,
@@ -102,12 +106,29 @@ class AssistantConfig:
         model = (f.get("models") or {}).get(provider) or env_model or p["default_model"]
         out = {"enabled": bool(f.get("enabled", env_on)), "provider": provider, "model": model, "api_key": key}
         if provider == "local":
-            out["base_url"] = (f.get("base_urls") or {}).get("local") or os.environ.get("CMN_LOCAL_URL") \
-                or p["default_base_url"]
+            out["base_url"], out["api_key"] = self._local_endpoint(f)
             fb = self._fallback(f)
             if fb:
                 out["fallback"] = fb
         return out
+
+    @staticmethod
+    def _local_endpoint(f: dict[str, Any]) -> tuple[str, str]:
+        """(base URL, key) of the local model. A key belongs to its endpoint: the stored key to the stored
+        URL (save() drops it when the URL changes), CMN_LOCAL_API_KEY to CMN_LOCAL_URL (or the default),
+        so a URL changed in the portal never receives a key that was set up for another server."""
+        p = PROVIDERS["local"]
+        env_url = (os.environ.get("CMN_LOCAL_URL") or p["default_base_url"]).rstrip("/")
+        url = ((f.get("base_urls") or {}).get("local") or env_url).rstrip("/")
+        stored = (f.get("api_keys") or {}).get("local")
+        if stored:
+            return url, stored
+        return url, os.environ.get(p["key_env"], "") if url == env_url else ""
+
+    def local_key_for(self, url: str) -> str:
+        """The local key, but only when `url` is the configured local endpoint; else ""."""
+        base, key = self._local_endpoint(self._file())
+        return key if url.rstrip("/") == base else ""
 
     @staticmethod
     def _fallback_on(f: dict[str, Any]) -> bool:
@@ -133,9 +154,16 @@ class AssistantConfig:
         f = self._file()
         base_url = (f.get("base_urls") or {}).get("local") or os.environ.get("CMN_LOCAL_URL") \
             or PROVIDERS["local"]["default_base_url"]
-        # Local model: nothing leaves the team's computers, so no notice. Claude: one short sentence.
-        # (When Claude stands in for an unreachable local model, that answer says so itself.)
-        notice = "" if local else "Answers are written by Anthropic's Claude (USA)."
+        # Local model without fallback: nothing leaves the team's computers, so no notice. Claude: one
+        # short sentence. Local model with Claude as fallback: the data can reach Claude too, so people
+        # are told before they ask (that answer also starts with a note of its own).
+        if not local:
+            notice = "Answers are written by Anthropic's Claude (USA)."
+        elif c.get("fallback"):
+            notice = ("Answers are written by a model on the team's own computers; when it cannot be reached, "
+                      "Anthropic's Claude (USA) answers instead.")
+        else:
+            notice = ""
         return {"enabled": c["enabled"], "provider": c["provider"], "model": c["model"],
                 "default_model": p["default_model"],
                 "has_key": True if local else (bool(c["api_key"]) or _anthropic_profile()),
@@ -169,10 +197,14 @@ class AssistantConfig:
             else:
                 keys.pop(provider, None)
         if base_url is not None and provider == "local":
+            old_url, _ = self._local_endpoint(f)
             if base_url.strip():
                 urls["local"] = llm.check_base_url(base_url)
             else:
                 urls.pop("local", None)
+            new_url, _ = self._local_endpoint({"base_urls": urls})
+            if new_url != old_url and api_key is None:
+                keys.pop("local", None)     # a stored key never follows the endpoint to another server
         fb = f.get("fallback") if fallback is None else ("anthropic" if fallback else "")
         f = {"enabled": bool(enabled), "provider": provider, "models": models, "api_keys": keys,
              **({"base_urls": urls} if urls else {}), **({"fallback": fb} if fb is not None else {})}
@@ -446,7 +478,7 @@ def _typical_reference(ref: dict[str, Any]) -> dict[str, Any]:
     return {
         "note": ("pooled usual weeks of other people (scripted personas' baseline weeks, or volunteers); small "
                  "and mixed lifestyles, so a difference can reflect lifestyle"),
-        "people": len(ref.get("people") or []), "days": ref.get("n_days"),
+        "people": ref.get("n_people", len(ref.get("people") or [])), "days": ref.get("n_days"),
         "mean_sd": {k: {"mean": _r(v["mean"]), "sd": _r(v["sd"])} for k, v in (ref.get("stats") or {}).items()},
         "clock_times": {k: {"mean": _clock(v["mean"]), "sd_minutes": _show("min", v["sd"])}
                         for k, v in (ref.get("stats") or {}).items() if k in CLOCK_TRACKS},
@@ -486,7 +518,9 @@ def observed_context(days: list[dict[str, Any]], obs: dict[str, Any], person_vie
 
 def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                   metric_labels: dict[str, str]) -> dict[str, Any]:
-    """The data Claude may use, derived from a timeline (no IPs, hostnames or device names)."""
+    """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels;
+    the routine's device names as the person wrote them, and (clinicians and parents only) the clinical
+    setup and the day notes."""
     configured = [c for c in fasl.CRIT_KEYS if cfg.configured(c)]
     if person_view:   # everyday descriptions instead of the metric code's technical labels
         metric_labels = {**metric_labels, **PLAIN_METRICS}

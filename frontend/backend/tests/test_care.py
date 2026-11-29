@@ -177,6 +177,8 @@ def test_onboarding_and_care_plan_permissions(portal):
     tl_doc = doc.get("/api/profiles/pat").json()
     assert tl_doc["care"]["purpose"] == "treatment" and tl_doc["care"]["change_flags"] is True
     assert tl_pat["observed"]["focus"] == {}
+    assert tl_pat["observed"]["normals"] == {}          # the clinician's normal ranges stay with them
+    assert all("sensitivity" not in f for f in tl_pat["observed"]["flags"])
     tl_doc = doc.get("/api/profiles/pat").json()
     assert tl_doc["observed"]["focus"]["later_nights"]["sensitivity"] == "strict"
     assert tl_doc["observed"]["normals"]["quiet_start"]["max"] == 30
@@ -219,3 +221,34 @@ def test_setup_suggestions_are_validated(portal):
     assert [c["criterion"] for c in out["criteria"]] == ["C4"]
     assert [x["id"] for x in out["risks"]] == ["later_nights", "sensitive_sites"]
     assert out["risks"][1]["enabled"] is True and out["risks"][1]["reason"].startswith("Kept on")
+
+
+def test_reference_leaves_out_away_periods_and_changes_the_signature(portal):
+    from cmn_frontend import api
+    from cmn_frontend.profiles import Profile, ProfileStore
+    vol = Profile("pat", "Pat", DS, reference="all")
+    before = api._reference_values(vol, portal)
+    assert before and all(len(v) == 1 for v in before.values())     # 08.11. is the one complete day
+    sig = api.reference_signature(portal)
+    assert sig == (api._mtime(portal.home_dir / "care.json"),)        # pat is not in the reference group
+    ProfileStore(portal).upsert(vol)
+    sig = api.reference_signature(portal)
+    pat = _client(portal, "pat", "pw-pat")
+    pat.put("/api/profiles/pat/care/away", json={"away_periods": [{"from": "2026-11-08", "to": "2026-11-08", "reason": "holiday"}]})
+    assert api._reference_values(vol, portal) == {}                 # a holiday is no usual day for others
+    assert api.reference_signature(portal) != sig                   # the person list recomputes its flags
+
+
+def test_endpoint_check_never_sends_the_stored_key_elsewhere(portal, monkeypatch):
+    from cmn_frontend import api
+    monkeypatch.delenv("CMN_LOCAL_URL", raising=False)
+    monkeypatch.setenv("CMN_LOCAL_API_KEY", "secret-key")
+    calls = []
+    monkeypatch.setattr(api.llm, "check_local",
+                        lambda url, model, key="", client=None: calls.append((url, key)) or {"ok": True, "message": "", "models": []})
+    doc = _client(portal, "doc", "pw-doc")
+    doc.post("/api/assistant/check", json={"base_url": "https://attacker.example/v1", "model": "m"})
+    doc.post("/api/assistant/check", json={"base_url": "http://127.0.0.1:11434/v1", "model": "m"})
+    doc.post("/api/assistant/check", json={"base_url": "http://laptop:11434/v1", "model": "m", "api_key": "typed"})
+    assert calls == [("https://attacker.example/v1", ""), ("http://127.0.0.1:11434/v1", "secret-key"),
+                     ("http://laptop:11434/v1", "typed")]

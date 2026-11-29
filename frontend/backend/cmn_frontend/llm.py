@@ -175,6 +175,7 @@ def warm_local(cfg: dict[str, Any], system: str | list[dict[str, Any]], client: 
 
     def run() -> None:
         ok = False
+        http = None
         try:
             body = {"model": cfg["model"], "stream": False, "max_tokens": 1, "temperature": 0.3,
                     "messages": [{"role": "system", "content": system_text(system)},
@@ -186,6 +187,8 @@ def warm_local(cfg: dict[str, Any], system: str | list[dict[str, Any]], client: 
         except Exception:   # a failed warm-up only means the first question is slow
             ok = False
         finally:
+            if client is None and http is not None:
+                http.close()
             with _warm_lock:
                 _warm.update(busy=False, at=time.monotonic() if ok else 0.0, key=key if ok else None)
 
@@ -284,8 +287,10 @@ def _claude_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, 
         raise LLMError("could not reach the Anthropic API")
     if msg.stop_reason == "refusal":
         raise LLMError("the assistant could not answer this")
+    if msg.stop_reason == "max_tokens":
+        raise LLMError("the assistant's answer was cut off")
     text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-    return json.loads(text)
+    return parse_json(text)      # LLMError with a short reason, never a raw parser message
 
 
 # ---- local, OpenAI-compatible ----

@@ -14,7 +14,7 @@ import os
 import statistics
 from datetime import date, timedelta
 from functools import lru_cache
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
@@ -112,7 +112,9 @@ def profile_meta(p: Profile) -> dict[str, Any]:
 
 
 def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
-                   reference_source: str | None = None, age_band: str | None = None) -> dict[str, Any]:
+                   reference_source: str | None = None, age_band: str | None = None,
+                   can_see: Callable[[str], bool] | None = None) -> dict[str, Any]:
+    """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names)."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
@@ -161,7 +163,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                  for d in days}
     obs = observed.build(days, [rec.get("activity") for _, rec in records], baseline_stats,
                          lambda k: labels.get(k, k),
-                         reference=typical_reference(settings, profile, reference_source, age_band),
+                         reference=typical_reference(settings, profile, reference_source, age_band, can_see),
                          day_types=day_types, focus=clinical.get("focus"), normals=clinical.get("normals"),
                          changes=care_mod.change_flags_on(care.get("clinical")))   # one rule: the care plan's (K5)
     if obs.get("reference") is not None:
@@ -186,12 +188,19 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
 _REF_CACHE: dict[tuple, dict[str, list[float]]] = {}
 
 
-def _reference_values(p: Profile, settings: Settings) -> dict[str, list[float]]:
-    """Observed track values of one person's days that count as healthy reference (cached)."""
+def _folder_sig(p: Profile, settings: Settings) -> tuple[int, float]:
+    """(number of day records, newest mtime) of a person's cache folder: changes when a day is synced."""
     folder = settings.cache_dir / p.cache_name
-    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    key = (p.cache_name, p.reference_mode, p.baseline_first, p.baseline_last, observed.active_packets(),
-           len(files), max((f.stat().st_mtime for f in files), default=0.0))
+    files = list(folder.glob("*.json")) if folder.is_dir() else []
+    return len(files), max((_mtime(f) for f in files), default=0.0)
+
+
+def _reference_values(p: Profile, settings: Settings) -> dict[str, list[float]]:
+    """Observed track values of one person's days that count as healthy reference (cached).
+
+    The person's away periods (holidays, hospital stays) are left out, as in their own usual range."""
+    key = (p.id, p.cache_name, p.reference_mode, p.baseline_first, p.baseline_last, observed.active_packets(),
+           *_folder_sig(p, settings), _mtime(settings.home_dir / "care.json"))
     if key in _REF_CACHE:
         return _REF_CACHE[key]
     records = list(DayStore(settings.cache_dir).days(p.cache_name))
@@ -199,37 +208,55 @@ def _reference_values(p: Profile, settings: Settings) -> dict[str, list[float]]:
     days = [{"date": day.isoformat(), "phase": phase_of.get(day, "unknown"), "complete": i + 1 < len(records),
              "packets_kept": rec.get("packets_kept"), "metrics": rec.get("metrics", {})}
             for i, (day, rec) in enumerate(records)]
-    observed.build(days, [rec.get("activity") for _, rec in records], {})
+    care = care_mod.CareStore(settings.home_dir).get(p.id)
+    day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
+                 for d in days}
+    observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types)
     mode = p.reference_mode
     vals = observed.track_values(
-        days, lambda d: d["complete"] and d["observed"]["has_data"] and (mode == "all" or d["phase"] == "baseline"))
+        days, lambda d: d["complete"] and d["observed"]["has_data"] and d["observed"]["day_type"] != "away_period"
+        and (mode == "all" or d["phase"] == "baseline"))
     _REF_CACHE[key] = vals
     return vals
 
 
-def healthy_reference(settings: Settings, viewed: Profile, with_values: bool = False) -> dict[str, Any] | None:
+def reference_signature(settings: Settings) -> tuple:
+    """Changes whenever the pooled reference group could change (its people, their days, care plans)."""
+    return (_mtime(settings.home_dir / "care.json"),) + tuple(
+        (p.id, p.source, p.reference_mode, *_folder_sig(p, settings))
+        for p in ProfileStore(settings).all() if p.reference_mode != "none")
+
+
+def healthy_reference(settings: Settings, viewed: Profile, with_values: bool = False,
+                      can_see: Callable[[str], bool] | None = None) -> dict[str, Any] | None:
     """Pooled days of the other people in the reference group (never the viewed person's own source).
 
     By default the scripted personas' baseline days: they live a healthy everyday profile
     (profiles/tier0-healthy) before their clinical phase. Healthy volunteers can be added by
     setting a person's healthy reference to "all days".
+
+    `people` names only those the viewer may see (`can_see(profile id)`; None: nobody), so a parent
+    with access to one child never learns who else is in the group; `n_people` counts everyone.
     """
     pooled: dict[str, list[float]] = {}
-    people, n_days = [], 0
+    people, n_people, n_days = [], 0, 0
     for p in ProfileStore(settings).all():
         if p.reference_mode == "none" or p.source == viewed.source:
             continue
         vals = _reference_values(p, settings)
         if not vals:
             continue
-        people.append(p.name)
+        n_people += 1
+        if can_see is not None and can_see(p.id):
+            people.append(p.name)
         n_days += max(len(v) for v in vals.values())
         for k, v in vals.items():
             pooled.setdefault(k, []).extend(v)
     stats = observed.reference_stats(pooled)
     if not stats:
         return None
-    return {"stats": stats, "n_days": n_days, "people": people, **({"values": pooled} if with_values else {})}
+    return {"stats": stats, "n_days": n_days, "people": people, "n_people": n_people,
+            **({"values": pooled} if with_values else {})}
 
 
 REFERENCE_SOURCES = ("pooled", "external")
@@ -241,7 +268,8 @@ def reference_source_default() -> str:
 
 
 def typical_reference(settings: Settings, viewed: Profile, source: str | None = None,
-                      age_band: str | None = None) -> dict[str, Any] | None:
+                      age_band: str | None = None,
+                      can_see: Callable[[str], bool] | None = None) -> dict[str, Any] | None:
     """The typical (reference-group) range for the viewed person, from the chosen source.
 
     "pooled" (default): other people's usual days, empirical percentiles. "external": published
@@ -250,10 +278,11 @@ def typical_reference(settings: Settings, viewed: Profile, source: str | None = 
     source = source if source in REFERENCE_SOURCES else reference_source_default()
     if source == "external":
         return norms.external_reference(age_band)
-    pooled = healthy_reference(settings, viewed, with_values=True)
+    pooled = healthy_reference(settings, viewed, with_values=True, can_see=can_see)
     if not pooled:
         return None
-    return observed.pooled_reference(pooled["values"], pooled["n_days"], pooled["people"])
+    ref = observed.pooled_reference(pooled["values"], pooled["n_days"], pooled["people"])
+    return {**ref, "n_people": pooled["n_people"]} if ref else None
 
 
 _ATTENTION_CACHE: dict[str, tuple[tuple, dict[str, Any]]] = {}
@@ -266,22 +295,25 @@ def _mtime(path: Any) -> float:
         return 0.0
 
 
-def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[str, Any]) -> dict[str, Any]:
+def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[str, Any],
+                      ref_sig: tuple | None = None) -> dict[str, Any]:
     """{flags, alert} for the person list: open risk flags and whether a crisis/self-harm flag is on.
 
-    Cached until the person's day records, the care plan, the notes, the profiles or the FASL config
-    change, so a list of many people does not rebuild every timeline on each request.
+    Cached until the person's day records, the care plan, the notes, the profiles, the FASL config or
+    the reference group's days change (flags "than typical" depend on those), so a list of many people
+    does not rebuild every timeline on each request. `ref_sig`: reference_signature(), computed once
+    per list.
     """
-    folder = settings.cache_dir / p.cache_name
-    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    n_files, newest = _folder_sig(p, settings)
     home = settings.home_dir
-    key = (repr(p.to_json()), len(files), max((_mtime(f) for f in files), default=0.0),
+    key = (repr(p.to_json()), n_files, newest,
            _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
-           _mtime(settings.fasl_config), observed.active_packets(), reference_source_default(), norms.age_band())
+           _mtime(settings.fasl_config), observed.active_packets(), reference_source_default(), norms.age_band(),
+           ref_sig if ref_sig is not None else reference_signature(settings))
     hit = _ATTENTION_CACHE.get(p.id)
     if hit and hit[0] == key:
         return hit[1]
-    if not files:
+    if not n_files:
         out = {"flags": 0, "alert": False}
     else:
         tl = build_timeline(p, settings, cfg_fn())
@@ -366,6 +398,7 @@ class AssistantSettingsBody(BaseModel):
 class AssistantCheckBody(BaseModel):
     base_url: str
     model: str
+    api_key: str | None = None      # for an endpoint other than the stored one (the stored key never goes there)
 
 
 class LoginBody(BaseModel):
@@ -468,6 +501,7 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
     def list_profiles(user: auth.User = Depends(current_user)) -> list[dict[str, Any]]:
         store = DayStore(settings.cache_dir)
         out = []
+        ref_sig = None if user.role == "single" else reference_signature(settings)   # once per list
         for p in visible(user):
             days = [d for d, _ in store.days(p.cache_name)]
             meta = profile_meta(p)
@@ -480,12 +514,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,
                         "last_day": days[-1].isoformat() if days else None,
-                        **({} if person else {"attention": _attention(p)})})
+                        **({} if person else {"attention": _attention(p, ref_sig)})})
         return out
 
-    def _attention(p: Profile) -> dict[str, Any]:
+    def _attention(p: Profile, ref_sig: tuple | None = None) -> dict[str, Any]:
         try:
-            return profile_attention(p, settings, config, notes.seen(p.id))
+            return profile_attention(p, settings, config, notes.seen(p.id), ref_sig)
         except Exception:     # a broken day record must not break the person list
             return {"flags": 0, "alert": False}
 
@@ -496,7 +530,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             raise HTTPException(400, f"reference must be one of {', '.join(REFERENCE_SOURCES)}")
         if age_band is not None and age_band not in norms.AGE_BANDS:
             raise HTTPException(400, f"age_band must be one of {', '.join(norms.AGE_BANDS)}")
-        tl = build_timeline(profile_for(user, pid), settings, config(), reference, age_band)
+        tl = build_timeline(profile_for(user, pid), settings, config(), reference, age_band,
+                            can_see=user.can_see)
         if user.role == "single":
             return for_person(tl)
         return {**tl, "notes": notes.notes(pid), "seen": notes.seen(pid)}
@@ -675,8 +710,10 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             url = llm.check_base_url(body.base_url)
         except ValueError as e:
             raise HTTPException(422, str(e))
-        c = assistant_cfg.load()
-        key = c["api_key"] if c["provider"] == "local" else ""
+        if body.api_key is not None:
+            key = body.api_key.strip()
+        else:   # the stored key only goes to the endpoint it was set up for, never to a URL typed here
+            key = assistant_cfg.local_key_for(url)
         return llm.check_local(url, body.model.strip(), key, client=llm_client)
 
     def _assistant_context(pid: str, user: auth.User) -> tuple[dict[str, Any], bool, dict[str, str]]:

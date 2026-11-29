@@ -223,9 +223,10 @@ def test_fallback_setting_is_saved_and_needs_a_claude_key(tmp_path, monkeypatch)
     assert c.public()["fallback"] is True and c.public()["fallback_ready"] is False and "fallback" not in c.load()
     c.save(True, "claude-x", "sk-test", "anthropic")
     c.save(True, "qwen", None, "local", None)          # fallback None: kept
-    assert c.load()["fallback"]["model"] == "claude-x" and c.public()["notice"] == ""
+    assert c.load()["fallback"]["model"] == "claude-x"
+    assert "Claude (USA)" in c.public()["notice"]        # people are told that Claude may answer
     c.save(True, "qwen", None, "local", None, fallback=False)
-    assert "fallback" not in c.load() and c.public()["fallback"] is False
+    assert "fallback" not in c.load() and c.public()["fallback"] is False and c.public()["notice"] == ""
 
 
 # ---- warm-up of the local model ----
@@ -277,3 +278,56 @@ def test_warm_one_at_a_time_and_retry_after_failure():
     assert llm.warm_local(cfg, "sys", client=failing, background=False) == "started"
     assert llm.warm_local(cfg, "sys", client=failing, background=False) == "started"   # not marked warm
     _warm_reset()
+
+
+def test_local_key_only_goes_to_its_own_endpoint(tmp_path, monkeypatch):
+    for v in ("CMN_ASSISTANT_PROVIDER", "CMN_ASSISTANT_MODEL", "CMN_LOCAL_URL"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("CMN_LOCAL_API_KEY", "env-key")
+    c = AssistantConfig(tmp_path)
+    c.save(True, "qwen", None, "local")                          # default endpoint: the env key applies
+    assert c.load()["api_key"] == "env-key"
+    assert c.local_key_for("http://127.0.0.1:11434/v1/") == "env-key"
+    assert c.local_key_for("https://elsewhere.example/v1") == ""
+    c.save(True, "qwen", None, "local", "https://elsewhere.example/v1")
+    assert c.load()["api_key"] == ""                             # the env key does not follow the URL
+    c.save(True, "qwen", "stored-key", "local", "http://laptop:11434/v1")
+    assert c.load()["api_key"] == "stored-key" and c.local_key_for("http://laptop:11434/v1") == "stored-key"
+    c.save(True, "qwen", None, "local", "https://attacker.example/v1")
+    assert c.load()["api_key"] == "" and "local" not in c._file()["api_keys"]   # dropped with the old URL
+    c.save(True, "qwen", "k2", "local", "http://laptop:11434/v1")
+    c.save(True, "qwen", None, "local", "http://laptop:11434/v1")            # same URL: key kept
+    assert c.load()["api_key"] == "k2"
+
+
+def test_claude_json_gives_short_reasons():
+    class Msg:
+        def __init__(self, stop, text):
+            self.stop_reason, self.content = stop, [type("B", (), {"type": "text", "text": text})()]
+
+    class Fake:
+        def __init__(self, msg):
+            self.beta = type("Beta", (), {"messages": type("M", (), {"create": lambda _s, **kw: msg})()})()
+
+    cfg = {"provider": "anthropic", "model": "claude-x", "api_key": "k"}
+    with pytest.raises(llm.LLMError, match="cut off"):
+        llm.complete_json(cfg, "s", "u", {}, client=Fake(Msg("max_tokens", '{"a": ')))
+    with pytest.raises(llm.LLMError, match="JSON"):
+        llm.complete_json(cfg, "s", "u", {}, client=Fake(Msg("end_turn", "not json")))
+    assert llm.complete_json(cfg, "s", "u", {}, client=Fake(Msg("end_turn", '{"a": 1}'))) == {"a": 1}
+
+
+def test_warm_up_closes_its_own_client(monkeypatch):
+    closed = []
+
+    class Http:
+        def post(self, url, json):
+            return httpx.Response(200, json={})
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(llm, "_warm", {"key": None, "busy": False, "at": 0.0})
+    monkeypatch.setattr(llm, "_local_client", lambda cfg, client: client or Http())
+    cfg = {"provider": "local", "model": "m", "base_url": "http://laptop:11434/v1"}
+    assert llm.warm_local(cfg, "system", background=False) == "started" and closed == [True]

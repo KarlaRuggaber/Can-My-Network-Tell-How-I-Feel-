@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Day, RiskFlag, Timeline } from "../api";
 import { DataLabel } from "./DataLabel";
-import { Overview } from "./Overview";
+import { Overview, referencePeople } from "./Overview";
 import { Timeline as TimelineView } from "./Timeline";
 
 // ECharts needs a real layout; the tests check the page structure, not the charts.
@@ -117,5 +117,14 @@ describe("Timeline, person view", () => {
     expect(container.querySelectorAll(".hour")).toHaveLength(48);
     expect(screen.queryByText("Later nights")).toBeNull();
     expect(screen.queryByText(/Add note/)).toBeNull();
+  });
+});
+
+describe("referencePeople", () => {
+  it("names the reference people only when the user may see all of them", () => {
+    expect(referencePeople(["Anna", "Ben"], 2)).toBe("Anna and Ben");
+    expect(referencePeople(["Anna"], 3)).toBe("3 other people");
+    expect(referencePeople([], 1)).toBe("1 other person");
+    expect(referencePeople(["Anna"])).toBe("Anna");          // v2 records without a count
   });
 });

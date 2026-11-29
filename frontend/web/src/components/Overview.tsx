@@ -126,7 +126,7 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk }: Props) {
   const refNote = obs.reference && (obs.reference.label
     ? <>Typical range: {obs.reference.label}{obs.reference.source === "external" ? " (published norms; a proxy, see the note on each chart)" : ""}.
         Owls and larks are not flagged: only several days outside the typical range count.</>
-    : <>Typical range: {obs.reference.n_days} usual days of {(obs.reference.people ?? []).join(" and ")} (their everyday weeks, without {name}).
+    : <>Typical range: {obs.reference.n_days} usual days of {referencePeople(obs.reference.people, obs.reference.n_people)} (their everyday weeks, without {name}).
         A small reference that mixes lifestyles: a difference can reflect a lifestyle (student vs. office job) rather than health.
         Works from the first week, before {name}'s own baseline exists.</>);
 
@@ -310,6 +310,14 @@ function typicalTitle(t: Typical): string {
     t.citation ? `Source: ${t.citation}` : "",
     t.proxyNote ? `Note: ${t.proxyNote}` : "",
   ].filter(Boolean).join("\n");
+}
+
+/** Names of the reference people when this user may see all of them, else only how many there are. */
+export function referencePeople(people: string[] | undefined, n?: number): string {
+  const names = people ?? [];
+  const total = n ?? names.length;
+  if (names.length && names.length === total) return names.join(" and ");
+  return `${total} other ${total === 1 ? "person" : "people"}`;
 }
 
 function selectedIndex(days: Day[], d: string | null) {
