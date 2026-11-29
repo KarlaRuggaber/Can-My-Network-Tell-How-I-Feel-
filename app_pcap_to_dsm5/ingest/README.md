@@ -89,8 +89,9 @@ the reload; to re-assign old data, delete the affected dataset folders and the s
 
 ## Real devices (phones and laptops on the access point)
 
-Not set up yet: during the live run (until 22.11.2026) the datasets are simulated profiles only. This
-section is the checklist for the first real users.
+During the live run (until 22.11.2026) the datasets were simulated profiles only. Since 28.11.2026
+one real device is set up this way: Karla's iPhone (`gw_karla_a`), on the study WiFi and through the
+mobile-data VPN (`MobileDataVPN.md`). This section is the checklist for each further real user.
 
 **Why the MAC.** Real devices get their IP from dnsmasq (pool `10.42.0.100–200`, 12-hour leases), so an
 IP can change or move to another device. The ingest therefore identifies a device by its MAC first and

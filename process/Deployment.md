@@ -1,5 +1,9 @@
 # Deployment: Live Ingest and Analysis App on the Gateway
 
+> Since 28.11.2026 the gateway is the HP EliteDesk 800 G6 Mini (`cmn-gateway`, Tailscale
+> 100.76.162.44). Host names, addresses and SSH commands below refer to the ThinkCentre as it was set
+> up in October. What moved and what changed: [HardwareSetup.md](HardwareSetup.md) §18.
+
 ## 1. What we did and why
 
 On 16.10.2026 we connected the capture gateway ([HardwareSetup.md](HardwareSetup.md)) to the thesis analysis app (`app_pcap_to_dsm5`). Before, the app only accepted PCAP files uploaded by hand. Now every 60-second capture file is turned into the app's data format within seconds, and the app runs on the gateway itself.

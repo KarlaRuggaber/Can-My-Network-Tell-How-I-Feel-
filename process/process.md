@@ -438,13 +438,44 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 <details>
 <summary><b>Week 11</b> (23.11 – 29.11)</summary>
 
-**Call with Clemens Stachl** (online, proposed): Wed 25.11 from 10:00, input on the portal prototype
+**Call with Clemens Stachl:** the call proposed for Wed 25.11 took place earlier, on Thu 19.11 (week 10).
 
 **Supervisor meeting:** Fri 27.11
 - **Done:**
   - **Product name:** the placeholder "Rhythm" becomes **Meanwhile**, slogan "notices when your routines drift" (27.11, chosen for the video: the name answers what happens between sessions). Login page shows the slogan; app bar, footer and assistant keep the subtitle "Home network overview". The video script is in the project folder (`Video/Drehbuch-und-Strategie.md`, outside git).
 - **Next / open:**
 - **Blockers / notes:**
+
+**Gateway moved to the HP EliteDesk:** Fri 27.11 – Sat 28.11 (Karla)
+- **Why:** the ThinkCentre M720q has 8 GB RAM, and capture, ingest, UniFi, runner and portal used most of it; the app, the portal export, the evaluation and the local model ran on laptops. The HP EliteDesk 800 G6 Mini has 32 GB, so everything runs on the gateway.
+- **Done:**
+  - Ubuntu Server 26.04 installed fresh on the HP (`cmn-gateway`, Tailscale 100.76.162.44), configuration copied from the ThinkCentre, tapcap rebuilt from source. Runner, peer stack, portal v3, Whisper, UniFi OS Server and Ollama installed; reboot test passed.
+  - **Data** copied over the home WiFi with `rsync`: 7 GB home pcaps, 288 GB simulation pcaps, Parquet, ingest state, runner sessions, portal homes. About 20 h at 4 MB/s (the ThinkCentre's WiFi was the limit, no free network cable).
+  - **UniFi:** the old controller's console password was unknown, so the new controller was restored from the automatic backup of 31.10. The access point came back without re-adoption.
+  - **Switch-over** 28.11 about 18:00: final sync, then only the access point's cable moved to the HP. Checks: AP, a phone on the study WiFi, the simulated devices, ingest continued from the copied state (nothing counted twice), portal, second reboot test.
+  - **Portal link** is now `https://cmn-gateway.tail24b64c.ts.net`: the name `minipc` belongs to the ThinkCentre in the admin console of Thierry's tailnet and could not be moved. Deploy scripts point to the HP.
+  - **Local model on the gateway itself:** Ollama with `qwen3.5:4b` (32k context) on the HP; the portal's local model URL now points to it instead of a laptop.
+  - The ThinkCentre is idle (everything stopped), kept as a fallback for about two weeks, then wiped.
+- **Problems:** blank UniFi page (old login cookie for `localhost`, fixed with a private window); the HP's own test runs had written 1,163 simulation pcaps into the copied folder (found by comparing file lists, moved aside); macOS `._*` files copied into `/etc/systemd/system` were read as drop-ins (removed).
+- Details: [GatewayMigration.md](GatewayMigration.md), [HardwareSetup.md](HardwareSetup.md) §18.
+
+**First real device: Karla's iPhone on the study WiFi:** Sat 28.11 (Karla)
+- Set up as in [ingest/README.md](../app_pcap_to_dsm5/ingest/README.md) "Real devices" (MAC first, PR #18): fixed private Wi-Fi address on the iPhone, DHCP reservation `10.42.0.21`, a line in the gateway-local `devices.real.csv`, dataset `gw_karla_a`, person "Karla" in the portal. The MAC is not in the repository.
+- The portal shows her as pending until day records are exported.
+
+**Mobile data through a VPN:** Sat 28.11 – Sun 29.11 (Karla)
+- The plan of week 10 built on the HP: WireGuard `wg0` (`10.42.2.0/24`), a capture instance `tapcap@wg0`, the ingest knows the VPN network, DNS for the tunnel, the name `cmn-k.duckdns.org` (updated by the HP every 5 min). Karla's iPhone has the VPN address `10.42.2.21` in the same dataset `gw_karla_a` as at home.
+- **Problem: the home line (Wingo) had carrier-grade NAT**, so no port forward was possible. First tried IPv6 (the line has public IPv6; firewall rule on the Internet-Box), but Karla's 4G is IPv4-only, so the phone never reached the gateway.
+- **Solution:** public IPv4 switched on in myWingo (a checkbox in the internet account, free, active within about an hour), then a port forward UDP 51820 to the HP.
+- **Test** 29.11 12:42 on 4G: handshake from the mobile network, 2,529 packets of `10.42.2.21` ingested into `gw_karla_a`. On the phone, the tunnel switches on by itself on mobile data and foreign WiFi, and stays off on the study WiFi (the gateway sees that traffic directly).
+- **Lesson:** check for carrier-grade NAT first. IPv6 alone only works if the phone's mobile network also has IPv6.
+- Details: [MobileDataVPN.md](MobileDataVPN.md).
+
+**Open after the move:**
+- Export day records for `gw_karla_a` after a few days, so the portal shows real data
+- Thierry's phone through the VPN (needs his written consent)
+- Remove the temporary passwordless sudo rule on the HP; wipe the ThinkCentre around mid-December
+- Merge `gateway-hp` and Thierry's `evaluation-results` into `main`
 
 </details>
 
