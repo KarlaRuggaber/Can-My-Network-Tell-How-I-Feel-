@@ -1,0 +1,91 @@
+"""Calibration night (calibrate.py): a person's own background hosts and cutoff, saved to the profile
+and used by the export and the portal (solution 3 of the review of PR 47)."""
+
+import json
+from datetime import date, datetime
+
+import pandas as pd
+
+from cmn_frontend import api, calibrate, orgs
+from cmn_frontend import observed as ob
+from cmn_frontend.export import export_dataset
+from cmn_frontend.profiles import Device, Profile, ProfileStore
+from cmn_frontend.store import DayStore
+from fixtures import DS, PHONE_IP, make_run
+
+PHONE, MAC = "10.42.2.21", "10.42.2.22"
+START = datetime(2026, 11, 30, 1, 0)
+
+
+def _night():
+    """01:00-05:00: a university sync service every third slot, a chat app's keep-alive every second
+    slot, the MacBook's cloud drive every fourth, and one housekeeping burst with 5 services at 01:25."""
+    rows = []
+
+    def add(minute, dev, host, n=3):
+        t = pd.Timestamp(START) + pd.Timedelta(minutes=minute)
+        rows.extend([{"Timestamp": t, "Source IP": dev, "Destination IP": "8.8.4.4", "Source Port": 50000,
+                      "Destination Port": 443, "IsDNS": False, "ResolvedHost": host}] * n)
+
+    for s in range(48):
+        if s % 3 == 0:
+            add(s * 5 + 1, PHONE, "integration.uni.example")
+        if s % 2 == 0:
+            add(s * 5 + 2, PHONE, "g.whatsapp.net")
+        if s % 4 == 0:
+            add(s * 5 + 3, MAC, "sync.drive.example")
+        add(s * 5 + 4, PHONE, "imap.gmail.com")                     # on the generic list already
+    for h in ["a.snapchat.com", "sessions.bugsnag.com", "o1.ingest.sentry.io", "app.stgallen.ch", "api.example.org"]:
+        add(25 + 1, PHONE, h)
+    return pd.DataFrame(rows)
+
+
+def test_calibration_learns_the_pollers_and_sets_the_cutoff_above_the_rest():
+    r = calibrate.calibrate([(START, _night())], 48, [PHONE, MAC])
+    assert r["coverage"] == 1.0
+    assert set(r["learned"]) == {"integration.uni.example", "g.whatsapp.net", "sync.drive.example"}
+    assert r["background"]["max"] == 5 and r["cutoff"] == 6       # the burst, plus a margin of 1
+    assert r["top_slots"][0]["slot"] == 5 and "snapchat.com" in r["top_slots"][0]["orgs"]
+    # the keep-alive host is learned, not the organisation: chatting still counts
+    assert orgs.counted_organisation("mmg.whatsapp.net", frozenset(r["learned"])) == "whatsapp.net"
+    stricter = calibrate.calibrate([(START, _night())], 48, [PHONE, MAC], margin=3, regular=0.4)
+    assert stricter["cutoff"] == 8 and set(stricter["learned"]) == {"g.whatsapp.net"}
+
+
+def test_devices_that_were_off_are_not_a_calibration():
+    df = _night()
+    r = calibrate.calibrate([(START, df[df["Timestamp"] < pd.Timestamp(START) + pd.Timedelta(minutes=60)])], 48, [PHONE])
+    assert r["coverage"] == 0.25 and r["coverage"] < calibrate.MIN_COVERAGE
+
+
+def test_proposal_keeps_the_other_settings():
+    r = calibrate.calibrate([(START, _night())], 48, [PHONE, MAC])
+    prop = calibrate.proposed_in_use({"hostless": 1000, "exclude": ["old.example.org"]}, r,
+                                     [(START, START.replace(hour=5))], 0.2, 1)
+    assert prop["rule"] == "orgs" and prop["cutoff"] == 6 and prop["hostless"] == 1000
+    assert prop["exclude"][0] == "g.whatsapp.net" and "old.example.org" in prop["exclude"]
+    assert prop["calibration"]["windows"] == [["2026-11-30T01:00", "2026-11-30T05:00"]]
+
+
+def test_calibration_end_to_end(tmp_path, monkeypatch, capsys):
+    """CLI with --save on the synthetic run, then the export and the portal use the result."""
+    s = make_run(tmp_path)
+    for k, v in {"CMN_DATA": s.data_dir, "CMN_PROCESSED": s.processed_dir, "CMN_RUN": s.run_dir,
+                 "CMN_CACHE": s.cache_dir, "CMN_HOME": s.home_dir, "CMN_DEVICES": s.devices_csv,
+                 "CMN_DAILY_TABLES": s.daily_tables}.items():
+        monkeypatch.setenv(k, str(v))
+    ProfileStore(s).upsert(Profile("tester", "Tester", DS, all_devices=True, devices=[Device(PHONE_IP, "phone")]))
+    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--save"]) == 0
+    in_use = ProfileStore(s).get("tester").in_use
+    assert in_use["rule"] == "orgs" and in_use["exclude"] == ["www.nzz.ch"] and in_use["cutoff"] == 2
+    assert json.loads(capsys.readouterr().out.split("in_use for the profile:")[0])["coverage"] == 1.0
+    export_dataset(DS, s, in_use=in_use)
+    rec = DayStore(s.cache_dir).load(DS, date(2026, 11, 9))
+    rule = api.in_use_rule(ProfileStore(s).get("tester"))
+    assert rec["activity"]["orgs_version"] == rule["version"] and max(rec["activity"]["orgs"]) == 0
+    days = [{"date": d.isoformat(), "phase": "baseline", "complete": True, "packets_kept": r["packets_kept"],
+             "metrics": {}} for d, r in DayStore(s.cache_dir).days(DS)]
+    acts = [r["activity"] for _, r in DayStore(s.cache_dir).days(DS)]
+    out = ob.build(days, acts, {}, active_orgs=rule["cutoff"], orgs_version=rule["version"])
+    assert out["params"]["active_rule"] == "orgs"
+    assert calibrate.main(["nobody", "--night", "2026-11-09"]) == 1
