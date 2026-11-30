@@ -116,8 +116,34 @@ def read_partitions(files: list[Path]) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-def prepare_day(df: pd.DataFrame, day: date, code: MetricCode) -> pd.DataFrame:
-    """Timestamp normalisation, day filter, hostname enrichment, background removal (as the page)."""
+@dataclass(frozen=True)
+class InUseOptions:
+    """A person's settings for the day records (profiles.Profile.in_use): their own hosts that do
+    not count towards "in use" (calibration night), and whether the criteria of a real person are
+    computed without the phone's sync and housekeeping (orgs.criteria_background_mask)."""
+    exclude: tuple[str, ...] = ()
+    criteria_filter: bool = False
+
+    @classmethod
+    def of(cls, in_use: dict[str, Any] | None) -> "InUseOptions":
+        in_use = in_use or {}
+        return cls(tuple(sorted(str(h) for h in in_use.get("exclude") or [])),
+                   bool(in_use.get("criteria_filter")))
+
+    def signature(self) -> str:
+        """Stored with the day record; a new calibration or filter setting recomputes the days."""
+        return f"{orgs.signature(self.exclude)}{'-cf' if self.criteria_filter else ''}"
+
+
+NO_OPTIONS = InUseOptions()
+
+
+def prepare_day(df: pd.DataFrame, day: date, code: MetricCode,
+                options: InUseOptions = NO_OPTIONS) -> pd.DataFrame:
+    """Timestamp normalisation, day filter, hostname enrichment, background removal (as the page).
+
+    With options.criteria_filter (real people, opt-in), the phone's mail/calendar sync and operating
+    system services are removed as well, so the timing and sleep criteria see the person's use."""
     if df.empty:
         return df
     df = df.copy()
@@ -129,6 +155,8 @@ def prepare_day(df: pd.DataFrame, day: date, code: MetricCode) -> pd.DataFrame:
     df["Date"] = df["Timestamp"].dt.date
     df["Hour"] = df["Timestamp"].dt.hour
     df = code.drop_background(code.enrich_with_hostnames(df))
+    if options.criteria_filter and not df.empty:
+        df = df.loc[~orgs.criteria_background_mask(df, options.exclude)]
     df = df.dropna(subset=["Timestamp"]).sort_values("Timestamp")
     return df
 
@@ -162,14 +190,16 @@ def compute_metric_row(df_day: pd.DataFrame, day: date, history: pd.DataFrame,
     return today
 
 
-def activity_bins(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str]) -> dict[str, Any]:
+def activity_bins(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str],
+                  options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
     """Packets per 5-minute bin over the day, total and per simulated device (by local IP), and the
-    different organisations per bin ("orgs", see orgs.py; left out when the data has no hostnames)."""
+    different organisations per bin, for the busiest device ("orgs") and per named device
+    ("orgs_devices"), see orgs.activity_orgs (left out when the data has no hostnames)."""
     n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
     out: dict[str, Any] = {"bin_minutes": _ACTIVITY_BIN_MIN, "total": [0] * n_bins, "devices": {}}
-    org_counts = orgs.per_slot(df_day, day, _ACTIVITY_BIN_MIN, n_bins)
-    if org_counts is not None:
-        out["orgs"] = org_counts
+    org_fields = orgs.activity_orgs(df_day, day, _ACTIVITY_BIN_MIN, n_bins, ip_to_device, options.exclude)
+    if org_fields is not None:
+        out.update(org_fields)
     if df_day.empty:
         return out
     minute = (df_day["Timestamp"] - pd.Timestamp(day)).dt.total_seconds() // 60
@@ -259,20 +289,21 @@ def json_safe(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: MetricCode,
-                ip_to_device: dict[str, str], ips: list[str] | None = None) -> dict[str, Any]:
+                ip_to_device: dict[str, str], ips: list[str] | None = None,
+                options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
     raw = read_partitions(files)
     n_raw = int(len(raw))
-    df_day = prepare_day(raw, day, code)
+    df_day = prepare_day(raw, day, code, options)
     del raw
     local_ips = local_ip_counts(df_day)
     df_day = filter_devices(df_day, ips)
     if df_day.empty:
         row: dict[str, Any] = {"Date": pd.Timestamp(day)}
-        bins = activity_bins(df_day, day, ip_to_device)
+        bins = activity_bins(df_day, day, ip_to_device, options)
         first = last = None
     else:
         row = compute_metric_row(df_day, day, history, code)
-        bins = activity_bins(df_day, day, ip_to_device)
+        bins = activity_bins(df_day, day, ip_to_device, options)
         bins["site_visits"] = site_visits(df_day, day, code.site_groups)
         first = df_day["Timestamp"].iloc[0].isoformat()
         last = df_day["Timestamp"].iloc[-1].isoformat()
@@ -291,7 +322,7 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
 
 
 def activity_for_day(files: list[Path], day: date, code: MetricCode,
-                     ip_to_device: dict[str, str]) -> dict[str, Any]:
+                     ip_to_device: dict[str, str], options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
     """Only the traffic summary of a day (for days whose metrics come from a daily table)."""
     cols = ["Timestamp", "Date", "Hour", "Protocol", "Source IP", "Destination IP", "Source Port",
             "Destination Port", "Length", "IsDNS", "DNS_QNAME", "DNS_ANS_IPS", "DNS_ANS_NAME"]
@@ -306,11 +337,12 @@ def activity_for_day(files: list[Path], day: date, code: MetricCode,
                 continue
     raw = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["Timestamp"])
     n_raw = int(len(raw))
-    df_day = prepare_day(raw, day, code)
+    df_day = prepare_day(raw, day, code, options)
     del raw
     out = {
         "local_ips": local_ip_counts(df_day),
-        "activity": {**activity_bins(df_day, day, ip_to_device), "site_visits": site_visits(df_day, day, code.site_groups)},
+        "activity": {**activity_bins(df_day, day, ip_to_device, options),
+                     "site_visits": site_visits(df_day, day, code.site_groups)},
         "packets_raw": n_raw,
         "packets_kept": int(len(df_day)),
         "first_packet": df_day["Timestamp"].iloc[0].isoformat() if len(df_day) else None,

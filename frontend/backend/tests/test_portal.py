@@ -99,7 +99,7 @@ def test_device_profile_is_computed_on_its_devices_only(portal):
     assert tl["status"] == "pending" and tl["days"] == []           # not exported yet
     todo = tasks(portal, None)
     assert [t[2] for t in todo] == [DS, ProfileStore(portal).get("dns").cache_name]
-    src, ips, name, labels = todo[1]
+    src, ips, name, labels, _in_use = todo[1]
     assert ips == [RESOLVER_IP] and name.startswith(DS + "/@dev-")
     export_dataset(src, portal, ips=ips, cache_name=name, labels=labels)
     store = DayStore(portal.cache_dir)
@@ -379,7 +379,7 @@ def test_reference_names_only_the_people_the_viewer_may_see(portal, monkeypatch)
     from cmn_frontend.profiles import Profile as P
     group = [P("a", "Anna", "ds_a", persona="gw_a"), P("b", "Ben", "ds_b", persona="gw_b"), P("v", "Viewed", "ds_v")]
     monkeypatch.setattr(api, "ProfileStore", lambda settings: type("S", (), {"all": lambda self: group})())
-    monkeypatch.setattr(api, "_reference_values", lambda p, settings: {"quiet_hours": [7.0 + i for i in range(8)]})
+    monkeypatch.setattr(api, "_reference_values", lambda p, settings: ({"quiet_hours": [7.0 + i for i in range(8)]}, "packets"))
     viewed = group[2]
     assert api.healthy_reference(portal, viewed)["people"] == []                     # default: no names
     ref = api.healthy_reference(portal, viewed, can_see=lambda pid: pid == "a")

@@ -1,17 +1,29 @@
-"""'In use' for real devices from the different organisations per 5-minute slot (orgs.py), behind
-CMN_ACTIVE_ORGS and for real people only (process/BackgroundTraffic.md)."""
+"""'In use' for real devices from the different organisations per 5-minute slot and device (orgs.py),
+per profile or behind CMN_ACTIVE_ORGS for real people (process/BackgroundTraffic.md)."""
 
+import shutil
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
 
+from cmn_frontend import api, auth, daily, orgs, store
 from cmn_frontend import observed as ob
-from cmn_frontend import orgs
-from cmn_frontend.api import orgs_cutoff
+from cmn_frontend.api import create_app, in_use_rule, orgs_cutoff
 from cmn_frontend.daily import activity_bins
-from cmn_frontend.profiles import Profile
+from cmn_frontend.export import export_dataset
+from cmn_frontend.profiles import Device, Profile, ProfileStore, validate_in_use
+from fixtures import DS, PHONE_IP, make_run
 
 BINS = ob.BINS_PER_DAY
+DAY = date(2026, 11, 29)
+PHONE, MAC, GW = "10.42.2.21", "10.42.2.22", "10.42.2.1"
+
+
+def slot(hhmm: str) -> int:
+    return (int(hhmm[:2]) * 60 + int(hhmm[3:5])) // 5
 
 
 def test_sync_and_infrastructure_do_not_count():
@@ -20,7 +32,10 @@ def test_sync_and_infrastructure_do_not_count():
                  "gsa.apple.com", "gateway.icloud.com", "edge-090.usbos2.icloud-content.com",
                  "mask.apple-dns.net", "init.push-apple.com.akadns.net", "a1845.dscg2.akamai.net",
                  "h3.apis.apple.map.fastly.net", "ses.node.mnc001.mcc228.pub.3gppnetwork.org",
-                 "_dns.resolver.arpa", "token.safebrowsing.apple", "one.one.one.one", None, "", "localhost"]:
+                 "_dns.resolver.arpa", "token.safebrowsing.apple", "one.one.one.one", None, "", "localhost",
+                 # deployment background and names that never leave the home network
+                 "integration.unisg.ch", "auth.pwlan.ch", "cmn-gateway.duckdns.org",
+                 "karlas-macbook.local", "wpad.home", "router.lan", "fritz.box.fritz.box", "1.2.3.4", "2001:db8::1"]:
         assert orgs.counted_organisation(host) is None, host
 
 
@@ -29,7 +44,10 @@ def test_sites_count_as_their_organisation():
     assert orgs.counted_organisation("Claude.AI.") == "claude.ai"
     assert orgs.counted_organisation("mail.google.com") == "google.com"      # Gmail on the web is use
     assert orgs.counted_organisation("www.bbc.co.uk") == "bbc.co.uk"
+    assert orgs.counted_organisation("www.example.com.au") == "example.com.au"
     assert orgs.counted_organisation("chat.cdn.whatsapp.net") == "whatsapp.net"
+    assert orgs.counted_organisation("www.cafe.de") == "cafe.de"              # hex letters only: no address
+    assert orgs.counted_organisation("studynet.unisg.ch") == "unisg.ch"       # only the sync host is out
 
 
 def _packets(rows):
@@ -45,32 +63,80 @@ def test_per_slot_counts_different_organisations():
         ("05:33:00", "imap.gmail.com"), ("05:33:30", "gsa.apple.com"), ("05:34:00", None),
         ("05:35:00", "chat.cdn.whatsapp.net"),
     ])
-    counts = orgs.per_slot(df, date(2026, 11, 29), 5, BINS)
-    slot = (5 * 60 + 30) // 5
-    assert counts[slot] == 3 and counts[slot + 1] == 1 and sum(counts) == 4
+    counts = orgs.per_slot(df, DAY, 5, BINS)
+    s = slot("05:30")
+    assert counts[s] == 3 and counts[s + 1] == 1 and sum(counts) == 4
     # the packet bins are unchanged, the counts come along
-    bins = activity_bins(df, date(2026, 11, 29), {})
-    assert bins["total"][slot] == 8 and bins["orgs"] == counts
+    bins = activity_bins(df, DAY, {})
+    assert bins["total"][s] == 8 and bins["orgs"] == counts
 
 
 def test_no_counts_without_hostnames():
     df = _packets([("05:30:01", "claude.ai")]).drop(columns=["ResolvedHost"])
-    assert orgs.per_slot(df, date(2026, 11, 29), 5, BINS) is None
-    assert "orgs" not in activity_bins(df, date(2026, 11, 29), {})
+    assert orgs.per_slot(df, DAY, 5, BINS) is None
+    assert "orgs" not in activity_bins(df, DAY, {})
 
 
-def _night_of_syncing(with_orgs=True):
-    """Two days: packets in every slot (background syncing), real use only 07:00-08:00 and
+def _row(t, src, dst, host, dns=False, sport=50000, dport=443, ans_ips=None):
+    return {"Timestamp": pd.Timestamp(f"2026-11-29 {t}"), "Source IP": src, "Destination IP": dst,
+            "Source Port": sport, "Destination Port": dport, "IsDNS": dns, "ResolvedHost": host,
+            "DNS_ANS_NAME": host if ans_ips else None, "DNS_ANS_IPS": ans_ips}
+
+
+def test_dns_lookups_alone_do_not_count():
+    lookups = [_row(f"03:00:0{i}", PHONE, GW, h, dns=True, dport=53) for i, h in enumerate(
+        ["graph.instagram.com", "app-measurement.com", "api.segment.io", "sentry.io", "bugsnag.com",
+         "settings.crashlytics.com", "api.mixpanel.com", "firebaseinstallations.googleapis.com"])]
+    df = pd.DataFrame(lookups + [_row("03:01:00", PHONE, "31.13.1.1", "graph.instagram.com")])
+    assert orgs.per_slot(df, DAY, 5, BINS)[slot("03:00")] == 1     # only Instagram exchanged traffic
+
+
+def test_traffic_to_a_cname_target_counts_as_the_site():
+    answer = _row("10:00:00", GW, PHONE, "www.galaxus.ch", dns=True, sport=53, dport=50000,
+                  ans_ips="b'www.galaxus.ch.edgekey.net.',b'e1234.dscb.akamaiedge.net.',23.1.1.1")
+    # the phone resolved the CNAME target itself, so its traffic carries the CDN's name
+    data = [_row(f"10:05:{i:02d}", PHONE, "23.1.1.1", "e1234.dscb.akamaiedge.net") for i in range(50)]
+    counts = orgs.per_slot(pd.DataFrame([answer] + data), DAY, 5, BINS)
+    assert counts[slot("10:05")] == 1                                # galaxus.ch, not 0
+
+
+def test_devices_are_counted_apart():
+    rows = [_row("02:00:01", PHONE, "1.1.1.9", h) for h in
+            ["a.whatsapp.net", "snapchat.com", "spotify.com", "googleapis.com"]]
+    rows += [_row("02:00:02", MAC, "1.1.1.9", h) for h in ["dropbox.com", "adobe.io", "slack.com", "zoom.us"]]
+    rows += [_row("02:00:03", GW, MAC, "zoom.us", dns=True, sport=53, dport=50000)]   # DNS answer to the Mac
+    out = orgs.activity_orgs(pd.DataFrame(rows), DAY, 5, BINS, {PHONE: "phone", MAC: "mac"})
+    s = slot("02:00")
+    assert out["orgs"][s] == 4                                      # not 8: the background does not add up
+    assert out["orgs_devices"]["phone"][s] == 4 and out["orgs_devices"]["mac"][s] == 4
+    df = pd.DataFrame(rows)
+    assert orgs.device_ips(df).iloc[-1] == MAC                       # the resolver is never the device
+
+
+def test_empty_day_has_zero_counts_and_does_not_switch_the_rule():
+    """Bug 3 of the review: one day without traffic switched the whole person back to packets."""
+    bins = activity_bins(pd.DataFrame(columns=["Timestamp"]), DAY, {})
+    assert bins["orgs"] == [0] * BINS
+    days, acts = _night_of_syncing(n=14)
+    acts[3] = {"total": [0] * BINS, "bin_minutes": 5, "devices": {}}   # an old empty record without counts
+    days[3]["packets_kept"] = 0
+    out = ob.build(days, acts, {}, active_orgs=8)
+    assert out["params"]["active_rule"] == "orgs" and days[-1]["observed"]["online_hours"] == 4
+    assert days[3]["observed"]["online_hours"] == 0 and not days[3]["observed"]["has_data"]
+
+
+def _night_of_syncing(with_orgs=True, n=2, version=None):
+    """Days with packets in every slot (background syncing), real use only 07:00-08:00 and
     19:00-22:00 (many organisations), 2 organisations otherwise."""
     days, acts = [], []
-    for i in range(2):
+    for i in range(n):
         total = [300] * BINS
         org = [2] * BINS
         for b in list(range(7 * 12, 8 * 12)) + list(range(19 * 12, 22 * 12)):
             org[b] = 15
-        days.append({"date": f"2026-11-{29 + i}", "phase": "baseline", "complete": True,
-                     "packets_kept": 1000, "metrics": {}})
-        acts.append({"total": total, **({"orgs": org} if with_orgs else {})})
+        days.append({"date": (date(2026, 11, 1) + pd.Timedelta(days=i)).isoformat(), "phase": "baseline",
+                     "complete": True, "packets_kept": 1000, "metrics": {}})
+        acts.append({"total": total, **({"orgs": org, "orgs_version": version} if with_orgs else {})})
     return days, acts
 
 
@@ -85,6 +151,7 @@ def test_organisation_rule_finds_the_night():
     days, acts = _night_of_syncing()
     out = ob.build(days, acts, {}, active_orgs=8)
     assert out["params"]["active_rule"] == "orgs" and out["params"]["active_orgs"] == 8
+    assert out["params"]["active_rule_reason"] == "ok"
     o = days[1]["observed"]
     assert o["online_hours"] == 4 and o["night_minutes"] == 0
     assert (o["quiet_start"], o["quiet_end"]) == (-120, 7 * 60)      # 22:00 the day before to 07:00
@@ -94,11 +161,40 @@ def test_never_two_rules_for_one_person():
     days, acts = _night_of_syncing()
     acts[0].pop("orgs")                                  # an old record without the counts
     out = ob.build(days, acts, {}, active_orgs=8)
-    assert out["params"]["active_rule"] == "packets"
+    assert out["params"]["active_rule"] == "packets" and out["params"]["active_rule_reason"] == "missing"
     assert days[1]["observed"]["online_hours"] == 24
 
 
-def test_only_real_people_and_only_when_switched_on(monkeypatch):
+def test_counts_from_other_lists_are_not_mixed():
+    """Bug 2: counts made with older lists must not be judged together with new ones."""
+    days, acts = _night_of_syncing(version="new")
+    acts[0]["orgs_version"] = "old"
+    out = ob.build(days, acts, {}, active_orgs=8, orgs_version="new")
+    assert out["params"]["active_rule"] == "packets" and out["params"]["active_rule_reason"] == "outdated"
+    acts[0]["orgs_version"] = "new"
+    assert ob.build(days, acts, {}, active_orgs=8, orgs_version="new")["params"]["active_rule"] == "orgs"
+
+
+def test_changing_the_lists_recomputes_the_records(tmp_path, monkeypatch):
+    app_dir = tmp_path / "app"
+    (app_dir / "metrics").mkdir(parents=True)
+    before = store.code_version(app_dir)
+    copy = tmp_path / "orgs.py"
+    shutil.copy(orgs.__file__, copy)
+    copy.write_text(copy.read_text() + "\n# one more host\n")
+    monkeypatch.setattr(orgs, "__file__", str(copy))
+    assert store.code_version(app_dir) != before
+
+
+def test_hostless_traffic_is_named_on_the_day():
+    days, acts = _night_of_syncing()
+    acts[1]["orgs_unknown_share"] = 0.8
+    ob.build(days, acts, {}, active_orgs=8)
+    assert "80 % of the traffic had no hostname" in days[1]["observed"]["in_use_note"]
+    assert "in_use_note" not in days[0]["observed"]
+
+
+def test_rule_per_profile(monkeypatch):
     real = Profile.from_json({"id": "karla", "name": "Karla", "source": "gw_karla_a"})
     scripted = Profile.from_json({"id": "maria", "name": "Maria", "source": "gw_insomnia_a", "persona": "insomnia"})
     monkeypatch.delenv("CMN_ACTIVE_ORGS", raising=False)
@@ -107,3 +203,75 @@ def test_only_real_people_and_only_when_switched_on(monkeypatch):
     assert orgs_cutoff(real) == 8 and orgs_cutoff(scripted) == 0
     monkeypatch.setenv("CMN_ACTIVE_ORGS", "nonsense")
     assert orgs_cutoff(real) == 0
+    # the profile's own setting decides, also against the persona and the global setting
+    calibrated = Profile.from_json({"id": "karla", "name": "Karla", "source": "gw_karla_a",
+                                    "in_use": {"rule": "orgs", "cutoff": 5, "exclude": ["sync.example.org"]}})
+    r = in_use_rule(calibrated)
+    assert r["rule"] == "orgs" and r["cutoff"] == 5 and r["version"] == orgs.signature(["sync.example.org"])
+    assert r["version"] != orgs.signature()
+    monkeypatch.setenv("CMN_ACTIVE_ORGS", "8")
+    assert in_use_rule(Profile.from_json({"id": "x", "name": "X", "source": "s", "in_use": {"rule": "packets"}}))["rule"] == "packets"
+    scripted.in_use = {"rule": "orgs"}
+    assert in_use_rule(scripted)["cutoff"] == 8
+
+
+def test_in_use_setting_is_validated():
+    validate_in_use({"rule": "orgs", "cutoff": 6, "exclude": ["integration.unisg.ch"], "criteria_filter": True})
+    for bad in ({"rule": "bytes"}, {"cutoff": 0}, {"cutoff": True}, {"exclude": "a.b"}, {"exclude": ["not a host"]},
+                {"criteria_filter": "yes"}):
+        with pytest.raises(ValueError):
+            validate_in_use(bad)
+
+
+def test_reference_compares_use_only_under_the_same_rule(tmp_path, monkeypatch):
+    s = make_run(tmp_path)
+    ProfileStore(s).upsert(Profile("ref", "Ref", DS, reference="all"))
+    vals = {"online_hours": [5.0 + i for i in range(8)], "chat_sessions": [3.0] * 8}
+    monkeypatch.setattr(api, "_reference_values", lambda p, settings: (vals, "packets"))
+    viewed = Profile("me", "Me", "gw_other_a")
+    same = api.healthy_reference(s, viewed, with_values=True, rule="packets")
+    other = api.healthy_reference(s, viewed, with_values=True, rule="orgs")
+    assert "online_hours" in same["values"] and "online_hours" not in other["values"]
+    assert other["values"]["chat_sessions"] == [3.0] * 8
+
+
+def test_editing_a_profile_keeps_its_calibration(tmp_path):
+    s = make_run(tmp_path)
+    export_dataset(DS, s)
+    ProfileStore(s).upsert(Profile("karla", "Karla", DS, devices=[Device(PHONE_IP, "phone")],
+                                   in_use={"rule": "orgs", "cutoff": 6}))
+    auth.UserStore(s.home_dir).add("doc", "pw-doc", "multi", ["*"])
+    c = TestClient(create_app(s))
+    assert c.post("/api/login", json={"username": "doc", "password": "pw-doc"}).status_code == 200
+    r = c.put("/api/profiles/karla", json={"name": "Karla R.", "source": DS, "all_devices": True,
+                                           "devices": [{"ip": PHONE_IP, "label": "phone"}]})
+    assert r.status_code == 200, r.text
+    assert ProfileStore(s).get("karla").in_use == {"rule": "orgs", "cutoff": 6}
+
+
+def test_person_settings_reach_the_day_records(tmp_path):
+    """Own excluded hosts change the counts (and recompute the days); the criteria filter removes
+    them from the metrics too."""
+    s = make_run(tmp_path)
+    export_dataset(DS, s)
+    day = date(2026, 11, 8)
+    plain = store.DayStore(s.cache_dir).load(DS, day)
+    assert max(plain["activity"]["orgs"]) == 1 and plain["activity"]["orgs_version"] == orgs.signature()
+    stats = export_dataset(DS, s, in_use={"exclude": ["www.nzz.ch"]})
+    assert stats["cached"] == 0                                      # a new setting recomputes the days
+    own = store.DayStore(s.cache_dir).load(DS, day)
+    assert max(own["activity"]["orgs"]) == 0 and own["activity"]["orgs_version"] == orgs.signature(["www.nzz.ch"])
+    assert own["packets_kept"] == plain["packets_kept"]              # the metrics still see the traffic
+    assert export_dataset(DS, s, in_use={"exclude": ["www.nzz.ch"]})["computed"] == 0
+    export_dataset(DS, s, in_use={"exclude": ["www.nzz.ch"], "criteria_filter": True})
+    filtered = store.DayStore(s.cache_dir).load(DS, day)
+    assert filtered["packets_kept"] == 0 and filtered["in_use_signature"].endswith("-cf")
+
+
+def test_criteria_filter_keeps_content_and_cloud_uploads():
+    hosts = ["imap.gmail.com", "gsa.apple.com", "a1845.dscg2.akamai.net", "srf-vod-amd.akamaized.net",
+             "p01-content.icloud-content.com", "www.icloud.com", None, "www.nzz.ch", "integration.unisg.ch"]
+    df = pd.DataFrame({"ResolvedHost": hosts})
+    assert orgs.criteria_background_mask(df).tolist() == [True, True, False, False, False, False, False, False, True]
+    assert orgs.criteria_background_mask(df, ["www.nzz.ch"]).tolist()[7]
+    assert daily.InUseOptions.of({"criteria_filter": True}).signature().endswith("-cf")

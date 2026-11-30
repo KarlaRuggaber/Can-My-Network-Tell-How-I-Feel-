@@ -227,7 +227,7 @@ def test_reference_leaves_out_away_periods_and_changes_the_signature(portal):
     from cmn_frontend import api
     from cmn_frontend.profiles import Profile, ProfileStore
     vol = Profile("pat", "Pat", DS, reference="all")
-    before = api._reference_values(vol, portal)
+    before = api._reference_values(vol, portal)[0]
     assert before and all(len(v) == 1 for v in before.values())     # 08.11. is the one complete day
     sig = api.reference_signature(portal)
     assert sig == (api._mtime(portal.home_dir / "care.json"),)        # pat is not in the reference group
@@ -235,7 +235,7 @@ def test_reference_leaves_out_away_periods_and_changes_the_signature(portal):
     sig = api.reference_signature(portal)
     pat = _client(portal, "pat", "pw-pat")
     pat.put("/api/profiles/pat/care/away", json={"away_periods": [{"from": "2026-11-08", "to": "2026-11-08", "reason": "holiday"}]})
-    assert api._reference_values(vol, portal) == {}                 # a holiday is no usual day for others
+    assert api._reference_values(vol, portal)[0] == {}               # a holiday is no usual day for others
     assert api.reference_signature(portal) != sig                   # the person list recomputes its flags
 
 

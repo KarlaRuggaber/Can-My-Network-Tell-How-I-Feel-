@@ -108,6 +108,7 @@ export interface DayObserved {
   site_visits?: Record<string, { visits: number; starts: string[]; minutes: number }>;   // per site group (clinicians and parents)
   sensitive_days?: number;
   percentile_ref?: Record<string, number | null>;   // v3 (K1): position in the typical range, 0–100, per track
+  in_use_note?: string;   // organisation rule: much of the traffic had no hostname (calls, games), use may be missing
 }
 
 export interface ObservedTrack {
@@ -168,7 +169,10 @@ export interface Observed {
     points?: Record<string, NormPoint[]>; context?: TypicalReference["context"];
   } | null;
   flags: RiskFlag[];
-  params: { active_packets: number; active_rule?: "packets" | "orgs"; active_orgs?: number | null; deviation_z: number; flag_days: number; flag_window: number;
+  params: { active_packets: number; active_rule?: InUseRule; active_orgs?: number | null;
+    /** Why the organisation rule is (not) used: ok, off, no_data, missing (days not recomputed yet), outdated (older lists). */
+    active_rule_reason?: "ok" | "off" | "no_data" | "missing" | "outdated" | null;
+    deviation_z: number; flag_days: number; flag_window: number;
     sensitive_window: number; night_from_hour: number; night_to_hour: number;
     irregular_window?: number; typical_range?: [number, number]; changes?: boolean };
 }
@@ -242,9 +246,15 @@ export interface Block {
   exited_at: string | null; exit_code: number | null; status: string;
 }
 
+/** How "in use" is counted: packets per 5 minutes, or different organisations per 5 minutes and device. */
+export type InUseRule = "packets" | "orgs";
+
 export interface DayDetail {
   profile: string; date: string;
-  activity: { bin_minutes: number; total: number[]; devices: Record<string, number[]> } | null;
+  activity: {
+    bin_minutes: number; total: number[]; devices: Record<string, number[]>;
+    orgs?: number[]; orgs_devices?: Record<string, number[]>; orgs_version?: string; orgs_unknown_share?: number | null;
+  } | null;
   blocks: Block[];
   packets_raw: number; packets_kept: number; n_partitions: number;
   last_partition_start: string | null;

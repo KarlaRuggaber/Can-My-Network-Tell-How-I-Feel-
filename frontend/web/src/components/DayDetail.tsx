@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import type { Block, Config, CritKey, Day, DayDetail as DD, PhaseKey } from "../api";
+import type { Block, Config, CritKey, Day, DayDetail as DD, InUseRule, PhaseKey } from "../api";
 import { api, CRIT_KEYS } from "../api";
 import { fmtDay, fmtNum, fmtTime, minutesInDay } from "../lib/format";
 import { fmtClock, fmtHours } from "../lib/observed";
@@ -16,11 +16,43 @@ type Props = {
   onAsk?: (question: string, focus: string) => void;
   profileId: string; day: Day; cfg: Config; present: Partial<Record<CritKey, boolean[]>>; dayIndex: number;
   phaseLabels: Record<PhaseKey, string>;
-  /** Packets in 5 minutes from which a device counts as "in use" (the overview's rule). */
+  /** Packets in 5 minutes from which a device counts as "in use" (the overview's packet rule). */
   activePackets?: number;
+  /** The overview's rule; with "orgs", a device is in use from `activeOrgs` different organisations in 5 minutes. */
+  activeRule?: InUseRule;
+  activeOrgs?: number;
+  /** Why the organisation rule is (not) used (params.active_rule_reason). */
+  ruleReason?: string;
 };
 
-export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phaseLabels, activePackets = 50 }: Props) {
+/** The "How is in use counted?" text for the rule the overview used. */
+export function inUseExplanation(rule: InUseRule, activePackets: number, activeOrgs: number | undefined,
+                                 reason: string | undefined): string {
+  if (rule === "orgs") {
+    return `A device counts as in use for 5 minutes when it exchanged traffic with at least ${activeOrgs} different `
+      + "organisations (sites and apps with the services they load). Mail and calendar sync, the phone's own system "
+      + "services, content-delivery networks and traffic without a hostname do not count, and devices are counted "
+      + "one by one. Use of a single app (a chat, music, a call) can stay below this, so short or single-app use "
+      + "may be missing.";
+  }
+  const base = `A device counts as in use for 5 minutes when it sends at least ${activePackets} packets in them; `
+    + "background syncing alone does not count.";
+  if (reason === "missing" || reason === "outdated") {
+    return `${base} This person is set to be counted by organisations, but some days have not been recomputed yet `
+      + "with the current lists, so until then all days are counted from packets.";
+  }
+  return base;
+}
+
+/** Minutes in use per hour from 5-minute bins: a bin counts when it reaches the cutoff. */
+export function hourlyInUse(bins: number[], cutoff: number, binMin: number): number[] {
+  const out = Array<number>(24).fill(0);
+  bins.forEach((v, i) => { if (v >= cutoff) out[Math.min(23, Math.floor((i * binMin) / 60))] += binMin; });
+  return out;
+}
+
+export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phaseLabels, activePackets = 50,
+                            activeRule = "packets", activeOrgs, ruleReason }: Props) {
   const [detail, setDetail] = useState<DD | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [onlyClinical, setOnlyClinical] = useState(false);
@@ -37,19 +69,21 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
     return [...new Set([...fromTraffic, ...fromBlocks])].sort((a, b) => deviceRole(b).localeCompare(deviceRole(a)));
   }, [detail]);
 
-  // Minutes in use per hour and device: a 5-minute slot counts when the device sent at least
-  // `activePackets` packets in it (the same rule as the overview), so background syncing does not count.
+  // Minutes in use per hour and device, by the same rule as the overview: a 5-minute slot counts when
+  // the device sent at least `activePackets` packets in it, or (organisation rule) reached at least
+  // `activeOrgs` different organisations, so background syncing does not count.
+  const byOrgs = activeRule === "orgs" && !!detail?.activity?.orgs_devices && !!activeOrgs;
   const useOption = useMemo(() => {
     if (!detail?.activity) return null;
-    const binMin = detail.activity.bin_minutes;
-    const hourly = (bins: number[]) => {
-      const out = Array<number>(24).fill(0);
-      bins.forEach((v, i) => { if (v >= activePackets) out[Math.min(23, Math.floor((i * binMin) / 60))] += binMin; });
-      return out;
-    };
-    const series = devices.filter((d) => detail.activity!.devices[d]).map((d, i) => ({
+    const act = detail.activity;
+    const binMin = act.bin_minutes;
+    const zeros = Array<number>(act.total.length).fill(0);
+    const cutoff = byOrgs ? activeOrgs! : activePackets;
+    const hourly = (bins: number[]) => hourlyInUse(bins, cutoff, binMin);
+    const series = devices.filter((d) => act.devices[d]).map((d, i) => ({
       name: deviceRole(d), type: "bar", barGap: "10%", barCategoryGap: "30%",
-      data: hourly(detail.activity!.devices[d]), itemStyle: { color: deviceColor(d, i), borderRadius: [2, 2, 0, 0] },
+      data: hourly(byOrgs ? act.orgs_devices![d] ?? zeros : act.devices[d]),
+      itemStyle: { color: deviceColor(d, i), borderRadius: [2, 2, 0, 0] },
     }));
     return {
       animation: false,
@@ -68,7 +102,7 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
       },
       series,
     };
-  }, [detail, devices, activePackets]);
+  }, [detail, devices, activePackets, activeOrgs, byOrgs]);
 
   const activityOption = useMemo(() => {
     if (!detail?.activity) return null;
@@ -117,8 +151,8 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
         <details className="howto">
           <summary>How is "in use" counted?</summary>
           <p>
-            A device counts as in use for 5 minutes when it sends a clear amount of traffic in them; background syncing alone
-            does not count. A day runs from midnight to midnight, so a late evening can show up on the next day.
+            {inUseExplanation(byOrgs ? "orgs" : "packets", activePackets, activeOrgs, ruleReason)} A day runs from
+            midnight to midnight, so a late evening can show up on the next day.
           </p>
         </details>
       </div>
@@ -134,6 +168,7 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
         {gt && gt.n_failed > 0 && <Kpi label="Failed blocks" value={fmtNum(gt.n_failed)} warn />}
       </div>
 
+      {day.observed?.in_use_note && <p className="muted small">{day.observed.in_use_note}</p>}
       {err && <p className="error">{err}</p>}
       {!detail && !err && <p className="muted">Loading day…</p>}
 

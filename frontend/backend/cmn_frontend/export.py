@@ -32,7 +32,8 @@ log = logging.getLogger("cmn_frontend.export")
 def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | None = None,
                    force: bool = False, until: date | None = None,
                    ips: list[str] | None = None, cache_name: str | None = None,
-                   labels: dict[str, str] | None = None) -> dict[str, int]:
+                   labels: dict[str, str] | None = None,
+                   in_use: dict | None = None) -> dict[str, int]:
     """Update the per-day cache of one dataset.
 
     Metric rows come from the evaluation's daily table (<daily_tables>/<dataset>.daily.csv) when it
@@ -40,8 +41,14 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
     Other days (e.g. the current one) are computed with the thesis metric code, using the
     previous rows as history. Days before the table's first day (pre-run captures) are skipped,
     so the history matches the evaluation's.
+
+    `in_use` is the person's Profile.in_use (own hosts left out of "in use", criteria filter); a
+    change to it recomputes the days (in_use_signature). With the criteria filter the evaluation's
+    table is not used: its rows were computed without the filter.
     """
     code = code or daily.load_metric_code(settings.app_dir)
+    options = daily.InUseOptions.of(in_use)
+    opt_sig = options.signature()
     store = DayStore(settings.cache_dir)
     version = code_version(settings.app_dir)
     name = cache_name or dataset
@@ -52,7 +59,7 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
                    if d.get("dataset") == dataset}
     table_path = settings.daily_tables / f"{dataset}.daily.csv"
     # the evaluation's tables hold whole-source metrics: only usable without a device filter
-    table = {} if ips else daily.load_daily_table(table_path)
+    table = {} if ips or options.criteria_filter else daily.load_daily_table(table_path)
     table_mtime = table_path.stat().st_mtime if table else 0.0
     table_sig = f"{table_mtime:.0f}" if table else ""
     first_table_day = min(table) if table else None
@@ -76,18 +83,19 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
         cached = store.load(name, day)
         if (not dirty and cached and cached.get("signature") == sig
                 and cached.get("code_version") == version and cached.get("source") == source
+                and cached.get("in_use_signature") == opt_sig
                 and (source == "computed" or cached.get("table_signature") == table_sig)):
             stats["cached"] += 1
             history.append(cached)
             continue
         t0 = time.monotonic()
         if use_table:
-            rec = daily.activity_for_day(files, day, code, devices)
+            rec = daily.activity_for_day(files, day, code, devices, options)
             rec["metrics"] = table[day]
             stats["imported"] += 1
         else:
             dirty = True  # later computed days see a changed history
-            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips)
+            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options)
             stats["computed"] += 1
         last_start = max((partition_start(p) for p in files), default=None)
         rec.update({
@@ -98,6 +106,7 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             "table_signature": table_sig if use_table else None,
             "signature": sig,
             "code_version": version,
+            "in_use_signature": opt_sig,
             "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "n_partitions": len(files),
             "last_partition_start": last_start.isoformat() if last_start else None,
@@ -116,22 +125,31 @@ def _init_worker() -> None:
 
 
 def _export_one(task: tuple, force: bool, until: date | None) -> dict[str, int]:
-    dataset, ips, name, labels = task
+    dataset, ips, name, labels, in_use = task
     return export_dataset(dataset, load_settings(), force=force, until=until, ips=ips,
-                          cache_name=name, labels=labels)
+                          cache_name=name, labels=labels, in_use=in_use)
 
 
 def tasks(settings: Settings, datasets: list[str] | None) -> list[tuple]:
-    """Every source (all traffic) plus every person profile with its own device set."""
+    """Every source (all traffic) plus every person profile with its own device set.
+
+    A source's records also serve the profiles that use all its devices, so they get the in_use
+    settings of the first such profile (one person per source is the usual case)."""
     from .profiles import ProfileStore
     sources = datasets or list_datasets(settings.processed_dir)
-    out: list[tuple] = [(ds, None, ds, None) for ds in sources]
+    profiles = ProfileStore(settings).all()
+    whole = {}
+    for p in profiles:
+        if p.view_key == "all" and p.source not in whole:
+            whole[p.source] = p.in_use
+    out: list[tuple] = [(ds, None, ds, None, whole.get(ds)) for ds in sources]
     seen = set()
-    for p in ProfileStore(settings).all():
+    for p in profiles:
         if p.view_key == "all" or p.source not in sources or p.cache_name in seen:
             continue
         seen.add(p.cache_name)
-        out.append((p.source, p.device_ips, p.cache_name, {d.ip: d.label or d.ip for d in p.devices}))
+        out.append((p.source, p.device_ips, p.cache_name, {d.ip: d.label or d.ip for d in p.devices},
+                    p.in_use))
     return out
 
 
@@ -163,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for t in todo:
                 stats = export_dataset(t[0], settings, code, force=args.force, until=args.until,
-                                       ips=t[1], cache_name=t[2], labels=t[3])
+                                       ips=t[1], cache_name=t[2], labels=t[3], in_use=t[4])
                 log.info("%s: %s", t[2], stats)
         if not args.watch:
             return 0

@@ -22,7 +22,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, setup_assist, speech as speech_mod
+from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, setup_assist, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -105,10 +105,25 @@ def _hourly(activity: dict[str, Any] | None) -> list[int] | None:
     return [int(sum(tot[h * per:(h + 1) * per])) for h in range(24)]
 
 
+def in_use_rule(p: Profile) -> dict[str, Any]:
+    """How "in use" is counted for this person: {"rule", "cutoff", "version"}.
+
+    The profile's own setting decides (Profile.in_use, e.g. from a calibration night). Without one,
+    scripted personas keep the packet rule and everybody else gets CMN_ACTIVE_ORGS (0: packets).
+    `version` is the signature the person's day records must carry (their own excluded hosts)."""
+    iu = p.in_use or {}
+    rule = iu.get("rule")
+    if rule == "packets" or (rule is None and p.persona):
+        return {"rule": "packets", "cutoff": 0, "version": None}
+    cutoff = int(iu.get("cutoff") or observed.active_orgs() or (observed.DEFAULT_ACTIVE_ORGS if rule == "orgs" else 0))
+    if cutoff <= 0:
+        return {"rule": "packets", "cutoff": 0, "version": None}
+    return {"rule": "orgs", "cutoff": cutoff, "version": orgs.signature(iu.get("exclude") or ())}
+
+
 def orgs_cutoff(p: Profile) -> int:
-    """The organisation rule's cutoff for this person: only real people (no scripted persona), and
-    only when CMN_ACTIVE_ORGS is set (observed.py)."""
-    return 0 if p.persona else observed.active_orgs()
+    """The organisation rule's cutoff for this person, 0 for the packet rule (see in_use_rule)."""
+    return in_use_rule(p)["cutoff"]
 
 
 def profile_meta(p: Profile) -> dict[str, Any]:
@@ -167,12 +182,15 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
     labels, _ = _metric_labels(str(settings.app_dir))
     day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
                  for d in days}
-    obs = observed.build(days, [rec.get("activity") for _, rec in records], baseline_stats,
+    rule = in_use_rule(profile)
+    activity = [rec.get("activity") for _, rec in records]
+    obs = observed.build(days, activity, baseline_stats,
                          lambda k: labels.get(k, k),
-                         reference=typical_reference(settings, profile, reference_source, age_band, can_see),
+                         reference=typical_reference(settings, profile, reference_source, age_band, can_see,
+                                                     rule=observed.effective_rule(activity, rule["cutoff"], rule["version"])),
                          day_types=day_types, focus=clinical.get("focus"), normals=clinical.get("normals"),
                          changes=care_mod.change_flags_on(care.get("clinical")),   # one rule: the care plan's (K5)
-                         active_orgs=orgs_cutoff(profile))
+                         active_orgs=rule["cutoff"], orgs_version=rule["version"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
     return {
@@ -202,12 +220,13 @@ def _folder_sig(p: Profile, settings: Settings) -> tuple[int, float]:
     return len(files), max((_mtime(f) for f in files), default=0.0)
 
 
-def _reference_values(p: Profile, settings: Settings) -> dict[str, list[float]]:
+def _reference_values(p: Profile, settings: Settings) -> tuple[dict[str, list[float]], str]:
     """Observed track values of one person's days that count as healthy reference (cached).
 
     The person's away periods (holidays, hospital stays) are left out, as in their own usual range."""
+    rule = in_use_rule(p)
     key = (p.id, p.cache_name, p.reference_mode, p.baseline_first, p.baseline_last, observed.active_packets(),
-           orgs_cutoff(p), *_folder_sig(p, settings), _mtime(settings.home_dir / "care.json"))
+           tuple(rule.values()), *_folder_sig(p, settings), _mtime(settings.home_dir / "care.json"))
     if key in _REF_CACHE:
         return _REF_CACHE[key]
     records = list(DayStore(settings.cache_dir).days(p.cache_name))
@@ -218,14 +237,14 @@ def _reference_values(p: Profile, settings: Settings) -> dict[str, list[float]]:
     care = care_mod.CareStore(settings.home_dir).get(p.id)
     day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
                  for d in days}
-    observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types,
-                   active_orgs=orgs_cutoff(p))
+    out = observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types,
+                         active_orgs=rule["cutoff"], orgs_version=rule["version"])
     mode = p.reference_mode
     vals = observed.track_values(
         days, lambda d: d["complete"] and d["observed"]["has_data"] and d["observed"]["day_type"] != "away_period"
         and (mode == "all" or d["phase"] == "baseline"))
-    _REF_CACHE[key] = vals
-    return vals
+    _REF_CACHE[key] = (vals, out["params"]["active_rule"])
+    return _REF_CACHE[key]
 
 
 def reference_signature(settings: Settings) -> tuple:
@@ -236,7 +255,8 @@ def reference_signature(settings: Settings) -> tuple:
 
 
 def healthy_reference(settings: Settings, viewed: Profile, with_values: bool = False,
-                      can_see: Callable[[str], bool] | None = None) -> dict[str, Any] | None:
+                      can_see: Callable[[str], bool] | None = None,
+                      rule: str | None = None) -> dict[str, Any] | None:
     """Pooled days of the other people in the reference group (never the viewed person's own source).
 
     By default the scripted personas' baseline days: they live a healthy everyday profile
@@ -245,13 +265,17 @@ def healthy_reference(settings: Settings, viewed: Profile, with_values: bool = F
 
     `people` names only those the viewer may see (`can_see(profile id)`; None: nobody), so a parent
     with access to one child never learns who else is in the group; `n_people` counts everyone.
+    With `rule` (the viewed person's "in use" rule), the tracks derived from "in use" (quiet window,
+    time in use, night use) are pooled only from people counted with the same rule.
     """
     pooled: dict[str, list[float]] = {}
     people, n_people, n_days = [], 0, 0
     for p in ProfileStore(settings).all():
         if p.reference_mode == "none" or p.source == viewed.source:
             continue
-        vals = _reference_values(p, settings)
+        vals, their_rule = _reference_values(p, settings)
+        if rule is not None and their_rule != rule:
+            vals = {k: v for k, v in vals.items() if k not in observed.IN_USE_TRACKS}
         if not vals:
             continue
         n_people += 1
@@ -277,7 +301,8 @@ def reference_source_default() -> str:
 
 def typical_reference(settings: Settings, viewed: Profile, source: str | None = None,
                       age_band: str | None = None,
-                      can_see: Callable[[str], bool] | None = None) -> dict[str, Any] | None:
+                      can_see: Callable[[str], bool] | None = None,
+                      rule: str | None = None) -> dict[str, Any] | None:
     """The typical (reference-group) range for the viewed person, from the chosen source.
 
     "pooled" (default): other people's usual days, empirical percentiles. "external": published
@@ -286,7 +311,7 @@ def typical_reference(settings: Settings, viewed: Profile, source: str | None = 
     source = source if source in REFERENCE_SOURCES else reference_source_default()
     if source == "external":
         return norms.external_reference(age_band)
-    pooled = healthy_reference(settings, viewed, with_values=True, can_see=can_see)
+    pooled = healthy_reference(settings, viewed, with_values=True, can_see=can_see, rule=rule)
     if not pooled:
         return None
     ref = observed.pooled_reference(pooled["values"], pooled["n_days"], pooled["people"])
@@ -316,7 +341,8 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
     home = settings.home_dir
     key = (repr(p.to_json()), n_files, newest,
            _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
-           _mtime(settings.fasl_config), observed.active_packets(), orgs_cutoff(p), reference_source_default(), norms.age_band(),
+           _mtime(settings.fasl_config), observed.active_packets(), tuple(in_use_rule(p).values()),
+           reference_source_default(), norms.age_band(),
            ref_sig if ref_sig is not None else reference_signature(settings))
     hit = _ATTENTION_CACHE.get(p.id)
     if hit and hit[0] == key:
@@ -662,7 +688,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         activity = rec.get("activity")
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
-            activity["devices"] = {f"Device {i + 1}": v for i, v in enumerate(activity.get("devices", {}).values())}
+            names = {d: f"Device {i + 1}" for i, d in enumerate(
+                list(activity.get("devices", {})) + [d for d in activity.get("orgs_devices", {})
+                                                     if d not in activity.get("devices", {})])}
+            activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
+            if "orgs_devices" in activity:
+                activity["orgs_devices"] = {names[d]: v for d, v in activity["orgs_devices"].items()}
         return {"profile": pid, "date": day, "activity": activity,
                 "blocks": [b.to_json() for b in blocks],
                 "packets_raw": rec.get("packets_raw"), "packets_kept": rec.get("packets_kept"),
@@ -813,7 +844,9 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
                     devices=[Device(d.ip.strip(), d.label.strip()) for d in body.devices],
                     baseline_first=body.baseline_first or None, baseline_last=body.baseline_last or None,
                     persona=old.persona if old and old.source == body.source else None,
-                    reference=body.reference or None)
+                    reference=body.reference or None,
+                    # set by calibrate.py, not by the form: kept while the source stays the same
+                    in_use=old.in_use if old and old.source == body.source else None)
         try:
             profiles.upsert(p)
         except ValueError as e:
