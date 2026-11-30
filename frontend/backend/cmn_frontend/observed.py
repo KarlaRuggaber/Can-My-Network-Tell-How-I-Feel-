@@ -156,7 +156,7 @@ def _active(bins: list[int] | None, cutoff: int) -> list[bool] | None:
 
 
 def orgs_status(activity: list[dict[str, Any] | None], orgs_cutoff: int,
-                version: str | None = None) -> str:
+                version: str | None = None, hostless: int = 0) -> str:
     """Whether the organisation rule can be used for these day records: "ok", or why not ("off",
     "no_data", "missing": a day with traffic has no counts, "outdated": counts made with other lists
     than `version`). Days without any traffic need no counts (phone off, VPN down)."""
@@ -167,22 +167,30 @@ def orgs_status(activity: list[dict[str, Any] | None], orgs_cutoff: int,
         return "no_data"
     if not all(len(a.get("orgs") or []) == BINS_PER_DAY for a in with_data):
         return "missing"
+    if hostless > 0 and not all(len(a.get("orgs_hostless") or []) == BINS_PER_DAY for a in with_data):
+        return "missing"
     if version and any(a.get("orgs_version") != version for a in with_data):
         return "outdated"
     return "ok"
 
 
-def effective_rule(activity: list[dict[str, Any] | None], orgs_cutoff: int, version: str | None = None) -> str:
-    return "orgs" if orgs_status(activity, orgs_cutoff, version) == "ok" else "packets"
+def effective_rule(activity: list[dict[str, Any] | None], orgs_cutoff: int, version: str | None = None,
+                   hostless: int = 0) -> str:
+    return "orgs" if orgs_status(activity, orgs_cutoff, version, hostless) == "ok" else "packets"
 
 
-def _orgs_active(a: dict[str, Any] | None, cutoff: int) -> list[bool] | None:
+def _orgs_active(a: dict[str, Any] | None, cutoff: int, hostless: int = 0) -> list[bool] | None:
+    """In use per slot: a device reached `cutoff` organisations, or (hostless > 0) sent and received
+    that many packets without a hostname (calls and games go to bare addresses)."""
     total = (a or {}).get("total")
     if not total or len(total) != BINS_PER_DAY:
         return None
     if not any(total):
         return [False] * BINS_PER_DAY
-    return _active(a.get("orgs"), cutoff)
+    act = _active(a.get("orgs"), cutoff)
+    if act is None or hostless <= 0:
+        return act
+    return [x or h >= hostless for x, h in zip(act, a.get("orgs_hostless") or [0] * BINS_PER_DAY)]
 
 
 def quiet_window(prev_active: list[bool] | None, active: list[bool] | None) -> dict[str, float] | None:
@@ -454,7 +462,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
           metric_baseline: dict[str, dict[str, float]], labels: Callable[[str], str] | None = None,
           reference: dict[str, Any] | None = None, day_types: dict[str, str | None] | None = None,
           focus: dict[str, Any] | None = None, normals: dict[str, dict[str, float | None]] | None = None,
-          changes: bool = True, active_orgs: int = 0, orgs_version: str | None = None) -> dict[str, Any]:
+          changes: bool = True, active_orgs: int = 0, orgs_version: str | None = None,
+          active_hostless: int = 0) -> dict[str, Any]:
     """Observed tracks per day, usual range from the complete baseline days, and risk flags.
 
     `days` are the timeline days (date, phase, complete, metrics) in date order; `activity` the
@@ -469,7 +478,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     `changes` adds "change" flags for notable changes in the improving direction (own basis only).
     `active_orgs` > 0: "in use" from the different organisations per bin and device (real people, see
     the module docstring) instead of the packets, when every day with traffic has counts made with the
-    lists `orgs_version` (orgs.signature of the person's exclusions).
+    lists `orgs_version` (orgs.signature of the person's exclusions); `active_hostless` > 0 also
+    counts a device as in use from that many packets without a hostname in a bin (calls, games).
 
     From the care plan: `day_types` (date -> "away" | "home" | "free" | "away_period") gives usual
     ranges per day type once there are MIN_TYPE_DAYS baseline days of a type, and leaves away periods
@@ -478,11 +488,11 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     with the clinician's: a day outside it counts as clearly different.
     """
     cutoff = active_packets()
-    rule_status = orgs_status(activity, active_orgs, orgs_version)
+    rule_status = orgs_status(activity, active_orgs, orgs_version, active_hostless)
     by_orgs = rule_status == "ok"
     by_date = {d["date"]: i for i, d in enumerate(days)}
     if by_orgs:
-        actives = [_orgs_active(a, active_orgs) for a in activity]
+        actives = [_orgs_active(a, active_orgs, active_hostless) for a in activity]
     else:
         actives = [_active((a or {}).get("total"), cutoff) for a in activity]
 
@@ -503,7 +513,7 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
             "has_data": bool(act) and (d.get("packets_kept") or 0) > 0,
         }
         unknown = (activity[i] or {}).get("orgs_unknown_share")
-        if by_orgs and unknown is not None and unknown > UNKNOWN_SHARE_NOTE and obs["has_data"]:
+        if by_orgs and not active_hostless and unknown is not None and unknown > UNKNOWN_SHARE_NOTE and obs["has_data"]:
             # calls, games and apps with their own DNS reach bare addresses: they cannot be counted
             obs["in_use_note"] = (f"{round(unknown * 100)} % of the traffic had no hostname, so use "
                                   "such as calls may be missing from the time in use.")
@@ -617,6 +627,7 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
         "flags": flags,
         "params": {"active_packets": cutoff, "active_rule": "orgs" if by_orgs else "packets",
                    "active_orgs": active_orgs if by_orgs else None,
+                   "active_hostless": active_hostless if by_orgs and active_hostless else None,
                    "active_rule_reason": rule_status if active_orgs > 0 else None,
                    "deviation_z": DEVIATION_Z, "flag_days": FLAG_DAYS,
                    "flag_window": FLAG_WINDOW, "sensitive_window": SENSITIVE_WINDOW,

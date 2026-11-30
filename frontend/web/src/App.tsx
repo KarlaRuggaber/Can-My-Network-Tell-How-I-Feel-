@@ -402,6 +402,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
                       dayIndex={dayIndex} phaseLabels={labels} onAsk={ask}
                       activePackets={tl.observed?.params.active_packets} activeRule={tl.observed?.params.active_rule}
                       activeOrgs={tl.observed?.params.active_orgs ?? undefined}
+                      activeHostless={tl.observed?.params.active_hostless ?? undefined}
                       ruleReason={tl.observed?.params.active_rule_reason ?? undefined} />
                   )}
                   <Assistant request={askReq} open={assistantOpen} onToggle={setAssistantOpen} onRequestHandled={clearAsk} onJump={jump} profileId={tl.profile.id} person={false}

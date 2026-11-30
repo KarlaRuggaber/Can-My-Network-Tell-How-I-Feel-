@@ -170,6 +170,8 @@ export interface Observed {
   } | null;
   flags: RiskFlag[];
   params: { active_packets: number; active_rule?: InUseRule; active_orgs?: number | null;
+    /** Organisation rule: packets without a hostname per 5 minutes that also count (calls, games); null: off. */
+    active_hostless?: number | null;
     /** Why the organisation rule is (not) used: ok, off, no_data, missing (days not recomputed yet), outdated (older lists). */
     active_rule_reason?: "ok" | "off" | "no_data" | "missing" | "outdated" | null;
     deviation_z: number; flag_days: number; flag_window: number;
@@ -254,6 +256,7 @@ export interface DayDetail {
   activity: {
     bin_minutes: number; total: number[]; devices: Record<string, number[]>;
     orgs?: number[]; orgs_devices?: Record<string, number[]>; orgs_version?: string; orgs_unknown_share?: number | null;
+    orgs_hostless?: number[]; orgs_hostless_devices?: Record<string, number[]>;
   } | null;
   blocks: Block[];
   packets_raw: number; packets_kept: number; n_partitions: number;

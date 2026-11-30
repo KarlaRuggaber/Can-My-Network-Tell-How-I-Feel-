@@ -321,21 +321,28 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
     }
 
 
-def activity_for_day(files: list[Path], day: date, code: MetricCode,
-                     ip_to_device: dict[str, str], options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
-    """Only the traffic summary of a day (for days whose metrics come from a daily table)."""
-    cols = ["Timestamp", "Date", "Hour", "Protocol", "Source IP", "Destination IP", "Source Port",
-            "Destination Port", "Length", "IsDNS", "DNS_QNAME", "DNS_ANS_IPS", "DNS_ANS_NAME"]
+TRAFFIC_COLUMNS = ["Timestamp", "Date", "Hour", "Protocol", "Source IP", "Destination IP", "Source Port",
+                   "Destination Port", "Length", "IsDNS", "DNS_QNAME", "DNS_ANS_IPS", "DNS_ANS_NAME"]
+
+
+def read_traffic(files: list[Path]) -> pd.DataFrame:
+    """The partitions with only the columns the traffic summary needs (less memory than all)."""
     frames = []
     for fp in files:
         try:
-            frames.append(pd.read_parquet(fp, columns=cols))
+            frames.append(pd.read_parquet(fp, columns=TRAFFIC_COLUMNS))
         except Exception:
             try:
                 frames.append(pd.read_parquet(fp))
             except Exception:
                 continue
-    raw = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["Timestamp"])
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["Timestamp"])
+
+
+def activity_for_day(files: list[Path], day: date, code: MetricCode,
+                     ip_to_device: dict[str, str], options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
+    """Only the traffic summary of a day (for days whose metrics come from a daily table)."""
+    raw = read_traffic(files)
     n_raw = int(len(raw))
     df_day = prepare_day(raw, day, code, options)
     del raw

@@ -113,12 +113,14 @@ def in_use_rule(p: Profile) -> dict[str, Any]:
     `version` is the signature the person's day records must carry (their own excluded hosts)."""
     iu = p.in_use or {}
     rule = iu.get("rule")
+    packets = {"rule": "packets", "cutoff": 0, "version": None, "hostless": 0}
     if rule == "packets" or (rule is None and p.persona):
-        return {"rule": "packets", "cutoff": 0, "version": None}
+        return packets
     cutoff = int(iu.get("cutoff") or observed.active_orgs() or (observed.DEFAULT_ACTIVE_ORGS if rule == "orgs" else 0))
     if cutoff <= 0:
-        return {"rule": "packets", "cutoff": 0, "version": None}
-    return {"rule": "orgs", "cutoff": cutoff, "version": orgs.signature(iu.get("exclude") or ())}
+        return packets
+    return {"rule": "orgs", "cutoff": cutoff, "version": orgs.signature(iu.get("exclude") or ()),
+            "hostless": int(iu.get("hostless") or 0)}
 
 
 def orgs_cutoff(p: Profile) -> int:
@@ -187,10 +189,11 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
     obs = observed.build(days, activity, baseline_stats,
                          lambda k: labels.get(k, k),
                          reference=typical_reference(settings, profile, reference_source, age_band, can_see,
-                                                     rule=observed.effective_rule(activity, rule["cutoff"], rule["version"])),
+                                                     rule=observed.effective_rule(activity, rule["cutoff"], rule["version"],
+                                                                                  rule["hostless"])),
                          day_types=day_types, focus=clinical.get("focus"), normals=clinical.get("normals"),
                          changes=care_mod.change_flags_on(care.get("clinical")),   # one rule: the care plan's (K5)
-                         active_orgs=rule["cutoff"], orgs_version=rule["version"])
+                         active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
     return {
@@ -238,7 +241,7 @@ def _reference_values(p: Profile, settings: Settings) -> tuple[dict[str, list[fl
     day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
                  for d in days}
     out = observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types,
-                         active_orgs=rule["cutoff"], orgs_version=rule["version"])
+                         active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"])
     mode = p.reference_mode
     vals = observed.track_values(
         days, lambda d: d["complete"] and d["observed"]["has_data"] and d["observed"]["day_type"] != "away_period"
@@ -689,11 +692,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = {d: f"Device {i + 1}" for i, d in enumerate(
-                list(activity.get("devices", {})) + [d for d in activity.get("orgs_devices", {})
-                                                     if d not in activity.get("devices", {})])}
+                dict.fromkeys(list(activity.get("devices", {})) + list(activity.get("orgs_devices", {}))
+                              + list(activity.get("orgs_hostless_devices", {}))))}
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
-            if "orgs_devices" in activity:
-                activity["orgs_devices"] = {names[d]: v for d, v in activity["orgs_devices"].items()}
+            for key in ("orgs_devices", "orgs_hostless_devices"):
+                if key in activity:
+                    activity[key] = {names.get(d, d): v for d, v in activity[key].items()}
         return {"profile": pid, "date": day, "activity": activity,
                 "blocks": [b.to_json() for b in blocks],
                 "packets_raw": rec.get("packets_raw"), "packets_kept": rec.get("packets_kept"),

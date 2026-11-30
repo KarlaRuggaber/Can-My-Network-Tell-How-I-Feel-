@@ -96,7 +96,7 @@ _TWO_PART_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", 
                       "com.br", "co.nz", "co.za", "com.cn", "com.tr", "co.in", "co.kr"}
 _CNAME_TOKEN = re.compile(r"^(?:b['\"])?([A-Za-z0-9_.-]+?)\.?['\"]?$")
 
-ALGO_VERSION = "2"          # bump when the counting itself changes (not only the lists)
+ALGO_VERSION = "3"          # bump when the counting itself changes (not only the lists)
 
 
 def signature(exclude: Iterable[str] = ()) -> str:
@@ -214,6 +214,38 @@ def device_ips(df: pd.DataFrame, known: Iterable[str] = ()) -> pd.Series:
     return pd.Series(out, index=df.index)
 
 
+def _exclusions(exclude: Iterable[str]) -> frozenset[str]:
+    return frozenset(h for h in (normalise_host(x) for x in exclude) if h)
+
+
+def resolved_hosts(df: pd.DataFrame) -> pd.Series:
+    """Per packet its hostname, followed back from CNAME targets to the name the device looked up
+    (normalised; NaN when unknown)."""
+    heads = cname_heads(df)
+    hosts = df["ResolvedHost"]
+    mapping = {h: (_head(n, heads) if (n := normalise_host(h)) else None) for h in pd.unique(hosts.dropna())}
+    return hosts.map(mapping)
+
+
+def row_orgs(df: pd.DataFrame, exclude: Iterable[str] = ()) -> pd.Series:
+    """Per packet the organisation it counts for, NaN when it does not count (see the lists)."""
+    ex = _exclusions(exclude)
+    hosts = resolved_hosts(df)
+    verdict = {h: counted_organisation(h, ex) for h in pd.unique(hosts.dropna())}
+    return hosts.map(verdict)
+
+
+def is_dns(df: pd.DataFrame) -> np.ndarray:
+    if "IsDNS" not in df.columns:
+        return np.zeros(len(df), dtype=bool)
+    return df["IsDNS"].fillna(False).astype(bool).to_numpy()
+
+
+def slot_of(ts: pd.Series, day, bin_min: int, n_bins: int) -> np.ndarray:
+    minute = (ts - pd.Timestamp(day)).dt.total_seconds() // 60
+    return (minute // bin_min).clip(0, n_bins - 1).astype(int).to_numpy()
+
+
 def slot_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int, exclude: Iterable[str] = (),
               known_ips: Iterable[str] = (), count_dns: bool | None = None,
               min_packets: int | None = None) -> pd.DataFrame | None:
@@ -225,22 +257,16 @@ def slot_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int, exclude: Ite
         return pd.DataFrame(columns=cols)
     count_dns = COUNT_DNS_LOOKUPS if count_dns is None else count_dns
     min_packets = MIN_ORG_PACKETS if min_packets is None else min_packets
-    ex = frozenset(h for h in (normalise_host(x) for x in exclude) if h)
-    df = df_day
-    if not count_dns and "IsDNS" in df.columns:
-        df = df.loc[~df["IsDNS"].fillna(False).astype(bool)]
-    heads = cname_heads(df_day)
-    hosts = df["ResolvedHost"]
-    verdict = {h: counted_organisation(_head(n, heads) if (n := normalise_host(h)) else None, ex)
-               for h in pd.unique(hosts.dropna())}
-    org = hosts.map(verdict)
+    org = row_orgs(df_day, exclude)          # CNAME heads come from the whole day, DNS rows included
     keep = org.notna().to_numpy()
+    if not count_dns:
+        keep &= ~is_dns(df_day)
     if not keep.any():
         return pd.DataFrame(columns=cols)
+    df = df_day
     kept = df.loc[keep]
-    minute = (kept["Timestamp"] - pd.Timestamp(day)).dt.total_seconds() // 60
-    slot = (minute // bin_min).clip(0, n_bins - 1).astype(int)
-    frame = pd.DataFrame({"device": device_ips(kept, known_ips).to_numpy(), "slot": slot.to_numpy(),
+    frame = pd.DataFrame({"device": device_ips(kept, known_ips).to_numpy(),
+                          "slot": slot_of(kept["Timestamp"], day, bin_min, n_bins),
                           "org": org[keep].to_numpy()})
     out = frame.groupby(["device", "slot", "org"], sort=False).size().reset_index(name="packets")
     return out[out["packets"] >= min_packets].reset_index(drop=True)
@@ -261,24 +287,37 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
     orgs: per slot, the most different organisations of any one device (the person is in use when
     any device is); orgs_devices: the same per named device (ip_to_device); orgs_version: signature()
     of the lists used; orgs_unknown_share: share of the day's traffic packets without a hostname
-    (high: the count cannot see much of the traffic, e.g. calls to bare addresses)."""
+    (high: the count cannot see much of the traffic, e.g. calls to bare addresses);
+    orgs_hostless / orgs_hostless_devices: traffic packets without a hostname per slot, for the
+    busiest device and per named device (calls and games go to bare addresses: Profile.in_use
+    "hostless" counts a device as in use from that many, see observed.py)."""
     exclude = list(exclude)
     if df_day.empty:          # an empty day has no organisations (not "unknown")
         return {"orgs": [0] * n_bins, "orgs_devices": {}, "orgs_version": signature(exclude),
-                "orgs_unknown_share": None}
+                "orgs_unknown_share": None, "orgs_hostless": [0] * n_bins, "orgs_hostless_devices": {}}
     pairs = slot_orgs(df_day, day, bin_min, n_bins, exclude, known_ips=ip_to_device)
     if pairs is None:
         return None
     per_dev = counts(pairs, n_bins)
-    person = np.max(np.array(list(per_dev.values())), axis=0).astype(int).tolist() if per_dev else [0] * n_bins
-    traffic = df_day
-    if "IsDNS" in traffic.columns:
-        traffic = traffic.loc[~traffic["IsDNS"].fillna(False).astype(bool)]
+    traffic = df_day.loc[~is_dns(df_day)]
     unknown = float(traffic["ResolvedHost"].isna().mean()) if len(traffic) else None
-    return {"orgs": person,
+    hostless = traffic.loc[traffic["ResolvedHost"].isna()]
+    host_dev: dict[str, list[int]] = {}
+    if len(hostless):
+        frame = pd.DataFrame({"device": device_ips(hostless, ip_to_device).to_numpy(),
+                              "slot": slot_of(hostless["Timestamp"], day, bin_min, n_bins)})
+        for dev, g in frame.groupby("device", sort=True):
+            host_dev[str(dev)] = np.bincount(g["slot"].to_numpy(int), minlength=n_bins).astype(int).tolist()
+
+    def busiest(per: dict[str, list[int]]) -> list[int]:
+        return np.max(np.array(list(per.values())), axis=0).astype(int).tolist() if per else [0] * n_bins
+
+    return {"orgs": busiest(per_dev),
             "orgs_devices": {ip_to_device[ip]: c for ip, c in per_dev.items() if ip in ip_to_device},
             "orgs_version": signature(exclude),
-            "orgs_unknown_share": round(unknown, 3) if unknown is not None else None}
+            "orgs_unknown_share": round(unknown, 3) if unknown is not None else None,
+            "orgs_hostless": busiest(host_dev),
+            "orgs_hostless_devices": {ip_to_device[ip]: c for ip, c in host_dev.items() if ip in ip_to_device}}
 
 
 def per_slot(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
@@ -314,7 +353,7 @@ def criteria_background_mask(df: pd.DataFrame, exclude: Iterable[str] = ()) -> p
     """Rows to or from criteria background (DNS rows included), after enrich_with_hostnames."""
     if df is None or df.empty or "ResolvedHost" not in df.columns:
         return pd.Series(False, index=getattr(df, "index", None), dtype=bool)
-    ex = frozenset(h for h in (normalise_host(x) for x in exclude) if h)
-    hosts = df["ResolvedHost"]
+    ex = _exclusions(exclude)
+    hosts = resolved_hosts(df)      # a CDN name counts as the name that pointed to it
     verdict = {h: is_criteria_background(h, ex) for h in pd.unique(hosts.dropna())}
     return hosts.map(verdict).fillna(False).astype(bool)

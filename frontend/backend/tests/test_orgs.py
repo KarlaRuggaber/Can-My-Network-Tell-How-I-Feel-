@@ -275,3 +275,22 @@ def test_criteria_filter_keeps_content_and_cloud_uploads():
     assert orgs.criteria_background_mask(df).tolist() == [True, True, False, False, False, False, False, False, True]
     assert orgs.criteria_background_mask(df, ["www.nzz.ch"]).tolist()[7]
     assert daily.InUseOptions.of({"criteria_filter": True}).signature().endswith("-cf")
+
+
+def test_calls_to_bare_addresses_count_when_switched_on():
+    """Calls and games go to addresses without a hostname (scripted devices: 100 % of call slots)."""
+    rows = [_row("23:00:00", PHONE, "157.240.1.1", None, dport=3478)] * 1200       # a call via a relay
+    rows += [_row("23:00:01", PHONE, "1.1.1.9", "a.whatsapp.net")]
+    out = orgs.activity_orgs(pd.DataFrame(rows), DAY, 5, BINS, {PHONE: "phone"})
+    s = slot("23:00")
+    assert out["orgs"][s] == 1 and out["orgs_hostless"][s] == 1200 and out["orgs_hostless_devices"]["phone"][s] == 1200
+    days, acts = _night_of_syncing()
+    acts[1]["orgs_hostless"] = [0] * BINS
+    acts[1]["orgs_hostless"][s] = 1200
+    acts[0]["orgs_hostless"] = [0] * BINS
+    ob.build(days, acts, {}, active_orgs=8)
+    assert days[1]["observed"]["online_hours"] == 4                  # off: the call is missed
+    out = ob.build(days, acts, {}, active_orgs=8, active_hostless=1000)
+    assert days[1]["observed"]["online_hours"] == 4 + 5 / 60 and out["params"]["active_hostless"] == 1000
+    acts[0].pop("orgs_hostless")                                      # an older record without the counts
+    assert ob.build(days, acts, {}, active_orgs=8, active_hostless=1000)["params"]["active_rule_reason"] == "missing"

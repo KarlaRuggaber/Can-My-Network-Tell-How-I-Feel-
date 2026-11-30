@@ -52,7 +52,8 @@ class Profile:
     reference: str | None = None         # reference group: "none" | "baseline" | "all" (None: default)
     # How "in use" is counted (observed.py, orgs.py); None: packets for scripted personas, else the
     # CMN_ACTIVE_ORGS default. Keys: rule ("packets" | "orgs"), cutoff (organisations per 5 min),
-    # exclude (the person's own background hosts), criteria_filter (bool), calibration (report).
+    # exclude (the person's own background hosts), hostless (packets without a hostname per 5 min
+    # that also count, for calls and games; 0: off), criteria_filter (bool), calibration (report).
     in_use: dict[str, Any] | None = None
 
     @property
@@ -150,6 +151,9 @@ def validate_in_use(in_use: dict[str, Any]) -> None:
     if not isinstance(exclude, list) or not all(isinstance(h, str) and _HOST_RE.match(h.strip().lower().rstrip("."))
                                                 for h in exclude):
         raise ValueError("in_use.exclude: a list of hostnames")
+    hostless = in_use.get("hostless")
+    if hostless is not None and (isinstance(hostless, bool) or not isinstance(hostless, int) or hostless < 0):
+        raise ValueError("in_use.hostless: packets without a hostname per 5 minutes (0: off)")
     if "criteria_filter" in in_use and not isinstance(in_use["criteria_filter"], bool):
         raise ValueError("in_use.criteria_filter: true or false")
 
