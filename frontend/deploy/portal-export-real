@@ -4,6 +4,7 @@
 # with new partitions (usually today) are computed again.
 # Datasets: every dataset in the gateway-local real-devices file. The simulated people are left alone:
 # their records come from the evaluation tables on the laptop (sync-gateway.sh).
+# Arguments are passed to the export, e.g. `sudo portal-export-real --force` recomputes every day.
 set -euo pipefail
 DEVICES=/etc/tapingest/devices.real.csv
 DS=$(awk -F, '$1 !~ /^#/ && $1 != "device" && $5 != "" {print $5}' "$DEVICES" | sort -u | tr '\n' ' ')
@@ -17,4 +18,4 @@ exec docker run --rm --name cmn-portal-export --network none --memory 4g \
   -v /var/lib/traffic-executor:/data/run:ro \
   -v /opt/can-my-network/app_pcap_to_dsm5/app:/repo/app_pcap_to_dsm5/app:ro \
   -v /opt/can-my-network/traffic-runner/config/devices.csv:/repo/traffic-runner/config/devices.csv:ro \
-  cmn-portal-v3:latest python -m cmn_frontend.export $DS
+  cmn-portal-v3:latest python -m cmn_frontend.export "$@" $DS

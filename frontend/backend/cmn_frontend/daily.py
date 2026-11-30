@@ -23,6 +23,8 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
+from . import orgs
+
 # Columns the metric code reads; the rest of a partition (e.g. Capture File) is not loaded.
 _ACTIVITY_BIN_MIN = 5
 
@@ -161,9 +163,13 @@ def compute_metric_row(df_day: pd.DataFrame, day: date, history: pd.DataFrame,
 
 
 def activity_bins(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str]) -> dict[str, Any]:
-    """Packets per 5-minute bin over the day, total and per simulated device (by local IP)."""
+    """Packets per 5-minute bin over the day, total and per simulated device (by local IP), and the
+    different organisations per bin ("orgs", see orgs.py; left out when the data has no hostnames)."""
     n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
     out: dict[str, Any] = {"bin_minutes": _ACTIVITY_BIN_MIN, "total": [0] * n_bins, "devices": {}}
+    org_counts = orgs.per_slot(df_day, day, _ACTIVITY_BIN_MIN, n_bins)
+    if org_counts is not None:
+        out["orgs"] = org_counts
     if df_day.empty:
         return out
     minute = (df_day["Timestamp"] - pd.Timestamp(day)).dt.total_seconds() // 60

@@ -168,7 +168,7 @@ export interface Observed {
     points?: Record<string, NormPoint[]>; context?: TypicalReference["context"];
   } | null;
   flags: RiskFlag[];
-  params: { active_packets: number; deviation_z: number; flag_days: number; flag_window: number;
+  params: { active_packets: number; active_rule?: "packets" | "orgs"; active_orgs?: number | null; deviation_z: number; flag_days: number; flag_window: number;
     sensitive_window: number; night_from_hour: number; night_to_hour: number;
     irregular_window?: number; typical_range?: [number, number]; changes?: boolean };
 }

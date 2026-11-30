@@ -495,6 +495,12 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 - **Next / open:**
 - **Blockers / notes:**
 
+**Background traffic of the real devices** (30.11)
+- **Problem:** the portal showed Karla and Thierry "in use" almost 24 hours a day, with no quiet window. A real phone syncs mail and calendars, uploads backups and runs iOS housekeeping all night. The background filter (made for the scripted devices) removed under 3 % of it, and every 5-minute slot stayed over the 50-packet cutoff.
+- **Finding:** no packet cutoff separates use from background (bursts are bigger than real use). Checked against Karla's known use: what separates them is the number of *different organisations* per slot, leaving out Apple/iCloud, CDNs and mail/calendar sync (real use 10–18, iOS burst at night 4–7).
+- **Fix for review:** branch `portal-active-orgs`, setting `CMN_ACTIVE_ORGS` (proposed 8), off by default and only for real people, so the simulated runs and the evaluation are unchanged. Thierry reviews before it goes live.
+- Details and before/after: [BackgroundTraffic.md](BackgroundTraffic.md).
+
 </details>
 
 <details>

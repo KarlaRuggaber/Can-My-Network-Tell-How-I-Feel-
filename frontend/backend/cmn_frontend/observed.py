@@ -12,8 +12,11 @@ track, either empirical percentiles of other people's pooled usual days ("pooled
 for the behaviour a metric stands in for ("external", see norms.py; normal assumption, proxies only).
 
 "In use" means at least ACTIVE_PACKETS packets in a 5-minute bin. Scripted devices are silent
-between their blocks, so any cutoff works for them; real phones send background traffic (push,
-sync, updates) all night, so the cutoff must be tuned on a real device (CMN_ACTIVE_PACKETS).
+between their blocks, so any cutoff works for them. Real phones send background traffic (mail and
+calendar sync, backups, the operating system's housekeeping) all night in bursts larger than much
+real use, so no packet cutoff works for them (process/BackgroundTraffic.md). For real people, a
+cutoff on the different organisations per bin (orgs.py) can be switched on instead: CMN_ACTIVE_ORGS,
+off by default. It applies only when every day record of the person has the organisation counts.
 The quiet window is therefore called "quiet window", not "sleep": the network cannot tell asleep
 from away or switched off.
 """
@@ -54,6 +57,15 @@ def active_packets() -> int:
         return max(1, int(os.environ.get("CMN_ACTIVE_PACKETS", "50")))
     except ValueError:
         return 50
+
+
+def active_orgs() -> int:
+    """Different organisations per 5-minute bin from which a real person counts as "in use";
+    0 (the default) keeps the packet rule for everyone."""
+    try:
+        return max(0, int(os.environ.get("CMN_ACTIVE_ORGS", "0")))
+    except ValueError:
+        return 0
 
 
 @dataclass(frozen=True)
@@ -131,6 +143,15 @@ def _active(bins: list[int] | None, cutoff: int) -> list[bool] | None:
     if not bins or len(bins) != BINS_PER_DAY:
         return None
     return [b >= cutoff for b in bins]
+
+
+def _use_orgs(activity: list[dict[str, Any] | None], orgs_cutoff: int) -> bool:
+    """The organisation rule, when it is on and every day with traffic data has the counts (a
+    person's days are never judged by two different rules)."""
+    if orgs_cutoff <= 0:
+        return False
+    with_data = [a for a in activity if a and a.get("total")]
+    return bool(with_data) and all(len(a.get("orgs") or []) == BINS_PER_DAY for a in with_data)
 
 
 def quiet_window(prev_active: list[bool] | None, active: list[bool] | None) -> dict[str, float] | None:
@@ -402,7 +423,7 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
           metric_baseline: dict[str, dict[str, float]], labels: Callable[[str], str] | None = None,
           reference: dict[str, Any] | None = None, day_types: dict[str, str | None] | None = None,
           focus: dict[str, Any] | None = None, normals: dict[str, dict[str, float | None]] | None = None,
-          changes: bool = True) -> dict[str, Any]:
+          changes: bool = True, active_orgs: int = 0) -> dict[str, Any]:
     """Observed tracks per day, usual range from the complete baseline days, and risk flags.
 
     `days` are the timeline days (date, phase, complete, metrics) in date order; `activity` the
@@ -415,6 +436,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     tiny difference from a narrow reference is no clear difference), and flags over the last days
     with data (these work from the first week, without waiting for the person's own baseline).
     `changes` adds "change" flags for notable changes in the improving direction (own basis only).
+    `active_orgs` > 0: "in use" from the different organisations per bin (real people, see the module
+    docstring) instead of the packets, when every day record has the counts.
 
     From the care plan: `day_types` (date -> "away" | "home" | "free" | "away_period") gives usual
     ranges per day type once there are MIN_TYPE_DAYS baseline days of a type, and leaves away periods
@@ -423,8 +446,13 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     with the clinician's: a day outside it counts as clearly different.
     """
     cutoff = active_packets()
+    by_orgs = _use_orgs(activity, active_orgs)
     by_date = {d["date"]: i for i, d in enumerate(days)}
-    actives = [_active((a or {}).get("total"), cutoff) for a in activity]
+    if by_orgs:
+        actives = [_active((a or {}).get("orgs") if (a or {}).get("total") else None, active_orgs)
+                   for a in activity]
+    else:
+        actives = [_active((a or {}).get("total"), cutoff) for a in activity]
 
     for i, d in enumerate(days):
         act = actives[i]
@@ -550,7 +578,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
                   for e, _, _, sv in [risk_setting(focus, r)]},
         "reference": ({k: v for k, v in ref.items() if not k.startswith("_")} if ref else None),
         "flags": flags,
-        "params": {"active_packets": cutoff, "deviation_z": DEVIATION_Z, "flag_days": FLAG_DAYS,
+        "params": {"active_packets": cutoff, "active_rule": "orgs" if by_orgs else "packets",
+                   "active_orgs": active_orgs if by_orgs else None, "deviation_z": DEVIATION_Z, "flag_days": FLAG_DAYS,
                    "flag_window": FLAG_WINDOW, "sensitive_window": SENSITIVE_WINDOW,
                    "night_from_hour": NIGHT_FROM_HOUR, "night_to_hour": NIGHT_TO_HOUR,
                    "irregular_window": IRREGULAR_WINDOW, "typical_range": [P_LOW, P_HIGH], "changes": changes},
