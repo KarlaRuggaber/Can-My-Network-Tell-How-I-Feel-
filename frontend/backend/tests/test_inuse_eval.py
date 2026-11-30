@@ -100,3 +100,14 @@ def test_criteria_filter_removes_the_phones_night_sync(tmp_path):
     assert out.loc["with criteria filter", "n_night_packets_today"] == 0
     assert out.loc["with criteria filter", "n_total_packets_today"] >= 60      # the news stays
     assert np.isfinite(out.loc["with criteria filter", "LongestInactivityHours"])
+
+
+def test_templates_in_process_parse():
+    from cmn_frontend.settings import REPO_ROOT
+    folder = REPO_ROOT / "process" / "inuse"
+    iv = pd.read_csv(folder / "apptest.template.csv")
+    lab = ev.interval_labels(iv, ev.grid_of(["2026-12-01"]))
+    assert (lab == "idle").sum() > 20 and {"whatsapp_call", "phone_check", "facetime_call"} <= set(lab)
+    assert lab[("2026-12-01", (23 * 60 + 20) // 5)] == "phone_check"          # one minute is enough
+    minutes = ev.screen_time_hours(folder / "screentime.template.csv")
+    assert minutes[("2026-11-29", 5)] == 6

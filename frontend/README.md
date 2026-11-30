@@ -67,10 +67,15 @@ participants agreed.
      background mode, no user; it is useful for tuning the "in use" cutoff instead.)
    "In use" = at least `CMN_ACTIVE_PACKETS` (default 50) packets in 5 minutes. Scripted devices are
    silent between blocks, so this works for them. Real phones sync mail, calendars and backups all
-   night in bursts larger than much real use, so for real people (no scripted persona)
-   `CMN_ACTIVE_ORGS` can switch to counting the different organisations reached per 5 minutes,
-   without mail/calendar sync, Apple/iCloud and CDNs (`orgs.py`, `process/BackgroundTraffic.md`).
-   It is off by default; the day records need the counts (export with `--force` once).
+   night in bursts larger than much real use, so for real people "in use" can instead count the
+   different organisations each device exchanged traffic with per 5 minutes, without mail/calendar
+   sync, Apple/iCloud, CDNs and DNS lookups (`orgs.py`, `process/BackgroundTraffic.md`). It is set
+   per person in `profiles.json` (`in_use`: `rule`, `cutoff`, own `exclude` hosts, `hostless` for
+   calls and games, `criteria_filter`), usually by a calibration night (`python -m
+   cmn_frontend.calibrate <profile> --night YYYY-MM-DD --save`); `CMN_ACTIVE_ORGS` is the default for
+   real people without such a setting. Off by default. Changing the lists recomputes the day records
+   on the next export; `python -m cmn_frontend.inuse_eval` scores the rules against Screen Time or a
+   controlled app test.
 2. **Timeline — day by day**: one card per day, newest first, with the quiet window, a 24-hour strip
    of use and what was clearly different from usual; clinicians and parents add notes (holidays,
    exams, a move to outpatient care), stored in `notes.json` and also given to their assistant.
@@ -397,7 +402,7 @@ The URL keeps the view: `#/<profile>/<day>/<criterion>`, e.g. `#/maria/2026-11-1
 | `CMN_API` | `http://127.0.0.1:8600` | API address the Vite dev server proxies to |
 | `CMN_NO_IP_CACHE` | unset | `1` turns off the `is_private_ip` memoization |
 | `CMN_ACTIVE_PACKETS` | `50` | Packets per 5 minutes from which a device counts as "in use" (quiet window, time in use) |
-| `CMN_ACTIVE_ORGS` | `0` (off) | Real people only: different organisations per 5 minutes from which they count as "in use", instead of the packets (proposed: `8`, see `process/BackgroundTraffic.md`) |
+| `CMN_ACTIVE_ORGS` | `0` (off) | Default for real people (no scripted persona) without their own `in_use` setting: different organisations per 5 minutes and device from which they count as "in use", instead of the packets (`process/BackgroundTraffic.md`; a person's calibrated `in_use.cutoff` takes precedence) |
 | `CMN_COOKIE_SECURE` | unset | `1` marks the login cookie HTTPS-only (set it behind `tailscale serve` or another HTTPS proxy) |
 | `CMN_WHISPER_URL` | `http://127.0.0.1:8601` | Local Whisper service for dictation; `off` hides the microphone buttons |
 | `WHISPER_MODEL`, `WHISPER_COMPUTE`, `WHISPER_THREADS`, `WHISPER_LANGUAGE`, `WHISPER_IDLE_UNLOAD` | `small`, `int8`, `2`, detect, `600` | Settings of the Whisper service itself (see `whisper/server.py`) |

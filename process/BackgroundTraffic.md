@@ -1,7 +1,9 @@
 # Background traffic on real devices: "in use" around the clock
 
-Status 30.11.2026: analysed, and a fix is implemented on the branch `portal-active-orgs` for review.
-The fix is **off by default** and not deployed; the portal still uses the packet rule.
+Status 30.11.2026: analysed; a fix was proposed in PR 47 (branch `portal-active-orgs`), reviewed, and
+reworked after the review (branch `portal-active-orgs-review`). Everything is **off by default** and not
+deployed; the portal still uses the packet rule. What is still missing is the check against real use
+(Screen Time, a controlled app test, a calibration night): see "Steps on the HP" at the end.
 
 ## Problem
 
@@ -80,7 +82,7 @@ The only ground truth so far comes from Karla:
 - **29.11, around 05:26:** used the phone for about five minutes.
 - **30.11, around 01:30:** did not use the phone.
 
-| Slot | What it was | Packets | Different hostnames | Organisations (see below) |
+| Slot | What it was | Packets | Different hostnames | Organisations (first version, see below) |
 | --- | --- | --- | --- | --- |
 | 29.11 04:45 | background | 9,948 | 17 | ≤ 5 |
 | **29.11 05:30** | **Karla: claude.ai, WhatsApp, Google** | 9,837 | 45 | **10** |
@@ -102,67 +104,49 @@ Counting **different hostnames** fails: the burst reached 57 and 96 because of t
 names, more than the real use (45–51). Counting **organisations other than Apple, CDNs and sync**
 separates the two on both nights.
 
+These organisation counts were made with the first version of PR 47: DNS lookups counted, and the
+phone and the MacBook were counted together. The reworked count (below) differs on both points, so the
+numbers and the cutoff of 8 have to be computed again on the HP.
+
 ## Solution: count organisations instead of packets
 
-For each person, day and 5-minute slot:
+For each person, day, device and 5-minute slot (`frontend/backend/cmn_frontend/orgs.py`):
 
-1. Start from the same packets as today: all the person's devices, after the existing background
-   filter.
-2. Give each packet its hostname from the DNS answers (as today, `ResolvedHost`).
-3. Leave out three groups of hostnames **for this count only** (they stay in the data for all other
-   features):
-   - **Mail, calendar and contacts sync:**
-     - Outlook/Office 365 and Microsoft's sync servers (`*.tm.svc.cloud.microsoft`)
-     - `imap.`, `pop.`, `smtp.`
-     - CalDAV/CardDAV (also iCloud's), Google Calendar
-     - `integration.unisg.ch`
-   - **Operating system and infrastructure:**
-     - Apple and iCloud domains (`apple.com`, `icloud.com`, `icloud-content.com`, `aaplimg.com`,
-       `apple-dns.net`, App Store/iTunes, Apple News, …)
-     - content-delivery and DNS networks (`akamai`, `akadns`, `fastly`, `cloudfront`, `azureedge`,
-       `msedge`, `one.one.one.one`)
-     - WiFi calling and the carrier's WiFi (`3gppnetwork.org`, `pwlan.ch`, `ellb.ch`)
-     - certificate checks (`digicert`)
-     - `.arpa` and Apple's own top-level domain `.apple`
-   - **Packets without a known hostname.**
+1. Start from the same packets as today: the person's devices, after the existing background filter.
+2. Give each packet its hostname from the DNS answers (as today, `ResolvedHost`). When that name is a
+   CNAME target (`e1234.dscb.akamaiedge.net`), use the name the device looked up (`www.galaxus.ch`):
+   the ingest keeps an answer's CNAME targets in `DNS_ANS_IPS`.
+3. Leave out, **for this count only** (they stay in the data for all other features):
+   - **Mail, calendar and contacts sync:** Outlook/Office 365 and Microsoft's sync servers, `imap.`,
+     `pop.`, `smtp.`, CalDAV/CardDAV (also iCloud's), Google Calendar.
+   - **Operating system and infrastructure:** Apple and iCloud domains, content-delivery and DNS
+     networks (`akamai`, `akadns`, `fastly`, `cloudfront`, `azureedge`, `msedge`, `one.one.one.one`),
+     WiFi calling registration (`3gppnetwork.org`), certificate checks (`digicert`), `.arpa`, `.apple`.
+   - **This deployment's background**, kept apart so a new site knows what to replace: Swisscom's
+     carrier WiFi (`pwlan.ch`, `ellb.ch`), the gateway's DuckDNS name (the phone's WireGuard app
+     resolves it), the HSG integration service.
+   - **Local names:** `*.local`, `*.lan`, `*.home`, `fritz.box`, single labels, IP addresses.
+   - **The person's own background hosts**, learned from a calibration night (solution 3).
+   - **Packets without a known hostname**, and **DNS lookups**: only traffic counts. A phone looks up
+     many names it never connects to (prefetching, SDKs that give up).
 4. Reduce the rest to organisations, i.e. the registered domain (`static03.galaxus.com` →
-   `galaxus.com`).
-5. Count the different organisations in the slot.
-6. The slot is "in use" when the count reaches the cutoff `CMN_ACTIVE_ORGS`, proposed **8**.
+   `galaxus.com`; two-part suffixes such as `co.uk` stay whole).
+5. Count the different organisations per device and slot. The person is in use in a slot when **any**
+   device reaches the cutoff, so the background of a phone and a laptop never adds up.
+6. Optionally (`hostless`), a device is also in use from that many packets without a hostname: calls
+   and games go to bare addresses (solution 1 below).
 
-The quiet window, time in use, night use and hourly bars are then derived from these slots as
-before.
+**Why it works.** When a person uses a website or an ad-funded app, it reaches many different companies:
+the service itself plus its analytics, ads and CDNs. The phone's own maintenance is mostly Apple, plus a
+few apps refreshing. Sync moves a lot of data, but always to the same few servers. **Where it fails:**
+use of a single service (a chat, a call, a game, music) reaches one or two organisations; see the
+evaluation below.
 
-**Why it works.** When a person really uses the phone, the app or website reaches many different
-companies: the service itself plus its analytics, ads and CDNs. The phone's own maintenance is mostly
-Apple, plus a few apps refreshing. Sync moves a lot of data, but always to the same few servers.
+## Result on the real data (first version of PR 47)
 
-### Implementation (branch `portal-active-orgs`)
-
-| File | Change |
-| --- | --- |
-| `frontend/backend/cmn_frontend/orgs.py` (new) | The exclusion lists and the count per slot |
-| `frontend/backend/cmn_frontend/daily.py` | The export stores the counts in each day record (`activity.orgs`, 288 numbers), next to the packet counts |
-| `frontend/backend/cmn_frontend/observed.py` | Setting `CMN_ACTIVE_ORGS` (default 0 = off); `build(..., active_orgs=)` picks the rule; the rule used is reported in `params.active_rule` |
-| `frontend/backend/cmn_frontend/api.py` | `orgs_cutoff()`: the cutoff only for people without a scripted persona |
-| `frontend/backend/tests/test_orgs.py` (new) | Exclusions, counting, both rules, scope |
-| `frontend/README.md`, `frontend/web/src/api.ts` | Setting documented, API type extended |
-
-Safeguards:
-
-- **Off by default.** Without `CMN_ACTIVE_ORGS`, nothing changes for anyone.
-- **Only real people.** People with a scripted persona (the simulated runs) always keep the packet
-  rule, so the evaluation results do not change.
-- **One rule per person.** The organisation rule is used only when every day record of the person
-  has the counts. Otherwise the person stays on the packet rule, so old and new days are never mixed.
-- **Only layer 1 of the portal** (what the network saw). The DSM criteria features compute their own
-  activity and are unchanged. Whether they have the same problem has not been checked yet.
-
-### Result on the real data
-
-Computed on the HP on 30.11 ~08:50 with the branch code, in a separate container writing to a
-temporary folder (the portal's records were not touched). Hourly bars: in-use slots per hour, `.` =
-none, `#` = all 12, `+` = 10–11.
+Computed by Karla on the HP on 30.11 ~08:50 with the first version (DNS lookups counted, devices
+counted together), in a separate container writing to a temporary folder (the portal's records were
+not touched). Hourly bars: in-use slots per hour, `.` = none, `#` = all 12, `+` = 10–11.
 
 **Karla**
 
@@ -190,44 +174,161 @@ none, `#` = all 12, `+` = 10–11.
 - Without ground truth from Thierry it is open whether 00:00–03:00 and 05:00–08:00 on 30.11 were
   real use (Spotify, chats) or background.
 
+## Review of PR 47 (30.11) and what changed
+
+The review (on the PR) found four bugs, several weak spots in the method and smaller points. All are
+fixed on `portal-active-orgs-review`:
+
+| Finding | Fix |
+| --- | --- |
+| The day view's per-device chart still used the packet rule, so it contradicted "Time in use" | Counts per device in the day records (`orgs_devices`, `orgs_hostless_devices`); the chart and the "How is in use counted?" text follow the rule |
+| Changing the lists did not recompute the records, so old and new counts were mixed | `orgs.py` is part of `code_version`, and every record carries `orgs_version`; a person is judged by the organisation rule only when all records carry the current one (else packets, reason `outdated`) |
+| One day without traffic switched the whole person back to packets | Days without traffic need no counts; empty days get zero counts |
+| The phone's and the MacBook's background added up | Counted per device; in use when any device reaches the cutoff |
+| DNS lookups alone counted, CDN-labelled traffic did not | Only traffic counts, under the name the device looked up |
+| Calls and games (bare addresses) are invisible | Optional `hostless` cutoff per person; a note on days where most traffic had no hostname |
+| Cutoff fitted on 2 slots of one person; person-specific hosts in the global list | Per-person calibration night (solution 3); deployment hosts kept apart from the generic lists |
+| "No persona" was the only test for "real person" | `Profile.in_use` per person: `rule`, `cutoff`, `exclude`, `hostless`, `criteria_filter`; editing the profile keeps it |
+| Real people were compared with the personas' packet-rule reference | The in-use tracks are compared only with people counted by the same rule |
+| The portal did not say which rule was used | `params.active_rule`, `active_rule_reason`; the day view explains the rule and why it falls back |
+| Local names, IP literals and `duckdns.org` counted | Excluded |
+| The person's own view leaked device names through the new counts | Renamed like the packet series ("Device 1") |
+| `--force` was described as needed | Not needed: merging changes `daily.py` and `orgs.py`, so the next export recomputes every record anyway (on the laptop all simulated days, on the HP within the hour) |
+
+## The four solutions
+
+### 1. Score every rule against known use (`inuse_eval.py`)
+
+Features per device and slot are computed once where the captures are, then every candidate rule is
+scored against labels: packets (today), packets after the new lists (the comparison PR 47 lacked),
+organisations with and without DNS lookups, organisations with 3+ packets, and hybrids (organisations or
+hostless traffic, organisations or one busy service, organisations or one service downloading). Per rule:
+precision, recall, F1, the same at night, and recall per kind of use.
+
+```bash
+python -m cmn_frontend.inuse_eval features gw_karla_a --from 2026-11-24 --to 2026-11-30 --out karla-slots.csv
+python -m cmn_frontend.inuse_eval score karla-slots.csv --screen-time karla-screentime.csv
+```
+
+Screen Time is the label source for real people: iOS keeps about a week of minutes per hour
+(Settings > Screen Time > See All App & Website Activity > Day, swipe back day by day). One row per hour:
+`date,hour,minutes` (template: `process/inuse/screentime.template.csv`).
+
+**Result on the scripted people** (14 days, 03.–16.11., all three; 3,100 slots of scripted use, 8,996
+idle). Scripted devices are silent between their blocks, so precision is the same for every rule here
+(0.93–0.95, the rest is block timing slack); only **recall** says something, and it shows what the
+organisation rule misses:
+
+| Recall | packets ≥ 50 | orgs ≥ 8 | orgs ≥ 3 | orgs ≥ 8 or hostless ≥ 1000 | orgs ≥ 5 or hostless ≥ 1000 |
+| --- | --- | --- | --- | --- | --- |
+| all use | 0.89 | 0.68 | 0.80 | 0.77 | 0.86 |
+| at night (00–06) | 0.82 | 0.68 | 0.80 | 0.71 | 0.82 |
+| phone check (615 slots) | 0.97 | 0.94 | 0.97 | 0.94 | 0.97 |
+| social feed (591) | 1.00 | 0.88 | 1.00 | 0.88 | 0.98 |
+| video stream (552) | 0.47 | 0.46 | 0.47 | 0.46 | 0.47 |
+| music (296) | 1.00 | 0.93 | 1.00 | 0.93 | 1.00 |
+| messaging (182) | 0.88 | 0.18 | 0.86 | 0.24 | 0.81 |
+| video call (128) | 1.00 | 0.04 | 0.05 | 1.00 | 1.00 |
+| voice call (100) | 1.00 | 0.11 | 0.19 | 1.00 | 1.00 |
+| studying (85) | 1.00 | 0.27 | 0.89 | 0.27 | 0.80 |
+| gaming (68) | 1.00 | 0.19 | 0.21 | 1.00 | 1.00 |
+
+- A cutoff of 8 misses most messaging, studying, calls and games: these reach one or two services.
+- Calls and games go to addresses without a hostname: `hostless ≥ 1000` finds every one of their slots.
+- The cutoff matters more than anything else: 5 instead of 8 (with `hostless`) brings recall from 0.68
+  to 0.86. How low it can go depends on the person's night background: solution 3.
+- Video streams buffer in bursts, so about half of their slots have no traffic at all; no network rule
+  finds them.
+- Counting DNS lookups or not makes no difference on the scripted devices (Android, Windows); on an
+  iPhone it may, which the HP run will show.
+- The scripted devices are browsers in containers. Their apps load more trackers than native apps, so
+  real recall is likely lower; precision against real background needs the real data.
+
+### 2. Controlled app test
+
+One evening, about two hours: each kind of use for 10 minutes, with 10 untouched minutes in between
+(the phone locked on the table), times noted to the second. Template with the order:
+`process/inuse/apptest.template.csv` (WhatsApp chat and call, Spotify with the screen on and locked,
+YouTube, Instagram, Safari news, iMessage, FaceTime, a phone call over WiFi calling, two one-minute
+phone checks). Then, on the HP:
+
+```bash
+python -m cmn_frontend.inuse_eval features gw_thierry_a --from 2026-12-01 --to 2026-12-01 --out apptest-slots.csv
+python -m cmn_frontend.inuse_eval score apptest-slots.csv --intervals apptest.csv
+```
+
+The report gives the recall per kind of use (which apps a rule misses) and the false alarms in the idle
+stretches, for every rule. Tested on synthetic data only (`tests/test_inuse_eval.py`).
+
+### 3. Calibration night (`calibrate.py`)
+
+The person leaves their devices untouched for a night. Everything they reach then is background:
+
+- hosts reached in at least 20 % of the slots become the person's own excluded hosts (as hosts, not
+  organisations: a chat app's keep-alive host is learned, the hosts it uses when the person chats
+  still count);
+- the cutoff is the most organisations any device reached in a slot after that, plus 1 (at least 2).
+
+```bash
+python -m cmn_frontend.calibrate karla --night 2026-11-30                 # 01:00-05:00, report only
+python -m cmn_frontend.calibrate karla --window "2026-11-29 23:30" "2026-11-30 05:00" --save
+```
+
+`--save` writes `Profile.in_use` (rule, cutoff, exclude, the calibration report); the next hourly export
+recomputes the person's days (their `in_use_signature` changed), then the portal uses the rule. A
+second calibration night makes the cutoff safer. A night in which the devices had traffic in under
+half the slots is refused (phone off or away). On the scripted people this is what happens: after the
+thesis filter their devices send nothing at night, so there is nothing to calibrate. Real phones are.
+Tested on synthetic data (`tests/test_calibrate.py`), including saving, exporting and the portal
+using the result.
+
+### 4. The criteria of real people without the phone's background (opt-in)
+
+The thesis criteria (sleep and timing: longest inactivity, night packets, first activity) see the same
+mail sync and iOS housekeeping as the "in use" view. With `criteria_filter` in a person's `in_use`, the
+export removes for that person, before computing the criteria: mail/calendar sync, the operating
+system's services and this deployment's background (`orgs.criteria_background_mask`). CDNs and
+hostless traffic stay (they carry sites, streams and calls), and so does iCloud (C7_F8/C9_F8 count
+cloud uploads on purpose). The evaluation's daily tables are not used for such a person, since they
+were computed without the filter.
+
+```bash
+python -m cmn_frontend.inuse_eval criteria gw_karla_a --from 2026-11-29 --to 2026-11-30
+```
+
+Checked on the scripted people (gw_social_anxiety_a, 05.–06.11.): every criteria value is identical
+with and without the filter (their devices send none of this background), so the evaluation's people
+are unaffected even if it were switched on. On synthetic IMAP polling at night, night packets go from
+150 to 0 (`tests/test_inuse_eval.py`). The effect on Karla's and Thierry's criteria needs the HP run.
+
 ## Limitations
 
-- **Single-app use can fall below the cutoff.** Chatting only on WhatsApp reaches 2–3 organisations,
-  and the same goes for only listening to Spotify or reading one app without ads. Karla's 05:30 slot
-  reached 10 partly because claude.ai loads analytics services (Datadog, Sentry, Sift). This is the
-  main weakness.
-- **Apple's own apps never count as use:** iMessage, FaceTime, Apple Music, Apple News, App Store,
-  iCloud Photos. Websites in Safari still count through their own domain.
-- **Background with many organisations would count as use.** An app refreshing in the background
-  with several ad and analytics services can come close. The 01:30 burst reached 7, only one below
-  the cutoff.
-- **The cutoff of 8 comes from two of Karla's nights.** The margin is small (real use 10 vs.
-  background 7).
-- **Not yet checked:** Karla's MacBook (counted together with her phone; hardly active on these two
-  nights) and Thierry's phone (no ground truth).
+- **Single-service use stays the main weakness.** Even with `hostless`, messaging, studying and short
+  posts reach few organisations; a person's calibrated cutoff decides how much of it is found.
+- **Apple's own apps never count as use** (iMessage, FaceTime, Apple Music, App Store, iCloud Photos);
+  the controlled test measures how much this matters.
+- **Streams buffer:** half of the video-stream slots have no traffic, for every rule.
+- **The real data has not been re-run** with the reworked count. The numbers in "Result on the real
+  data" (first version) and the cutoff of 8 are therefore placeholders until the steps below are done.
 
-## Deploying, switching off, removing
+## Steps on the HP
 
-**If approved:**
+All read-only for the portal until the last step. Settings for the commands as in
+`frontend/deploy/portal-export-real` (`CMN_PROCESSED`, `CMN_HOME`, ...), e.g. in a separate container.
 
-1. Merge `portal-active-orgs` into `main`, then on the HP `sudo git -C /opt/can-my-network pull`
-   and update the portal's copy and image (`frontend/deploy/deploy-gateway.sh` from the laptop).
-2. Recompute the real people's day records once, so every day has the counts:
-   `sudo portal-export-real --force` on the HP, after installing the updated script to
-   `/usr/local/bin` (afterwards the hourly timer keeps them up to date).
-3. Add `CMN_ACTIVE_ORGS: "8"` to the portal's `environment` in `frontend/deploy/docker-compose.yml`
-   and restart the portal.
+1. **Screen Time:** Karla and Thierry each note minutes per hour for the last 7 days
+   (`process/inuse/screentime.template.csv`), especially nights and mornings.
+2. **Features and scores:** `inuse_eval features` for both for those days, then `inuse_eval score
+   --screen-time`. This picks the rule family and shows the night recall at different cutoffs.
+3. **Controlled test** (one evening, `apptest.template.csv`), then `inuse_eval score --intervals`.
+4. **Calibration night** for each person (phone untouched, charging), `calibrate --night`, then with
+   `--save` once the report looks right (needs `CMN_HOME` writable). Add `"hostless": 1000` to the
+   person's `in_use` if step 2 or 3 shows it helps without false alarms at night.
+5. **Criteria:** `inuse_eval criteria` for a few days; switch `criteria_filter` on per person only
+   if the sleep criteria then match Screen Time better.
+6. **Switch on:** merge, rebuild the portal image; the hourly export recomputes the records. The
+   calibrated people use the organisation rule from their profile; `CMN_ACTIVE_ORGS` is only the
+   default for real people without one.
 
-**Switching off later:** remove `CMN_ACTIVE_ORGS` (or set `0`) and restart the portal. The counts
-stay in the day records but are not used.
-
-**If not approved:** close the pull request and delete the branch. Nothing of it has reached the
-portal.
-
-## Next steps
-
-1. Thierry reviews the pull request. He also says when he used his phone in the night of 30.11.
-2. Karla notes roughly when she uses her phone and MacBook for two to three days, especially at
-   night and in the morning, to tune the cutoff and check how much single-app use is missed.
-3. Check whether the DSM criteria features (sleep and timing) are affected by the same background
-   traffic.
+**Switching off:** set the person's `in_use` to `{"rule": "packets"}` (or remove it and unset
+`CMN_ACTIVE_ORGS`). **Not deployed so far:** nothing of this has reached the portal.

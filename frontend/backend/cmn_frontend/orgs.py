@@ -356,4 +356,4 @@ def criteria_background_mask(df: pd.DataFrame, exclude: Iterable[str] = ()) -> p
     ex = _exclusions(exclude)
     hosts = resolved_hosts(df)      # a CDN name counts as the name that pointed to it
     verdict = {h: is_criteria_background(h, ex) for h in pd.unique(hosts.dropna())}
-    return hosts.map(verdict).fillna(False).astype(bool)
+    return hosts.map(verdict).eq(True)

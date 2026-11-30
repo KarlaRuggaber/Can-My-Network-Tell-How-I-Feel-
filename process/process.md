@@ -500,6 +500,8 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 - **Finding:** no packet cutoff separates use from background (bursts are bigger than real use). Checked against Karla's known use: what separates them is the number of *different organisations* per slot, leaving out Apple/iCloud, CDNs and mail/calendar sync (real use 10–18, iOS burst at night 4–7).
 - **Fix for review:** branch `portal-active-orgs`, setting `CMN_ACTIVE_ORGS` (proposed 8), off by default and only for real people, so the simulated runs and the evaluation are unchanged. Thierry reviews before it goes live.
 - Details and before/after: [BackgroundTraffic.md](BackgroundTraffic.md).
+- **Review (Thierry, 30.11):** four bugs (day view contradicting the overview, list changes not recomputed, one empty day switching the rule, phone and laptop background adding up) and weak spots (cutoff from 2 slots, DNS lookups counted, calls invisible). Fixed on `portal-active-orgs-review`, with four additions: `inuse_eval` scores every rule against Screen Time, a controlled app test or the scripted plan; a calibration night per person (`calibrate`, own background hosts and cutoff); an optional `hostless` cutoff for calls and games; an opt-in criteria filter for real people.
+- **Scripted people, 14 days:** a cutoff of 8 finds 68 % of the use slots (packets: 89 %), and misses most calls, messaging and games; with a cutoff of 5 and `hostless ≥ 1000` it finds 86 %. The criteria filter changes nothing for them. Next: Screen Time, the app test and a calibration night on the HP.
 
 </details>
 
