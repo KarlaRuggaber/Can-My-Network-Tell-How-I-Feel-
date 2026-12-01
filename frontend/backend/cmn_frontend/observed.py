@@ -135,8 +135,14 @@ RISKS: list[Risk] = [
 ]
 CHANGE_ICON = "change"
 
-# Not a crisis/self-harm signal: without URLs in the gateway data this counts all reddit.com packets.
-NOT_SENSITIVE = {"C9_F4_SelfHarmForumVisits"}
+# Needs page addresses, which the gateway never sees: not measurable here. Records and evaluation tables from before
+# 01.12.2026 hold the number of reddit.com packets instead (also ads), so the portal shows no value of it at all.
+NOT_MEASURABLE = frozenset({"C9_F4_SelfHarmForumVisits"})
+
+
+def measurable(metrics: dict[str, Any]) -> dict[str, Any]:
+    """The metrics as the portal may show them: None for those that cannot be measured here."""
+    return {k: None if k in NOT_MEASURABLE else v for k, v in metrics.items()}
 
 
 def _num(x: Any) -> float | None:
@@ -288,7 +294,7 @@ def sensitive_metrics(metrics: dict[str, Any], baseline: dict[str, dict[str, flo
     """C9 metrics above the person's baseline (mean + 2 SD, or above zero when always 0 before)."""
     out = []
     for k, v in metrics.items():
-        if not k.startswith("C9_") or k in NOT_SENSITIVE:
+        if not k.startswith("C9_") or k in NOT_MEASURABLE:
             continue
         x = _num(v)
         if x is None or x <= 0:
@@ -531,7 +537,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
             obs["in_use_note"] = (f"{round(unknown * 100)} % of the traffic had no hostname, so use "
                                   "such as calls may be missing from the time in use.")
         sens = sensitive_metrics(m, metric_baseline)
-        visits = (activity[i] or {}).get("site_visits") or {}
+        visits = {g: {k: x for k, x in v.items() if k != "spans"}          # spans: for sites.help_visits only
+                  for g, v in ((activity[i] or {}).get("site_visits") or {}).items()}
         obs["site_visits"] = visits          # per site group: visits, start times, minutes (clinicians)
         obs["sensitive"] = [_sensitive_item(k, labels(k) if labels else metric_names.plain(k), _num(m[k]), visits)
                             for k in sens]

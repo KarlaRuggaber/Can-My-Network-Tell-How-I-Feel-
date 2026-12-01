@@ -13,7 +13,8 @@ def test_packets_are_joined_into_visits():
                          "2026-11-14 23:58:00", "2026-11-14 23:59:30"])
     df = pd.DataFrame({"Timestamp": ts, "SLD": ["x.ch", "143.ch", "143.ch", "143.ch", "143.ch"]})
     out = site_visits(df, date(2026, 11, 14), {"crisis": frozenset({"143.ch"}), "therapy": frozenset({"t.ch"})})
-    assert out == {"crisis": {"visits": 2, "starts": ["23:40", "23:58"], "minutes": 4}}   # 2 + 2 min
+    assert out == {"crisis": {"visits": 2, "starts": ["23:40", "23:58"], "minutes": 4,     # 2 + 2 min
+                              "spans": [[1420, 1421], [1438, 1439]]}}
     assert site_visits(pd.DataFrame(columns=["Timestamp", "SLD"]), date(2026, 11, 14), {"crisis": frozenset()}) == {}
 
 

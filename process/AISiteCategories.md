@@ -1,0 +1,252 @@
+# Website categories from a language model
+
+Status 01.12.2026: code and tests on branch `ai-site-categories`, not deployed. Judged on 250 new sites, with limits
+set before: **no go for hostnames alone** (see "Result on the new sites"). No hostname from anybody's captures has been sent.
+
+## Problem
+
+The thesis decides with fixed lists what a website means (138 domains). One test person's captures (four days) reached 537
+domains, 22 of them on a list. A Swiss self-help site (`selbsthilfeschweiz.ch`, an example that is in nobody's captures) is on none, while Reddit's ad tracker
+counted as a self-harm forum (`C9_F4` counted every `reddit.com` packet; fixed on this branch, see below).
+
+## What it does
+
+1. **All sites of a day** (`sites.day_sites`, in the hourly export): visits, minutes and times per cleaned hostname. Not
+   only the busiest: on 01.12. only 81 of 404 services ever appear in the assistant's top-5 lists.
+2. **Fixed lists first** (`sites.list_category`). A list names a domain, not its hosts: for `alb.reddit.com` a stored
+   answer "ads_tracking" wins over the list. Help sites stay help sites.
+   Then **public lists as a local lookup** (`site_lists.py`; Curlie, OpenStreetMap Switzerland, Disconnect; 1.25 million sites
+   in a 51 MB file built once, nothing is sent). They decide only when they agree; "other" is only used when the model cannot
+   tell; for a subdomain of a listed site they are a hint, except for tracker domains.
+3. **A model once per remaining hostname** (`site_classifier.py`): two questions, worded differently and in another order;
+   where they differ or one is a guess, a third. Two votes without guessing decide; else "unknown".
+   - **Usual kind with a flag** (team, 01.12.): a site that also offers something serious gets its usual kind and
+     "may concern mental health", e.g. booking any doctor is "health". The model only states a fact (doctors of any field,
+     any illness, counselling among others); the code sets the flag. Never on networks, search, streaming. It is no sign of
+     harm and changes no score. Five sites on the thesis' lists are corrected accordingly (`sites.CORRECTIONS`).
+   - **Second kind** ("also"): SRF is news and streaming. **Service**: content servers are shown as their service
+     (`ytimg.com` as `youtube.com`), never as a help site or a site of another kind.
+4. **Stored** with model, prompt version and date in `<home>/site_categories.json` (owner only, not in git) and never asked
+   again, so results are reproducible.
+5. **Shown to professionals only** (`users professional <name> on`): the assistant gets the sites by kind, and visits to
+   help sites that are on no list are added to the mental-health visits.
+
+It changes no score, no flag and not the "in use" count (trackers are part of why that works). There is no "harmful"
+category: without labels nobody could say how often it is wrong.
+
+## The false marker in the thesis metric (`C9_F4`)
+
+Without page addresses `_fn_self_harm_forum_visits` counted every `reddit.com` packet as a self-harm forum visit, also Reddit's ad
+tracker on other sites and ordinary browsing (up to 1.98 million a day for a simulated person with scripted Reddit use). The
+fallback is removed: without page addresses the metric is not available (the gateway never sees them), with them it works as
+before. The portal shows no value of it to any login or to the assistant, also not from records and evaluation tables stored
+before (`observed.measurable`), and lists it as "No value" instead of "Always 0". The scores of the three simulated people (27 days
+each) are identical with and without it, since C9 is not scored. The C9_F4 numbers in the evaluation tables are not valid.
+
+## Privacy
+
+- Demo: Claude (agreed with the supervisor). Real setting: a local model, `--provider local`; same code.
+- Sent: cleaned hostnames only, shuffled and mixed over the named people. Never who, when, how often, device or address.
+- Cleaned: local names and personal endpoints are dropped, company names (`tenant.sharepoint.com`) and machine-made parts
+  cut. A name of a school or company stays a site: leave it out with `--skip <domain>`.
+- Exactly the configured model answers: no other Claude model, and a local model never falls back to Claude.
+- Nothing is sent without `--send`. Every named person must have agreed. Only their named devices count.
+
+## Commands
+
+```bash
+python -m cmn_frontend.site_eval show                                      # test hosts, sends nothing
+python -m cmn_frontend.site_eval run --send --repeat 2 --out result.json   # test with the portal's model
+python -m cmn_frontend.site_classifier show <profile> --skip <domain>      # what would be sent, sends nothing
+python -m cmn_frontend.site_classifier run <profile> --skip <domain> --send
+```
+
+## Test without labelling by hand (`site_eval.py`)
+
+146 public hosts: 128 from the thesis lists, which the model does not see, and 18 from the sites of the simulated people
+(`mixes.yaml`); optionally a sample of a public ad-blocking list and a second run. Limits, proposed before any run:
+
+| Limit | At least |
+| --- | --- |
+| right, of the answers given | 90 % |
+| help sites found | 80 % |
+| right, of the sites called help | 95 % |
+| ad-blocking list recognised | 80 % |
+| same answer when asked again | 95 % |
+
+The lists are not perfect truth: `fbcdn.net` is "social" there although it is a delivery network, and two crisis domains
+look misspelled (`samiritans.org`, `be-friending.org`). These count as wrong or missed on purpose; nothing is taken out
+after seeing results. The hosts are mostly well known, so the test says little about small, local sites.
+
+## Results (01.12., prompt 0bd07cb6, each host asked twice)
+
+| | Limit | Sonnet 5.5 | Haiku 5.5 |
+| --- | --- | --- | --- |
+| right, of the answers given | 90 % | **89 % (missed)**, 129 of 145 | **87 % (missed)**, 125 of 143 |
+| help sites found | 80 % | 84 %, 27 of 32 | 81 %, 26 of 32 |
+| right, of the sites called help | 95 % | 100 % | 100 % |
+| same answer when asked again | 95 % | 95.2 % | **93.8 % (missed)** |
+| ad-blocking list recognised | 80 % | not tested | not tested |
+| cost, time for both runs | | $0.26, 2:16 min | $0.01, 1:41 min |
+
+By the limits set before, this is **no go as it stands**; limits and prompt were not changed after seeing it.
+
+- **Help:** no site was wrongly called help. The missed ones are mostly doctor booking and general health sites (doctolib,
+  zocdoc, healthline, doktor.ch), called "health".
+- **Other errors (Sonnet):** delivery domains called infrastructure (fbcdn, tiktokcdn, ytimg), work messengers and Xing
+  called work_study, SRF and ORF called news. Many are arguable, but they count as errors.
+- **Unstable answers** always change to or from "unknown", never from one category to another.
+- 128 of the hosts are on lists, so in use the list would decide them. The 18 scripted ones are well known (17 right with
+  Sonnet, 16 with Haiku). How well small unlisted sites and trackers are recognised is **not known** from this test.
+
+### Second run: flag, second kind, service, third question (prompt 2cd5daea)
+
+| | Limit | Sonnet 5.5 | Haiku 5.5 |
+| --- | --- | --- | --- |
+| right, of the answers given | 90 % | 95 %, 139 of 146 | 92 %, 133 of 145 |
+| help sites found | 80 % | 27 of 27 | 24 of 27 |
+| right, of the sites called help | 95 % | 100 % | 100 % |
+| same category and flag when asked again | 95 % | 95.9 % | 95.9 % |
+| flag found (no limit set yet) | | **1 of 5** | **1 of 5** |
+| cost for both runs | | $0.41 | $0.02 |
+
+- **Not a pass:** prompt and corrections were changed after seeing the first results on the same hosts. Five of Sonnet's 16
+  first errors are gone only because the five sites were relabelled.
+- **The flag did not work:** asked whether a site may concern mental health, Sonnet flagged `doctolib.de` but not
+  `doctolib.at`. So the model now states a fact and the code sets the flag (third run).
+
+### Third run: the flag from a stated fact (prompt 42470592)
+
+| | Limit | Sonnet 5.5 | Haiku 5.5 |
+| --- | --- | --- | --- |
+| right, of the answers given | 90 % | 94 %, 136 of 145 | 92 %, 134 of 146 |
+| help sites found | 80 % | 26 of 27 | 27 of 27 |
+| right, of the sites called help | 95 % | 100 % | 100 % |
+| same category and flag when asked again | 95 % | 97 % | 97 % |
+| flag found / on other hosts | | **5 of 5 / 0** | **5 of 5 / 0** |
+| cost for both runs | | $0.39 | $0.02 |
+
+Both runs of both models gave the same flags. Still not a pass: same hosts, and only five expected flags (three of them
+booking sites the rule was written for). Small differences to the second run (Sonnet 139 → 136 right) are within what
+changes between two runs of the same prompt. All Claude runs so far cost $1.11.
+
+## New test sites (fixed on 01.12. before any model was asked)
+
+The 146 hosts above are the development set. Success is judged on **250 new hosts** (`site_testset.py`), drawn with a fixed
+seed (20261201) from three public lists, so nobody picks or labels sites. sha256 of the set: `eba1ca8578c370b9`.
+
+| Source | For | Hosts |
+| --- | --- | --- |
+| Curlie, a directory sorted by editors (DOI 10.6084/m9.figshare.19406693, April 2021, CC BY; 34,650 `.ch` sites) | help, hospitals, shops, newspapers, schools, games, radio and TV, other | 89 |
+| OpenStreetMap Switzerland (01.12.2026, ODbL) | small local sites: psychotherapy, hospitals, pharmacies, dentists, schools, shops, newspapers | 81 |
+| Disconnect tracker list (CC BY-NC-SA) | advertising and analytics | 80 |
+
+40 should be help; 25 (hospitals of no one field) health with the flag; 15 health without it. Three rules were corrected after
+looking at a first sample (clinics of one field, local TV, radio among newspapers); no single site was exchanged.
+
+| Limit (agreed before the run) | |
+| --- | --- |
+| right, of the answers given | at least 85 % |
+| help sites found | at least 70 % |
+| right, of the sites called help | at least 95 % |
+| flag found | at least 80 % |
+| flag on sites that are neither health nor help | at most 3 % |
+| ads and trackers found | at least 80 % |
+| same answer when asked again | at least 95 % (as before) |
+
+Two limits are lower than for the development set: small and unknown sites are harder, and "unknown" is a valid answer.
+Known weak points of the truth: Curlie is from 2021 (dead sites), Claude may have seen it, and OpenStreetMap has mistakes
+(e.g. an eye clinic as a general hospital). They count as errors all the same. Hostnames of practices can carry a person's
+name: the set and the answers stay out of git, and only numbers are reported.
+
+### Result on the new sites (01.12., prompt 42470592, set eba1ca8578c370b9, each host asked twice)
+
+| | Limit | Sonnet 5.5 | Haiku 5.5 |
+| --- | --- | --- | --- |
+| right, of the answers given | ≥ 85 % | 85 %, 133 of 156 | **83 %**, 118 of 142 |
+| help sites found | ≥ 70 % | **38 %**, 15 of 40 | **38 %**, 15 of 40 |
+| right, of the sites called help | ≥ 95 % | **94 %**, 15 of 16 | 100 % |
+| flag found | ≥ 80 % | **68 %**, 17 of 25 | **56 %**, 14 of 25 |
+| flag on sites that are neither health nor help | ≤ 3 % | 0 % | 0 % |
+| ads and trackers found | ≥ 80 % | **50 %** | **35 %** |
+| same category and flag when asked again | ≥ 95 % | **92 %** | **91 %** |
+| no answer possible ("unknown") | | 94 of 250 | 108 of 250 |
+| cost of both runs | | $0.84 | $0.06 |
+
+Sonnet misses 5 of 7 limits, Haiku 5 of 7 (bold: missed). **No go for hostnames alone.**
+
+Why (looked at afterwards, so a description and not a test): the hostname itself decides. Of the help sites whose name says it
+(psych, therap, seelsorge, beratung) 13 of 14 are found by either model, of the others 2 of 26: names of people, places or
+brands. Hospitals with "spital", "klinik" or similar in the name: 12 of 12 flagged. Two models and three differently worded questions
+fail on the same sites (they agree on 220 of 250), so this is missing information, not a matter of the prompt or model.
+Where a help site is not found, it is "unknown" (Sonnet 17) or "health" (8, of these 6 with the flag).
+Many ad domains have invented names. The safe direction holds: no flag outside health and help, one wrong "help" (Sonnet).
+All Claude runs so far cost $2.01.
+
+## Public lists before the model (01.12., no model asked)
+
+Sites drawn from a list are always found in it, so the lists were checked against each other and on real hostnames:
+
+| Check | Result |
+| --- | --- |
+| OpenStreetMap sites (3,276) looked up in Curlie: filed under a specific kind | 209 (6 %), of these 206 right |
+| – help sites (83) | 2 in Curlie at all |
+| – general hospitals that should have the flag (55) | 20 in Curlie, 12 flagged |
+| Help sites on the thesis lists (27) in all three lists | 12 under a specific kind: 10 help, 2 health (1 with the flag) |
+| Real sites of one test person (1,117): decided by lists | 1 % with the thesis lists, **35 %** with the public ones |
+| – of the visits | 3 % → 14 % |
+| – still to ask a model | 1,111 → **727** |
+| – of the 390 decided | 380 ads and trackers |
+| – no list says anything | 536 |
+
+The lists are right almost always and know little: they solve the **trackers** (on real data a third of all hostnames, for free
+and always the same) but hardly any small sites; `selbsthilfeschweiz.ch` is on none. Curlie also files four of the 146 development
+sites differently (`143.ch` and `psychotherapie.ch` as health, `reddit.com` as news, `takeaway.com` as shopping); the thesis lists win
+there. The directory is from April 2021: a domain that changed hands since is decided wrongly.
+
+## First run on real sites (01.12., one test person, with their consent, Haiku 5.5)
+
+718 cleaned hostnames that no list decides (two domains that name the school left out); no time, device or person was sent.
+$0.09, 9:42 minutes, every host answered.
+
+| | Hostnames | Visits |
+| --- | --- | --- |
+| decided by the thesis lists alone | 1 % | 3 % |
+| + public lists | 35 % | 14 % |
+| + model | **91 %** (1,013 of 1,117) | **95 %** |
+
+About half of the hostnames are advertising or tracking, also Reddit's two. No help site and no flag, as nothing suggests there
+should be one. There is no truth to compare with, so this shows coverage, not accuracy; the games, video and music found are the
+apps at the top of the person's Screen Time.
+
+**Found by looking at it, and fixed:** a "visit" was any traffic with gaps under 10 minutes, so a messenger's background traffic
+counted as 518 minutes. For people with an organisation cutoff, sites now count only in the slots in which that device was in use,
+without the person's own background hosts, and minutes are those with traffic. **Help and flagged sites stay counted at any time:**
+reading one such site reaches too few organisations to count as use, and no app polls them.
+
+Against the Screen Time of 8 app-days (the busiest host of the app; one day has captures beyond the screenshot), the mean error went
+from 62 to 18 minutes per app-day:
+
+| Minutes | mean error |
+| --- | --- |
+| all traffic, first to last | 62 |
+| within use, first to last | 26 |
+| **within use, minutes with traffic** | **18** |
+
+They remain the minutes with traffic to a site during use, not the time spent on it: one host still shows 346 minutes on a day with
+7.4 hours in use, an app that polls every minute while a device is used for something else. Services are still split over many
+hostnames where the model named no service.
+
+## Checked
+
+- Backend 500 tests (pandas 2.3.3 and 3.1.2; 109 of them new), frontend 116 (1 new), thesis 92 without the ingest tests, `tsc` clean. No test talks to a model.
+- Real data of one test person on the HP, read-only, nothing sent: 1,095 sites in four days, 1,089 not decided by a list. The busiest
+  day (8.3 million packets) takes 1.9 s and at most 0.6 GB more memory.
+- **Found on the way:** the day view (`/api/profiles/<id>/days/<day>`) sends `orgs_top` (PR 51) to every login, also
+  parents and the person. Fixed on this branch and, on its own, on `fix-day-view-services`.
+
+## Next
+
+1. For what no list and no name decides: perhaps the title of the homepage (one more request to the site, only with consent).
+2. Test that on other new sites. 3. More people's sites, with their consent. 4. The same test with the
+local model. 5. Review and deploy.

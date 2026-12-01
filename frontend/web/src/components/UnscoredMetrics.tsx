@@ -17,7 +17,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 /** A C9 value counts as a signal when it is above the person's baseline: above mean + 2 SD, or above
  * zero for a metric that was always 0 in the baseline. Some C9 metrics are non-zero every day (e.g.
  * forum traffic), so "above zero" alone would flag every day. */
-// Not used for the flag: without URLs in the gateway data, this metric counts all reddit.com packets.
+// Cannot be measured without page addresses: the backend sends no value (old numbers were all reddit.com packets).
 const NOT_A_C9_SIGNAL = new Set(["C9_F4_SelfHarmForumVisits"]);
 
 export function c9Signal(tl: Timeline, key: string, v: unknown): boolean {
@@ -56,8 +56,10 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
   if (!crits.length) return null;
 
   const metrics = byCrit[active] ?? [];
-  const varying = metrics.filter((k) => tl.days.some((d) => (num(d.metrics[k]) ?? 0) !== 0));
-  const zero = metrics.filter((k) => !varying.includes(k));
+  const varying = metrics.filter((k) => tl.days.some((d) => (num(d.metrics[k]) ?? 0) !== 0
+    || (SITE_GROUP_OF[k] !== undefined && (d.observed?.site_visits?.[SITE_GROUP_OF[k]]?.visits ?? 0) > 0)));
+  const missing = metrics.filter((k) => !varying.includes(k) && tl.days.every((d) => num(d.metrics[k]) === null));   // not 0: unknown
+  const zero = metrics.filter((k) => !varying.includes(k) && !missing.includes(k));
 
   return (
     <section className="card">
@@ -99,7 +101,10 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
         {varying.map((k) => <RawMetric key={k} tl={tl} metric={k} label={metricName(k, cfg)} selectedDay={selectedDay} onSelectDay={onSelectDay} />)}
       </div>
       {zero.length > 0 && (
-        <p className="muted small">Always 0 or missing: {zero.map((k) => metricName(k, cfg)).join("; ")}</p>
+        <p className="muted small">Always 0: {zero.map((k) => metricName(k, cfg)).join("; ")}</p>
+      )}
+      {missing.length > 0 && (
+        <p className="muted small">No value (cannot be measured from this network, or too little data): {missing.map((k) => metricName(k, cfg)).join("; ")}</p>
       )}
       {varying.length > 0 && (
         <div className="small muted" style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px" }}>
