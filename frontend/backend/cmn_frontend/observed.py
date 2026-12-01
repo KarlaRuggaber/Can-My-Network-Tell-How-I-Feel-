@@ -12,8 +12,14 @@ track, either empirical percentiles of other people's pooled usual days ("pooled
 for the behaviour a metric stands in for ("external", see norms.py; normal assumption, proxies only).
 
 "In use" means at least ACTIVE_PACKETS packets in a 5-minute bin. Scripted devices are silent
-between their blocks, so any cutoff works for them; real phones send background traffic (push,
-sync, updates) all night, so the cutoff must be tuned on a real device (CMN_ACTIVE_PACKETS).
+between their blocks, so any cutoff works for them. Real phones send background traffic (mail and
+calendar sync, backups, the operating system's housekeeping) all night in bursts larger than much
+real use, so no packet cutoff works for them (process/BackgroundTraffic.md). For real people, a
+cutoff on the different organisations per bin and device (orgs.py) can be used instead: per person
+(Profile.in_use, e.g. from a calibration night) or for everyone without a scripted persona
+(CMN_ACTIVE_ORGS, off by default). It applies only when every day with traffic has counts made with
+the person's current lists (orgs_version); otherwise the person stays on the packet rule and
+params.active_rule_reason says why, so a person's days are never judged by two rules.
 The quiet window is therefore called "quiet window", not "sleep": the network cannot tell asleep
 from away or switched off.
 """
@@ -54,6 +60,22 @@ def active_packets() -> int:
         return max(1, int(os.environ.get("CMN_ACTIVE_PACKETS", "50")))
     except ValueError:
         return 50
+
+
+def active_orgs() -> int:
+    """Different organisations per 5-minute bin from which a real person counts as "in use";
+    0 (the default) keeps the packet rule for everyone."""
+    try:
+        return max(0, int(os.environ.get("CMN_ACTIVE_ORGS", "0")))
+    except ValueError:
+        return 0
+
+
+DEFAULT_ACTIVE_ORGS = 8       # a profile set to the organisation rule without a cutoff of its own
+UNKNOWN_SHARE_NOTE = 0.5      # more traffic than this without a hostname: the count may miss use
+# Tracks derived from "in use": compared with a reference group only when it uses the same rule.
+IN_USE_TRACKS = frozenset({"quiet_start", "quiet_end", "quiet_hours", "online_hours", "night_minutes",
+                           "quiet_start_sd7"})
 
 
 @dataclass(frozen=True)
@@ -131,6 +153,56 @@ def _active(bins: list[int] | None, cutoff: int) -> list[bool] | None:
     if not bins or len(bins) != BINS_PER_DAY:
         return None
     return [b >= cutoff for b in bins]
+
+
+def orgs_status(activity: list[dict[str, Any] | None], orgs_cutoff: int,
+                version: str | None = None, hostless: int = 0,
+                device_cutoffs: dict[str, int] | None = None) -> str:
+    """Whether the organisation rule can be used for these day records: "ok", or why not ("off",
+    "no_data", "missing": a day with traffic has no counts, "outdated": counts made with other lists
+    than `version`). Days without any traffic need no counts (phone off, VPN down)."""
+    if orgs_cutoff <= 0:
+        return "off"
+    with_data = [a for a in activity if a and any(a.get("total") or [])]
+    if not with_data:
+        return "no_data"
+    if not all(len(a.get("orgs") or []) == BINS_PER_DAY for a in with_data):
+        return "missing"
+    if hostless > 0 and not all(len(a.get("orgs_hostless") or []) == BINS_PER_DAY for a in with_data):
+        return "missing"
+    if device_cutoffs and not all("orgs_devices" in a for a in with_data):
+        return "missing"
+    if version and any(a.get("orgs_version") != version for a in with_data):
+        return "outdated"
+    return "ok"
+
+
+def effective_rule(activity: list[dict[str, Any] | None], orgs_cutoff: int, version: str | None = None,
+                   hostless: int = 0, device_cutoffs: dict[str, int] | None = None) -> str:
+    return "orgs" if orgs_status(activity, orgs_cutoff, version, hostless, device_cutoffs) == "ok" else "packets"
+
+
+def _orgs_active(a: dict[str, Any] | None, cutoff: int, hostless: int = 0,
+                 device_cutoffs: dict[str, int] | None = None) -> list[bool] | None:
+    """In use per slot: a device reached its cutoff of organisations (`device_cutoffs` by device name
+    or IP, else `cutoff`), or (hostless > 0) sent and received that many packets without a hostname
+    (calls and games go to bare addresses)."""
+    total = (a or {}).get("total")
+    if not total or len(total) != BINS_PER_DAY:
+        return None
+    if not any(total):
+        return [False] * BINS_PER_DAY
+    if device_cutoffs:
+        act = [False] * BINS_PER_DAY
+        for dev, series in (a.get("orgs_devices") or {}).items():
+            c = device_cutoffs.get(dev, cutoff)
+            if len(series) == BINS_PER_DAY:
+                act = [x or v >= c for x, v in zip(act, series)]
+    else:
+        act = _active(a.get("orgs"), cutoff)
+    if act is None or hostless <= 0:
+        return act
+    return [x or h >= hostless for x, h in zip(act, a.get("orgs_hostless") or [0] * BINS_PER_DAY)]
 
 
 def quiet_window(prev_active: list[bool] | None, active: list[bool] | None) -> dict[str, float] | None:
@@ -402,7 +474,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
           metric_baseline: dict[str, dict[str, float]], labels: Callable[[str], str] | None = None,
           reference: dict[str, Any] | None = None, day_types: dict[str, str | None] | None = None,
           focus: dict[str, Any] | None = None, normals: dict[str, dict[str, float | None]] | None = None,
-          changes: bool = True) -> dict[str, Any]:
+          changes: bool = True, active_orgs: int = 0, orgs_version: str | None = None,
+          active_hostless: int = 0, device_cutoffs: dict[str, int] | None = None) -> dict[str, Any]:
     """Observed tracks per day, usual range from the complete baseline days, and risk flags.
 
     `days` are the timeline days (date, phase, complete, metrics) in date order; `activity` the
@@ -415,6 +488,11 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     tiny difference from a narrow reference is no clear difference), and flags over the last days
     with data (these work from the first week, without waiting for the person's own baseline).
     `changes` adds "change" flags for notable changes in the improving direction (own basis only).
+    `active_orgs` > 0: "in use" from the different organisations per bin and device (real people, see
+    the module docstring) instead of the packets, when every day with traffic has counts made with the
+    lists `orgs_version` (orgs.signature of the person's exclusions); `active_hostless` > 0 also
+    counts a device as in use from that many packets without a hostname in a bin (calls, games);
+    `device_cutoffs` gives single devices their own cutoff (a laptop left on at night).
 
     From the care plan: `day_types` (date -> "away" | "home" | "free" | "away_period") gives usual
     ranges per day type once there are MIN_TYPE_DAYS baseline days of a type, and leaves away periods
@@ -423,8 +501,13 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     with the clinician's: a day outside it counts as clearly different.
     """
     cutoff = active_packets()
+    rule_status = orgs_status(activity, active_orgs, orgs_version, active_hostless, device_cutoffs)
+    by_orgs = rule_status == "ok"
     by_date = {d["date"]: i for i, d in enumerate(days)}
-    actives = [_active((a or {}).get("total"), cutoff) for a in activity]
+    if by_orgs:
+        actives = [_orgs_active(a, active_orgs, active_hostless, device_cutoffs) for a in activity]
+    else:
+        actives = [_active((a or {}).get("total"), cutoff) for a in activity]
 
     for i, d in enumerate(days):
         act = actives[i]
@@ -442,6 +525,11 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
             "active_hourly": [sum(act[h * 12:(h + 1) * 12]) * BIN_MIN for h in range(24)] if act else None,
             "has_data": bool(act) and (d.get("packets_kept") or 0) > 0,
         }
+        unknown = (activity[i] or {}).get("orgs_unknown_share")
+        if by_orgs and not active_hostless and unknown is not None and unknown > UNKNOWN_SHARE_NOTE and obs["has_data"]:
+            # calls, games and apps with their own DNS reach bare addresses: they cannot be counted
+            obs["in_use_note"] = (f"{round(unknown * 100)} % of the traffic had no hostname, so use "
+                                  "such as calls may be missing from the time in use.")
         sens = sensitive_metrics(m, metric_baseline)
         visits = (activity[i] or {}).get("site_visits") or {}
         obs["site_visits"] = visits          # per site group: visits, start times, minutes (clinicians)
@@ -550,7 +638,12 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
                   for e, _, _, sv in [risk_setting(focus, r)]},
         "reference": ({k: v for k, v in ref.items() if not k.startswith("_")} if ref else None),
         "flags": flags,
-        "params": {"active_packets": cutoff, "deviation_z": DEVIATION_Z, "flag_days": FLAG_DAYS,
+        "params": {"active_packets": cutoff, "active_rule": "orgs" if by_orgs else "packets",
+                   "active_orgs": active_orgs if by_orgs else None,
+                   "active_hostless": active_hostless if by_orgs and active_hostless else None,
+                   "active_device_cutoffs": (device_cutoffs or None) if by_orgs else None,
+                   "active_rule_reason": rule_status if active_orgs > 0 else None,
+                   "deviation_z": DEVIATION_Z, "flag_days": FLAG_DAYS,
                    "flag_window": FLAG_WINDOW, "sensitive_window": SENSITIVE_WINDOW,
                    "night_from_hour": NIGHT_FROM_HOUR, "night_to_hour": NIGHT_TO_HOUR,
                    "irregular_window": IRREGULAR_WINDOW, "typical_range": [P_LOW, P_HIGH], "changes": changes},

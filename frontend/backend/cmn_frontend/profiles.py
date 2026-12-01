@@ -28,6 +28,8 @@ from .personas import PERSONAS
 from .settings import Settings
 
 REFERENCE_MODES = ("none", "baseline", "all")
+IN_USE_RULES = ("packets", "orgs")
+_HOST_RE = re.compile(r"^[a-z0-9_]([a-z0-9_.-]{0,252})$")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 
@@ -48,6 +50,12 @@ class Profile:
     baseline_last: str | None = None
     persona: str | None = None           # key of the scripted persona (expectations), if any
     reference: str | None = None         # reference group: "none" | "baseline" | "all" (None: default)
+    # How "in use" is counted (observed.py, orgs.py); None: packets for scripted personas, else the
+    # CMN_ACTIVE_ORGS default. Keys: rule ("packets" | "orgs"), cutoff (organisations per 5 min),
+    # exclude (the person's own background hosts), hostless (packets without a hostname per 5 min
+    # that also count, for calls and games; 0: off), device_cutoffs (device name or IP -> its own
+    # cutoff, e.g. a laptop left on at night), criteria_filter (bool), calibration (report).
+    in_use: dict[str, Any] | None = None
 
     @property
     def reference_mode(self) -> str:
@@ -88,7 +96,8 @@ class Profile:
         return cls(id=d["id"], name=d.get("name") or d["id"], source=d["source"],
                    all_devices=bool(d.get("all_devices", True)), devices=devs,
                    baseline_first=d.get("baseline_first"), baseline_last=d.get("baseline_last"),
-                   persona=d.get("persona"), reference=d.get("reference"))
+                   persona=d.get("persona"), reference=d.get("reference"),
+                   in_use=d.get("in_use") or None)
 
 
 def attention_summary(flags: list[dict[str, Any]], seen: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -122,10 +131,36 @@ def validate(p: Profile, sources: list[str]) -> None:
             raise ValueError(f"not an IP address: {d.ip!r}")
     if p.reference is not None and p.reference not in REFERENCE_MODES:
         raise ValueError(f"reference must be one of {', '.join(REFERENCE_MODES)}")
+    if p.in_use is not None:
+        validate_in_use(p.in_use)
     if bool(p.baseline_first) != bool(p.baseline_last):
         raise ValueError("baseline needs a first and a last day")
     if p.baseline_first and p.baseline_last and p.baseline_first > p.baseline_last:
         raise ValueError("baseline: first day after last day")
+
+
+def validate_in_use(in_use: dict[str, Any]) -> None:
+    if not isinstance(in_use, dict):
+        raise ValueError("in_use must be an object")
+    rule = in_use.get("rule")
+    if rule is not None and rule not in IN_USE_RULES:
+        raise ValueError(f"in_use.rule must be one of {', '.join(IN_USE_RULES)}")
+    cutoff = in_use.get("cutoff")
+    if cutoff is not None and (isinstance(cutoff, bool) or not isinstance(cutoff, int) or not 1 <= cutoff <= 50):
+        raise ValueError("in_use.cutoff: a whole number from 1 to 50")
+    exclude = in_use.get("exclude") or []
+    if not isinstance(exclude, list) or not all(isinstance(h, str) and _HOST_RE.match(h.strip().lower().rstrip("."))
+                                                for h in exclude):
+        raise ValueError("in_use.exclude: a list of hostnames")
+    dc = in_use.get("device_cutoffs")
+    if dc is not None and (not isinstance(dc, dict) or not all(
+            isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 50 for k, v in dc.items())):
+        raise ValueError("in_use.device_cutoffs: device name or IP -> a whole number from 1 to 50")
+    hostless = in_use.get("hostless")
+    if hostless is not None and (isinstance(hostless, bool) or not isinstance(hostless, int) or hostless < 0):
+        raise ValueError("in_use.hostless: packets without a hostname per 5 minutes (0: off)")
+    if "criteria_filter" in in_use and not isinstance(in_use["criteria_filter"], bool):
+        raise ValueError("in_use.criteria_filter: true or false")
 
 
 class ProfileStore:

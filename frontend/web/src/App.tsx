@@ -400,7 +400,11 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
                   {dayIndex >= 0 && (
                     <DayDetail profileId={tl.profile.id} day={tl.days[dayIndex]} cfg={cfg} present={present}
                       dayIndex={dayIndex} phaseLabels={labels} onAsk={ask}
-                      activePackets={tl.observed?.params.active_packets} />
+                      activePackets={tl.observed?.params.active_packets} activeRule={tl.observed?.params.active_rule}
+                      activeOrgs={tl.observed?.params.active_orgs ?? undefined}
+                      activeHostless={tl.observed?.params.active_hostless ?? undefined}
+                      activeDeviceCutoffs={tl.observed?.params.active_device_cutoffs ?? undefined}
+                      ruleReason={tl.observed?.params.active_rule_reason ?? undefined} />
                   )}
                   <Assistant request={askReq} open={assistantOpen} onToggle={setAssistantOpen} onRequestHandled={clearAsk} onJump={jump} profileId={tl.profile.id} person={false}
                     focus={[day && `day ${day}`, activeCrit && `${activeCrit} ${cfg.criterion_names[activeCrit]}`].filter(Boolean).join(", ") || null}

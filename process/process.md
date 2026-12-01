@@ -495,6 +495,15 @@ What we did today: we worked the entire day on the hardware setup. The entire pr
 - **Next / open:**
 - **Blockers / notes:**
 
+**Background traffic of the real devices** (30.11)
+- **Problem:** the portal showed Karla and Thierry "in use" almost 24 hours a day, with no quiet window. A real phone syncs mail and calendars, uploads backups and runs iOS housekeeping all night. The background filter (made for the scripted devices) removed under 3 % of it, and every 5-minute slot stayed over the 50-packet cutoff.
+- **Finding:** no packet cutoff separates use from background (bursts are bigger than real use). Checked against Karla's known use: what separates them is the number of *different organisations* per slot, leaving out Apple/iCloud, CDNs and mail/calendar sync (real use 10–18, iOS burst at night 4–7).
+- **Fix for review:** branch `portal-active-orgs`, setting `CMN_ACTIVE_ORGS` (proposed 8), off by default and only for real people, so the simulated runs and the evaluation are unchanged. Thierry reviews before it goes live.
+- Details and before/after: [BackgroundTraffic.md](BackgroundTraffic.md).
+- **Review (Thierry, 30.11):** four bugs (day view contradicting the overview, list changes not recomputed, one empty day switching the rule, phone and laptop background adding up) and weak spots (cutoff from 2 slots, DNS lookups counted, calls invisible). Fixed on `portal-active-orgs-review`, with four additions: `inuse_eval` scores every rule against Screen Time, a controlled app test or the scripted plan; a calibration night per person (`calibrate`, own background hosts and cutoff); an optional `hostless` cutoff for calls and games; an opt-in criteria filter for real people.
+- **Scripted people, 14 days:** a cutoff of 8 finds 68 % of the use slots (packets: 89 %), and misses most calls, messaging and games; with a cutoff of 5 and `hostless ≥ 1000` it finds 86 %. The criteria filter changes nothing for them. Next: Screen Time, the app test and a calibration night on the HP.
+- **Real data (01.12., on the HP, portal untouched):** Karla's known use reached 8 and 12 organisations, her idle nights at most 5; cutoff 6 gives no false alarm (packets: 132 of 132 idle slots). Her calibration also gives 6 for the phone; her MacBook, on all night on 01.12., needs 8 (per-device cutoffs added). Karla 29.11.: 23.2 h in use → 7.0 h, quiet window 23:10–05:30. Microsoft 365 now counts as one organisation (Thierry's nights reached 12 Microsoft domains); joining Google, Meta etc. as well was tested and dropped (recall at night 0.72 → 0.30). The criteria filter removes 75–82 % of Karla's night packets but leaves no night in the sleep features: stays off. The run also found a crash of the export under the HP image's pandas 3 (fixed; tests now also run inside the image). Open: Screen Time from both (Thierry's nights), Karla's VPN address in her profile.
+
 </details>
 
 <details>
