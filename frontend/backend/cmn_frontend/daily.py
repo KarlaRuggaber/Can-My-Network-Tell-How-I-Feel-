@@ -9,6 +9,7 @@ Streamlit app's cache of every day's DataFrame.
 from __future__ import annotations
 
 import functools
+import hashlib
 import gc
 import importlib
 import ipaddress
@@ -119,23 +120,90 @@ def read_partitions(files: list[Path]) -> pd.DataFrame:
 @dataclass(frozen=True)
 class InUseOptions:
     """A person's settings for the day records (profiles.Profile.in_use): their own hosts that do
-    not count towards "in use" (calibration night), and whether the criteria of a real person are
-    computed without the phone's sync and housekeeping (orgs.criteria_background_mask)."""
+    not count towards "in use" (calibration night), whether the criteria of a real person are
+    computed without the phone's sync and housekeeping (orgs.criteria_background_mask), and the
+    organisation rule itself (cutoff, device cutoffs, hostless) when the criteria's timing features
+    come from the in-use slots (timing_from_use, see TIMING_FEATURES)."""
     exclude: tuple[str, ...] = ()
     criteria_filter: bool = False
+    cutoff: int = 0
+    device_cutoffs: tuple[tuple[str, int], ...] = ()
+    hostless: int = 0
+    timing_from_use: bool = False
 
     @classmethod
     def of(cls, in_use: dict[str, Any] | None) -> "InUseOptions":
+        """timing_from_use is on for a person with the organisation rule and a cutoff of their own
+        (in_use "timing_from_use": false switches it off): their criteria then see the same use as
+        the portal's quiet window and time in use."""
         in_use = in_use or {}
+        cutoff = int(in_use.get("cutoff") or 0)
+        timing = in_use.get("rule") == "orgs" and cutoff > 0 and in_use.get("timing_from_use", True) is not False
         return cls(tuple(sorted(str(h) for h in in_use.get("exclude") or [])),
-                   bool(in_use.get("criteria_filter")))
+                   bool(in_use.get("criteria_filter")),
+                   cutoff if timing else 0,
+                   tuple(sorted((str(k), int(v)) for k, v in (in_use.get("device_cutoffs") or {}).items())) if timing else (),
+                   int(in_use.get("hostless") or 0) if timing else 0,
+                   timing)
 
     def signature(self) -> str:
-        """Stored with the day record; a new calibration or filter setting recomputes the days."""
-        return f"{orgs.signature(self.exclude)}{'-cf' if self.criteria_filter else ''}"
+        """Stored with the day record; a new calibration, filter or rule setting recomputes the days."""
+        sig = f"{orgs.signature(self.exclude)}{'-cf' if self.criteria_filter else ''}"
+        if self.timing_from_use:
+            rule = repr((self.cutoff, self.device_cutoffs, self.hostless, sorted(TIMING_FEATURES)))
+            sig += "-t" + hashlib.md5(rule.encode()).hexdigest()[:6]
+        return sig
 
 
 NO_OPTIONS = InUseOptions()
+
+# Criteria features that measure when and how much the devices were active, from all traffic (per
+# minute or hour, idle gaps, sessions over all packets, first activity, night against day). For a real
+# phone they see its sync and housekeeping all night (Karla: longest inactivity about 9 minutes), so
+# with timing_from_use they are computed again on the packets of each device in the slots where it
+# was in use. Features about what was used (sites, chats, searches, uploads, DHCP) keep all traffic.
+TIMING_FEATURES = frozenset({
+    # base record and C1
+    "LateNightShare", "LongestInactivityHours", "ActiveNightMinutes", "ActiveDayMinutes", "ND_Ratio",
+    "IS", "IV", "n_night_packets_today", "night_pkts_today", "day_pkts_today",
+    "F6_Fano", "F7_HourlyCV", "F8_NightDayRatioPkts",
+    # C4 sleep
+    "C4_F1_OnsetDelayFrom2200Min", "C4_F1_OnsetLocalMin", "C4_F2_WakeAfter0400Min", "C4_F3_OnsetVar14dMin",
+    "C4_F4_SleepDurationZAbs30d", "C4_F5_NocturnalMicroSessionCount0106", "C4_F6_MeanInterAwakGapMin0106",
+    "C4_F7_DaytimeIdleRatio0818", "C4_F8_NightDayTrafficRatioBytes",
+    # C5 sessions over all traffic
+    "C5_F5_Sub30sSessions", "C5_F6_SessionFano",
+    # C6 idle, sessions, request rhythm, first activity
+    "C6_F1_LongestMiddayIdleMin", "C6_F2_DayActiveSessionCount", "C6_F3_DayIdleRatio_09_18",
+    "C6_F4_UpstreamBpsPerActiveHour", "C6_F6_MedianInterReqSec", "C6_F7_InterReqFano",
+    "C6_F8_FirstActivityMin", "C6_F9_ActivationDelayVsBase28d",
+    # C8 bursts and micro-sessions over all traffic
+    "C8_F2_DNSBurstRatePerHour", "C8_F3_NotificationMicroSessionsCount",
+})
+
+
+def in_use_rows(df_day: pd.DataFrame, day: date, bins: dict[str, Any], ip_to_device: dict[str, str],
+                options: InUseOptions) -> np.ndarray:
+    """Per packet: its device (by name) was in use in its slot, by the person's organisation rule
+    (the device's own cutoff, else the person's; hostless packets too when set)."""
+    n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
+    cutoffs = dict(options.device_cutoffs)
+    hostless = bins.get("orgs_hostless_devices") or {}
+    active: dict[str, np.ndarray] = {}
+    for dev in set(bins.get("orgs_devices") or {}) | (set(hostless) if options.hostless else set()):
+        a = np.asarray((bins.get("orgs_devices") or {}).get(dev, [0] * n_bins)) >= cutoffs.get(dev, options.cutoff)
+        if options.hostless and dev in hostless:
+            a = a | (np.asarray(hostless[dev]) >= options.hostless)
+        active[dev] = a
+    if df_day.empty or not active:
+        return np.zeros(len(df_day), dtype=bool)
+    names = orgs.device_names(df_day, ip_to_device).to_numpy(object)
+    slots = orgs.slot_of(df_day["Timestamp"], day, _ACTIVITY_BIN_MIN, n_bins)
+    keep = np.zeros(len(df_day), dtype=bool)
+    for dev, a in active.items():
+        mine = names == dev
+        keep = keep | (mine & a[slots])
+    return keep
 
 
 def prepare_day(df: pd.DataFrame, day: date, code: MetricCode,
@@ -311,6 +379,17 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
         bins["site_visits"] = site_visits(df_day, day, code.site_groups)
         first = df_day["Timestamp"].iloc[0].isoformat()
         last = df_day["Timestamp"].iloc[-1].isoformat()
+    timing = None
+    if options.timing_from_use and "orgs_devices" in bins:
+        # the criteria's timing features again, on the packets of the slots in use only (the history
+        # holds the earlier days' timing features from the same rule)
+        keep = in_use_rows(df_day, day, bins, ip_to_device, options)
+        use_row = compute_metric_row(df_day.loc[keep], day, history, code) if keep.any() else {}
+        for k in TIMING_FEATURES:
+            if k in row or k in use_row:
+                row[k] = use_row.get(k, float("nan"))
+        timing = {"cutoff": options.cutoff, "device_cutoffs": dict(options.device_cutoffs),
+                  "hostless": options.hostless, "packets": int(keep.sum())}
     n_kept = int(len(df_day))
     del df_day
     gc.collect()
@@ -322,6 +401,7 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
         "first_packet": first,
         "last_packet": last,
         "local_ips": local_ips,
+        **({"timing_from_use": timing} if timing else {}),
     }
 
 

@@ -54,7 +54,9 @@ class Profile:
     # CMN_ACTIVE_ORGS default. Keys: rule ("packets" | "orgs"), cutoff (organisations per 5 min),
     # exclude (the person's own background hosts), hostless (packets without a hostname per 5 min
     # that also count, for calls and games; 0: off), device_cutoffs (device name or IP -> its own
-    # cutoff, e.g. a laptop left on at night), criteria_filter (bool), calibration (report).
+    # cutoff, e.g. a laptop left on at night), criteria_filter (bool), timing_from_use (bool, default
+    # on with the organisation rule and a cutoff: the criteria's timing features from the in-use
+    # slots, daily.TIMING_FEATURES), calibration (report).
     in_use: dict[str, Any] | None = None
 
     @property
@@ -159,6 +161,8 @@ def validate_in_use(in_use: dict[str, Any]) -> None:
     hostless = in_use.get("hostless")
     if hostless is not None and (isinstance(hostless, bool) or not isinstance(hostless, int) or hostless < 0):
         raise ValueError("in_use.hostless: packets without a hostname per 5 minutes (0: off)")
+    if "timing_from_use" in in_use and not isinstance(in_use["timing_from_use"], bool):
+        raise ValueError("in_use.timing_from_use: true or false")
     if "criteria_filter" in in_use and not isinstance(in_use["criteria_filter"], bool):
         raise ValueError("in_use.criteria_filter: true or false")
 

@@ -3,7 +3,12 @@
 It is an explanation layer only. Claude receives the derived daily results that the portal already
 shows (likelihoods per criterion, metric values, membership degrees μ and weights w, baseline mean
 and SD, the gate per period) and explains where a finding comes from. It never sees raw packets,
-IP addresses, hostnames or the network's device labels, and it must not diagnose. From the care plan
+IP addresses, full hostnames or the network's device labels, and it must not diagnose. For
+professionals (clinicians and researchers, auth.User.professional; never parents or the person) it
+also gets the services, i.e. the organisations (registered domains such as instagram.com) the
+person's devices reached: per hour for the last days, and per 5-minute slot for the day on screen
+(services_context), so it can tell use from apps refreshing in the background. This holds for every
+model choice (Claude or a local model). From the care plan
 it gets the routine the person stated, including the names they gave their devices ("iPhone",
 "school laptop"; never the addresses linked to them), and their away periods; clinicians and parents
 also give it the clinical setup (purpose, history, concerns, treatment, focus, normal ranges) and
@@ -361,6 +366,13 @@ whole percentages), but no symbols or formulas.
   diagnosis; say so only if the question asks for a diagnosis.
 """
 
+# Only when <results> has the services (professionals): how to use them.
+SYSTEM_SERVICES = """- <results> "services" lists the services (organisations such as instagram.com) the person's devices
+  reached, per hour for the last days and per 5-minute slot for the day on screen. You may name them,
+  for example to tell use from apps refreshing in the background at night ("between 01:00 and 02:00
+  only Instagram and Snapchat refreshed, not counted as use"). Name them as written there.
+"""
+
 
 def _clock(m: Any) -> str | None:
     """Minutes from midnight (negative = the evening before) as HH:MM."""
@@ -516,6 +528,45 @@ def observed_context(days: list[dict[str, Any]], obs: dict[str, Any], person_vie
     return out
 
 
+SERVICES_DAYS = 7          # days with services per hour in the context
+SERVICES_PER_HOUR = 5
+_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
+
+def services_context(records: list[tuple[Any, dict[str, Any]]], focus: str | None = None) -> dict[str, Any] | None:
+    """Services the devices reached (professionals only): the top organisations per hour for the last
+    SERVICES_DAYS days, and per 5-minute slot with packet counts for the day on screen (a date in
+    `focus`, else the last day). None when the day records have no organisation lists."""
+    with_top = [(d, (rec.get("activity") or {}).get("orgs_top")) for d, rec in records]
+    with_top = [(d, top) for d, top in with_top if top is not None]
+    if not with_top:
+        return None
+    by_hour: dict[str, dict[str, str]] = {}
+    for d, top in with_top[-SERVICES_DAYS:]:
+        hours: dict[str, dict[str, int]] = {}
+        for hhmm, lst in top.items():
+            for org, n in lst:
+                hours.setdefault(hhmm[:2], {})
+                hours[hhmm[:2]][org] = hours[hhmm[:2]].get(org, 0) + int(n)
+        by_hour[d.isoformat()] = {h: ", ".join(o for o, _ in sorted(c.items(), key=lambda x: (-x[1], x[0]))[:SERVICES_PER_HOUR])
+                                  for h, c in sorted(hours.items())}
+    dates = {d.isoformat(): top for d, top in with_top}
+    wanted = next((m for m in _DATE_RE.findall(focus or "") if m in dates), None)
+    day = wanted or with_top[-1][0].isoformat()
+    return {
+        "note": ("services (organisations, i.e. registered domains such as instagram.com; Microsoft 365 counts "
+                 "as one) the person's devices exchanged traffic with. Not listed: mail and calendar sync, "
+                 "Apple/iCloud and other operating-system services, content-delivery networks, traffic "
+                 "without a hostname and the person's own background hosts from the calibration night. A "
+                 "slot counts as in use from the person's cutoff of different organisations on one device; "
+                 "services listed in a slot or hour that was not in use are apps refreshing in the "
+                 "background. Per hour: the top services by packets; per slot: services with packets."),
+        "by_hour_last_days": by_hour,
+        "by_slot": {"date": day, "slots": {hhmm: ", ".join(f"{o} {n}" for o, n in lst)
+                                           for hhmm, lst in sorted(dates[day].items())}},
+    }
+
+
 def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                   metric_labels: dict[str, str]) -> dict[str, Any]:
     """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels;
@@ -638,7 +689,8 @@ def system_blocks(ctx: dict[str, Any], person_view: bool) -> list[dict[str, Any]
     """Frozen instructions first, then the data (cached; questions vary after it)."""
     data = json.dumps(ctx, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     return [
-        {"type": "text", "text": SYSTEM_COMMON + (SYSTEM_PERSON if person_view else SYSTEM_CLINICIAN)},
+        {"type": "text", "text": SYSTEM_COMMON + (SYSTEM_PERSON if person_view else SYSTEM_CLINICIAN)
+         + (SYSTEM_SERVICES if ctx.get("services") and not person_view else "")},
         {"type": "text", "text": f"<results>\n{data}\n</results>", "cache_control": {"type": "ephemeral"}},
     ]
 

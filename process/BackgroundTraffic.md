@@ -1,10 +1,11 @@
 # Background traffic on real devices: "in use" around the clock
 
-Status 01.12.2026, 17:20: PR 47 is merged and deployed on the HP. The organisation rule is **on for
-Thierry** (cutoff 10) and **on for Karla** (phone 6, MacBook 7), both checked against their Screen
-Time (see "Thierry: Screen Time and switching on" and "Karla: Screen Time and switching on"); everybody
-else still has the packet rule. Still missing: the controlled app test; see "Steps on the HP" at the
-end.
+Status 01.12.2026, 18:10: PR 47, 48, 50 and 51 are merged and deployed on the HP. The organisation
+rule is **on for Thierry** (cutoff 10) and **on for Karla** (phone 6, MacBook 7), both checked against
+their Screen Time (see "Thierry: Screen Time and switching on" and "Karla: Screen Time and switching
+on"); the simulated people keep the packet rule. For both, the criteria's timing features come from
+the in-use slots ("The criteria's timing features from the in-use slots"). Still missing: the
+controlled app test; see "Steps on the HP" at the end.
 
 ## Problem
 
@@ -106,8 +107,9 @@ names, more than the real use (45–51). Counting **organisations other than App
 separates the two on both nights.
 
 These organisation counts were made with the first version of PR 47: DNS lookups counted, and the
-phone and the MacBook were counted together. The reworked count (below) differs on both points, so the
-numbers and the cutoff of 8 have to be computed again on the HP.
+phone and the MacBook were counted together. The reworked count (below) differs on both points; the
+numbers were computed again on the HP on 01.12. (see "Results on the real data (01.12., reworked
+count)"), and the cutoffs now come from each person's data (Karla 6, Thierry 10).
 
 ## Solution: count organisations instead of packets
 
@@ -176,8 +178,9 @@ not touched). Hourly bars: in-use slots per hour, `.` = none, `#` = all 12, `+` 
 | 30.11 (to 08:50) | packets | 8.8 h | 360 min | – | – | – | `########+...............` |
 | | organisations ≥ 8 | 2.7 h | 115 min | 00:55 | 05:00 | 4.1 h | `8652.2252...............` |
 
-- Without ground truth from Thierry it is open whether 00:00–03:00 and 05:00–08:00 on 30.11 were
-  real use (Spotify, chats) or background.
+- Without ground truth from Thierry it was open whether 00:00–03:00 and 05:00–08:00 on 30.11 were
+  real use (Spotify, chats) or background. His Screen Time answered it: use only between 00:00 and
+  01:00, none from 01:00 to 07:00 (see "Thierry: Screen Time and switching on").
 
 ## Results on the real data (01.12., reworked count)
 
@@ -231,10 +234,11 @@ background at most 5, cutoff **6**, the same value the known use points to. One 
 enough (29.11. alone gives 4, which the burst on 30.11. exceeds). Her MacBook was off on both nights;
 calibrated alone on 01.12. 01:00–05:00 (`--device karla_laptop`, assuming she did not use it then): 15
 learned hosts, background at most 7, cutoff **8**. Thierry's night of 30.11. reaches 9 (cutoff 10), but
-it includes Wise, GMX, uniclubs.ch and Life360: it is no calibration until his Screen Time shows the
-phone lay untouched. *(Later on 01.12. both were checked with their Screen Time, see the two sections
-"Screen Time and switching on": Karla's MacBook was calibrated on another window, cutoff 7 instead of
-8, so the organisation rows of Karla and Thierry below are not what the portal shows.)*
+it includes Wise, GMX, uniclubs.ch and Life360. His Screen Time later showed the phone lay untouched
+from 01:00 to 07:00 on both nights, so this was background; his cutoff was then chosen with Screen
+Time (10, see "Thierry: Screen Time and switching on"). *(Karla's MacBook was later
+calibrated on another window, cutoff 7 instead of 8, see "Karla: Screen Time and switching on"; so the
+organisation rows of Karla and Thierry below are not what the portal shows.)*
 
 **What the portal would show** (portal code path: export into a scratch cache, then the timeline;
 Karla with her calibration, Thierry on the default cutoff 8):
@@ -254,7 +258,8 @@ Karla with her calibration, Thierry on the default cutoff 8):
 
 Karla's 10 minutes at night on 29.11. are her known phone use at 05:26. On 01.12., without the
 MacBook's own cutoff, the same night showed 130 minutes of "use"; with it, 5. Thierry's night use
-(40 and 50 min) is open until his Screen Time is in.
+(40 and 50 min at cutoff 8) was partly real: his Screen Time shows 28 and 33 minutes between 00:00
+and 01:00 and none after.
 
 **Criteria filter (solution 4) on the real data:**
 
@@ -273,8 +278,8 @@ slots instead of packets, a change to the thesis code.
 
 ## Review of PR 47 (30.11) and what changed
 
-The review (on the PR) found four bugs, several weak spots in the method and smaller points. All are
-fixed on `portal-active-orgs-review`:
+The review (on the PR) found four bugs, several weak spots in the method and smaller points. All were
+fixed before PR 47 was merged (01.12.):
 
 | Finding | Fix |
 | --- | --- |
@@ -352,8 +357,9 @@ organisation rule misses:
   to 0.86. How low it can go depends on the person's night background: solution 3.
 - Video streams buffer in bursts, so about half of their slots have no traffic at all; no network rule
   finds them.
-- Counting DNS lookups or not makes no difference on the scripted devices (Android, Windows); on an
-  iPhone it may, which the HP run will show.
+- Counting DNS lookups or not makes no difference on the scripted devices (Android, Windows), nor on
+  the two iPhones: Karla's scores are identical, and for Thierry lookups only raise the counts by
+  about 2 (lookups ≥ 12 scores like traffic ≥ 10, F1 0.94 each). Traffic only stays.
 - The scripted devices are browsers in containers. Their apps load more trackers than native apps, so
   real recall is likely lower; precision against real background needs the real data.
 
@@ -526,7 +532,8 @@ python -m cmn_frontend.calibrate karla --window "2026-11-29 00:00" "2026-11-29 0
 `in_use.calibration` holds only the last of the two reports (the phone's); the MacBook's window is
 documented here. The hourly export of 17:10 recomputed all her days without errors (finished 17:16). Read
 afterwards with the portal's own code, all data read-only: the rule is active (reason `ok`), and all four
-days carry the current settings. The quiet windows and the pages themselves were not checked:
+days carry the current settings. The pages themselves were not checked; the quiet windows, read live later (Thierry): 23:10–05:30
+(29.11.), 22:25–06:30 (30.11.), 22:35–06:35 (01.12.):
 
 | Day | Before (packets) | Now (organisations) | Use 00–06 before / now | Screen Time phone / MacBook | In use per hour (00 … 23) |
 | --- | --- | --- | --- | --- | --- |
@@ -543,8 +550,56 @@ The 10 minutes on 29.11. are the known use at 05:26. The phone and MacBook overl
 Times do not add up to the person's time in use. Much of the MacBook's use is missing on the portal
 because it was not on the gateway's network then: 12 further used hours had no traffic from it.
 
+Since the criteria's timing features come from the in-use slots (18:00), her longest inactivity
+looks short (29.11. 4.1 h, 30.11. 2.6 h, 01.12. 1.7 h) although her nights were quiet: the thesis measures it as the
+longest gap *between two packets of the same calendar day*. When nothing is in use after midnight,
+the night starts at 00:00 without a packet before it, and the gap until her first use is not
+counted. The scripted people have the same property (median 7–8 h only because they often have
+night blocks after midnight), so the criteria of real and simulated people are computed the same
+way; a measure across midnight would change the thesis definition for everyone.
+
 **Open:** on 01.12. around 11:50 the MacBook reached 272 organisations in one slot; that is a program,
 not browsing. The slots around it are in use anyway.
+
+## The criteria's timing features from the in-use slots (01.12.)
+
+The organisation rule fixed the portal's first layer (quiet window, time in use, night use), but the
+thesis criteria behind the second layer still measured sleep and timing from every packet: for a
+real phone the night was always "active" (Karla's longest inactivity about 9 minutes, Thierry's
+about 6), on the same page as a quiet window from 23:10 to 05:30. The criteria filter (solution 4)
+did not change that.
+
+For a person with the organisation rule and a cutoff of their own (`in_use`), the export now
+computes the criteria a second time, on the packets of each device in the slots where that device
+was in use (`daily.in_use_rows`), and takes the **timing features** from there
+(`daily.TIMING_FEATURES`). A timing feature measures when and how much the devices were active,
+from all traffic: activity per minute or hour, idle gaps, sessions over all packets, the first
+activity, night against day. That is all of C4 (sleep: onset, waking, onset variability, duration,
+micro-sessions and gaps at night, daytime idle, night/day bytes) and the timing features of C1
+(longest inactivity, active night minutes, late-night share, night/day ratios, IS/IV, minute and
+hourly variability), C5 (short sessions, session variability), C6 (midday idle, active sessions,
+idle ratio, upload per active hour, request rhythm, first activity and its delay) and C8 (DNS
+bursts, notification micro-sessions). Features about **what** was used (sites, chats, searches,
+uploads, DHCP) stay on all traffic. The thesis code is unchanged; the simulated people never have
+`in_use`, so their records and the evaluation do not change. `"timing_from_use": false` in a
+person's `in_use` switches it off; a changed cutoff recomputes the days.
+
+Thierry's real days (HP, scratch container, his cutoff 10):
+
+| | 30.11., all traffic | 30.11., in use | 01.12., all traffic | 01.12., in use | Screen Time |
+| --- | --- | --- | --- | --- | --- |
+| Longest inactivity | 0.1 h | 4.1 h | 0.1 h | 7.9 h | none 01:00–07:00 |
+| Active minutes 00–06 | 301 | 19 | 298 | 24 | 28 and 33 (00–01) |
+| Sleep onset (minutes after 22:00) | 419 | 175 (00:55) | – | – | last use before 01:00 |
+| First activity of the day | 04:02 | 05:02 | 04:02 | 08:56 | 07:xx |
+| Daytime idle 08–18 | 17 % | 76 % | 19 % | 80 % | |
+| Different sites (content) | 224 | 224 | 194 | 194 | |
+
+The criterion scores move less, since three days are hardly a baseline yet: C1 on 30.11. from 0.19 to
+0.06, C8 on 29.11. from 0.34 to 0.16, C4 on 30.11. from 0.72 to 0.65 (he did use the phone until
+almost 01:00). On 30.11. the iOS refresh at 05:00 ends the night in both layers: first activity
+05:02 instead of about 07:00.
+
 
 ## Limitations
 
@@ -553,9 +608,10 @@ not browsing. The slots around it are in use anyway.
 - **Apple's own apps never count as use** (iMessage, FaceTime, Apple Music, App Store, iCloud Photos);
   the controlled test measures how much this matters.
 - **Streams buffer:** half of the video-stream slots have no traffic, for every rule.
-- **Little ground truth:** Screen Time of two people over about three days (Karla's MacBook: 28 hours and
-  one Sunday as calibration). The same days set and check Karla's cutoffs in part; a new week would be
-  an independent check.
+- **Little ground truth:** Screen Time of two people over about three days (Thierry 50 hours; Karla's
+  phone 66 and MacBook 28 hours, one Sunday as the MacBook's calibration). The same days set and check
+  the cutoffs in part; a new week would be an independent check, and would show whether Thierry's iOS
+  refresh at 05:00 recurs.
 - **Learned hosts are per person, not per device:** the MacBook's pollers (43 hosts, e.g. Teams, WhatsApp,
   Spotify, Grammarly, Claude) no longer count on the phone either. No used hour of Karla's phone was lost
   by it at cutoff 6, but very light use of only these services can be missed on both devices.
@@ -564,8 +620,9 @@ not browsing. The slots around it are in use anyway.
 - **Use outside the gateway's network is invisible**, e.g. 12 used hours of Karla's MacBook.
 - **Encrypted DNS** (Karla's phone reaches Quad9) hides hostnames; such traffic only counts with
   `hostless`.
-- **The thesis sleep and timing criteria stay broken for real people**; the criteria filter does not
-  fix them (see above).
+- **The thesis sleep and timing criteria of real people** are only as good as the in-use slots
+  (see above): a background burst counted as use ends the night, and single-app use below the cutoff
+  is missed there as well. People without their own cutoff still get them from all traffic.
 
 ## Steps on the HP
 
@@ -581,14 +638,18 @@ tests inside the image. Still to do:
 2. **Scores:** `inuse_eval features` for the Screen Time days, then `inuse_eval score --screen-time`.
    Thierry: done, cutoff 10. Karla: done, phone 6, MacBook 7.
 3. **Controlled test** (one evening, `apptest.template.csv`), then `inuse_eval score --intervals`.
-4. **Calibration night** for each person (phone untouched, charging), `calibrate --night`, then with
-   `--save` once the report looks right (needs `CMN_HOME` writable). Add `"hostless": 1000` to the
-   person's `in_use` if step 2 or 3 shows it helps without false alarms at night.
-5. **Criteria:** done; the filter stays off (see above).
-6. **Switch on:** merged and deployed on 01.12. (the previous image is kept as
-   `cmn-portal-v3:pre-pr47`); on for Thierry and for Karla (saved 17:04, applied by the export
-   of 17:10). `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own
-   setting.
+4. **Calibration:** done for both (Karla: phone 6 on three untouched nights with the MacBook's hosts
+   left out, MacBook 7 on Sunday 29.11. 15:00–20:15, on but unused: a laptop is calibrated the way it is
+   left; Thierry: 30.11. and 01.12., proposed 12, cutoff 10 chosen with his Screen Time). For a new
+   person: their devices untouched (a laptop awake but unused), `calibrate --window ... --device ...`,
+   then `--save` once the report looks right (needs `CMN_HOME` writable). `hostless` stays off: for
+   Thierry it only added false alarms.
+5. **Criteria:** the filter stays off; the timing features come from the in-use slots for everybody
+   with their own cutoff (deployed 01.12., 18:00: Thierry and Karla).
+6. **Switch on:** merged and deployed on 01.12. (the previous images are kept as
+   `cmn-portal-v3:pre-pr47`, `pre-pr50` and `pre-pr51`); on for Thierry (16:54) and for Karla (saved
+   17:04, applied by the export of 17:10; backup `profiles.json.bak-before-karla-calibration-20261201-1702`).
+   `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own setting.
 
 **Switching off** for a person: set their `in_use` to `{"rule": "packets"}` (or restore the profile
 backup) and run the export (`sudo systemctl start cmn-portal-export.service`).

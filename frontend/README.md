@@ -26,8 +26,12 @@ first start, with all devices of their source, so their numbers stay those of th
 
 **Assistant** (explanation layer, off by default): questions in natural language about the
 results shown, answered only from the profile's derived daily results (likelihoods, metric values,
-μ, w, baseline mean ± SD, gate per period). It never gets raw packets, IP addresses, hostnames or
-device names and must not diagnose. Persons get everyday language without clinical terms or
+μ, w, baseline mean ± SD, gate per period). It never gets raw packets, IP addresses, full hostnames
+or device names and must not diagnose. For professionals (clinicians and researchers marked with
+`users professional <name> on`; never parents or the person) it also gets the services, i.e. the
+organisations such as instagram.com the devices reached, per hour for the last 7 days and per
+5-minute slot for the day on screen, so it can tell use from apps refreshing in the background; with
+every model choice. Persons get everyday language without clinical terms or
 expectations; clinicians get criterion names and, for scripted personas, the script's expectations
 marked as such. A multi-profile user turns it on under **Settings → Assistant** and enters the
 Claude model and the Claude API key there (stored in `~/cmn-data/frontend/assistant.json`,
@@ -71,7 +75,9 @@ participants agreed.
    different organisations each device exchanged traffic with per 5 minutes, without mail/calendar
    sync, Apple/iCloud, CDNs and DNS lookups (`orgs.py`, `process/BackgroundTraffic.md`). It is set
    per person in `profiles.json` (`in_use`: `rule`, `cutoff`, `device_cutoffs` per device, own
-   `exclude` hosts, `hostless` for calls and games, `criteria_filter`), usually by a calibration night
+   `exclude` hosts, `hostless` for calls and games, `criteria_filter`, `timing_from_use`: with the
+   organisation rule and a cutoff, the criteria's sleep and timing features come from the in-use
+   slots, see `daily.TIMING_FEATURES`; on unless set to false), usually by a calibration night
    (`python -m cmn_frontend.calibrate <profile> --night YYYY-MM-DD [--device NAME] --save`); a
    real person's profile should list all their devices' addresses (a phone on WiFi and on the VPN
    under one name), so each device is counted on its own; `CMN_ACTIVE_ORGS` is the default for
@@ -282,10 +288,12 @@ person added in the portal):
 ```
 
 ```bash
-.venv/bin/python -m cmn_frontend.users add dr-meier --role multi --profiles all
+.venv/bin/python -m cmn_frontend.users add dr-meier --role multi --profiles all --professional
 ```
 
-`--profiles maria,carl` limits a multi-profile user to some people; `list`, `passwd <name>` and
+`--profiles maria,carl` limits a multi-profile user to some people; `--professional` marks a
+clinician or researcher (not a parent): their assistant also names the services a person's devices
+reached. `professional <name> on|off` changes it later; `list`, `passwd <name>` and
 `remove <name>` manage existing logins. A multi-profile user who adds a person can see that person.
 
 Compute or update the per-day cache (every source, plus every person with their own device set;

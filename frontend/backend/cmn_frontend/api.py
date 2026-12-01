@@ -791,8 +791,10 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             key = assistant_cfg.local_key_for(url)
         return llm.check_local(url, body.model.strip(), key, client=llm_client)
 
-    def _assistant_context(pid: str, user: auth.User) -> tuple[dict[str, Any], bool, dict[str, str]]:
-        """The data the assistant gets for this page (the same for a question and for the warm-up)."""
+    def _assistant_context(pid: str, user: auth.User,
+                           focus: str | None = None) -> tuple[dict[str, Any], bool, dict[str, str]]:
+        """The data the assistant gets for this page (the same for a question and for the warm-up);
+        professionals also get the services per hour and, for the day on screen (`focus`), per slot."""
         p = profile_for(user, pid)
         person = user.role == "single"
         tl = build_timeline(p, settings, config())
@@ -803,7 +805,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if not tl["days"]:
             raise HTTPException(409, "No data for this profile yet.")
         labels, _ = _metric_labels(str(settings.app_dir))
-        return assistant.build_context(tl, config(), person, labels), person, labels
+        ctx = assistant.build_context(tl, config(), person, labels)
+        if not person and user.professional:
+            services = assistant.services_context(list(DayStore(settings.cache_dir).days(p.cache_name)), focus)
+            if services:
+                ctx["services"] = services
+        return ctx, person, labels
 
     @app.post("/api/profiles/{pid}/assistant/warm")
     def warm(pid: str, user: auth.User = Depends(current_user)) -> dict[str, Any]:
@@ -819,7 +826,7 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         st = assistant_cfg.load()
         if not st["enabled"]:
             raise HTTPException(503, "The assistant is turned off (Settings → Assistant).")
-        ctx, person, labels = _assistant_context(pid, user)
+        ctx, person, labels = _assistant_context(pid, user, body.focus)
         try:
             msgs = assistant.clean_messages([m.model_dump() for m in body.messages], body.focus)
         except ValueError as e:
