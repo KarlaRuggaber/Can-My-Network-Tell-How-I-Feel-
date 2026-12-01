@@ -373,6 +373,14 @@ def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
     return {k: f"Device {i + 1}" for i, k in enumerate(dict.fromkeys(order))}
 
 
+def person_devices(profile_devices: list[dict[str, Any]], cutoff_keys: Any = ()) -> list[dict[str, str]]:
+    """The profile's device list as the person sees it: one entry per device ("Device 1", ... as in
+    person_device_names; a phone with a WiFi and a VPN address is one device), no addresses."""
+    names = person_device_names(profile_devices, (), cutoff_keys=cutoff_keys)
+    return [{"ip": "", "label": n}
+            for n in dict.fromkeys(names[d.get("label") or d.get("ip")] for d in profile_devices)]
+
+
 def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     """What a single-profile user (the person themself) may see.
 
@@ -388,8 +396,11 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     tl["persona"] = {"id": tl["persona"]["id"], "name": tl["persona"]["name"], "source": "",
                      "scripted": False, "condition": "", "summary": "", "profile": None,
                      "baseline_profile": None, "expected": {}, "episode": None}
-    tl["profile"] = {**tl["profile"], "persona": None, "has_plan": False, "source": "",
-                     "devices": [{"ip": "", "label": f"Device {i + 1}"} for i in range(len(tl["profile"]["devices"]))],
+    # in_use names the devices and holds the hosts learned on the calibration night (the rule
+    # itself is in observed.params), so it stays with clinicians and parents
+    cutoff_keys = ((tl["profile"].get("in_use") or {}).get("device_cutoffs") or {})
+    tl["profile"] = {**tl["profile"], "persona": None, "has_plan": False, "source": "", "in_use": None,
+                     "devices": person_devices(tl["profile"].get("devices") or [], cutoff_keys),
                      "phase_labels": {"baseline": "Usual weeks", "current": "Recent"}}
     # Raw metrics of every criterion are not needed for the person's view, and some (crisis lines,
     # self-harm sites) must not reach their browser at all; the scored criteria's parts stay.
@@ -564,8 +575,9 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             person = user.role == "single"
             cfg_json = p.to_json()
             if person:     # source and device names of scripted runs name the condition
-                cfg_json.update(source="", persona=None,
-                                devices=[{"ip": "", "label": f"Device {i + 1}"} for i in range(len(p.devices))])
+                cfg_json.update(source="", persona=None, in_use=None,
+                                devices=person_devices(cfg_json.get("devices") or [],
+                                                       (p.in_use or {}).get("device_cutoffs") or {}))
             out.append({"id": p.id, "name": p.name, "condition": "" if person else meta["condition"],
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,

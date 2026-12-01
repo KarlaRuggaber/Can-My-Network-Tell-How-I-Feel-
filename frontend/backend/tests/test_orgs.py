@@ -404,3 +404,34 @@ def test_device_numbers_are_the_same_in_the_overview_and_the_day_view():
     day_view = api.person_device_names(profile, ["karla_phone", "10.42.0.50", "10.42.0.60"], cutoff_keys=cutoffs)
     assert overview["10.42.0.60"] == day_view["10.42.0.60"] == "Device 2"
     assert day_view["10.42.0.50"] == "Device 3"
+
+
+def test_the_person_sees_no_device_names_or_learned_hosts():
+    """In use settings name the devices and hold the calibration's learned hosts (Teams, SharePoint,
+    LinkedIn): clinicians and parents only. A phone with two addresses is one device for the person."""
+    devs = [{"ip": PHONE_IP, "label": "karla_phone"}, {"ip": "10.42.0.22", "label": "karla_laptop"},
+            {"ip": "10.42.2.21", "label": "karla_phone"}]
+    in_use = {"rule": "orgs", "cutoff": 8, "device_cutoffs": {"karla_phone": 6, "karla_laptop": 8},
+              "exclude": ["universitaetstgallen-my.sharepoint.com"], "calibration": {"learned": ["www.linkedin.com"]}}
+    tl = {"persona": {"id": "karla", "name": "Karla"}, "profile": {"devices": devs, "in_use": in_use},
+          "days": [], "observed": {"params": {"active_device_cutoffs": in_use["device_cutoffs"]},
+                                   "flags": [], "tracks": [], "reference": None}}
+    out = api.for_person(tl)
+    assert out["profile"]["in_use"] is None
+    assert not any(w in str(out) for w in ("karla_laptop", "karla_phone", "sharepoint", "linkedin"))
+    assert out["profile"]["devices"] == [{"ip": "", "label": "Device 1"}, {"ip": "", "label": "Device 2"}]
+    assert out["observed"]["params"]["active_device_cutoffs"] == {"Device 1": 6, "Device 2": 8}
+
+
+def test_the_person_list_hides_the_setting_too(tmp_path):
+    s = make_run(tmp_path)
+    export_dataset(DS, s)
+    ProfileStore(s).upsert(Profile("karla", "Karla", DS, devices=[Device(PHONE_IP, "karla_phone"),
+                                                                Device("10.42.2.21", "karla_phone")],
+                                   in_use={"rule": "orgs", "cutoff": 6, "exclude": ["www.linkedin.com"]}))
+    auth.UserStore(s.home_dir).add("karla", "pw-karla", "single", ["karla"])
+    c = TestClient(create_app(s))
+    assert c.post("/api/login", json={"username": "karla", "password": "pw-karla"}).status_code == 200
+    cfg = c.get("/api/profiles").json()[0]["config"]
+    assert cfg["in_use"] is None and cfg["devices"] == [{"ip": "", "label": "Device 1"}]
+    assert "linkedin" not in str(c.get("/api/profiles/karla").json())

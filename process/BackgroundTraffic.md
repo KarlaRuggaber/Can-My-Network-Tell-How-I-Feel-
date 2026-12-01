@@ -302,8 +302,9 @@ with two addresses under one name (WiFi and VPN, as in Karla's profile since 01.
 | Two addresses of one device were merged by the larger count, not by their different organisations | Counted on (name, slot, organisation): a phone switching networks within a slot reaches the organisations of both (`ALGO_VERSION` 5, so old counts are outdated) |
 | `calibrate --save` stopped with a traceback when the profile check failed | Reported as "not saved: …" (exit code 1) |
 | An unlabelled device with its own cutoff could get another "Device N" in the overview than in the day view | Devices with their own cutoff are numbered right after the profile's devices in both views |
+| (Thierry, after the second review) The person's own view still received `in_use`: device names and the hosts learned on the calibration night (Teams, SharePoint, LinkedIn); a phone with two addresses was listed twice | `in_use` stays with clinicians and parents (the rule is in `observed.params`); the person's device list has one entry per device |
 
-Tests: backend 381 passed (pandas 2.3.3 and 3.1.2), frontend 115 passed, `tsc` clean.
+Tests: backend 383 passed (pandas 2.3.3 and 3.1.2), frontend 115 passed, `tsc` clean.
 
 ## The four solutions
 
