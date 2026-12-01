@@ -298,13 +298,13 @@ with two addresses under one name (WiFi and VPN, as in Karla's profile since 01.
 | The calibration overwrote a two-address device's cutoff with the address that sorted last (a phone with background 5 got cutoff 2) | Devices are counted by name in the calibration: one count, one cutoff |
 | The packet bins of the second address replaced the first one's (`activity.devices`) | Bins are added up per name |
 | Renaming a device or adding an address did not recompute the records, so a device cutoff by name stopped matching | Every record carries `names_signature`; a changed name recomputes the days |
-| A device with only DNS lookups in the calibration window (asleep) got cutoff 2 | It gets no cutoff of its own (`quiet_devices`) and keeps the person's; a device whose traffic was only its learned pollers keeps cutoff 2 (its background is known) |
+| A device with only DNS lookups in the calibration window (asleep) got cutoff 2 | It gets no cutoff of its own (`quiet_devices`) and keeps the person's. After the review the same applies to a device whose traffic was only its own learned pollers: asleep as well, so its background while awake is unknown (with cutoff 2, its next update check with 3 organisations would count as use) |
 | Two addresses of one device were merged by the larger count, not by their different organisations | Counted on (name, slot, organisation): a phone switching networks within a slot reaches the organisations of both (`ALGO_VERSION` 5, so old counts are outdated) |
 | `calibrate --save` stopped with a traceback when the profile check failed | Reported as "not saved: …" (exit code 1) |
 | An unlabelled device with its own cutoff could get another "Device N" in the overview than in the day view | Devices with their own cutoff are numbered right after the profile's devices in both views |
 | (Thierry, after the second review) The person's own view still received `in_use`: device names and the hosts learned on the calibration night (Teams, SharePoint, LinkedIn); a phone with two addresses was listed twice | `in_use` stays with clinicians and parents (the rule is in `observed.params`); the person's device list has one entry per device |
 
-Tests: backend 383 passed (pandas 2.3.3 and 3.1.2), frontend 115 passed, `tsc` clean.
+Tests: backend 384 passed (pandas 2.3.3 and 3.1.2), frontend 115 passed, `tsc` clean.
 
 ## The four solutions
 
@@ -380,7 +380,9 @@ The person leaves their devices untouched for a night. Everything they reach the
   still count);
 - each device's cutoff is the most organisations it reached in a slot after that, plus 1 (at least 2);
   the person's cutoff, for devices without their own, is the highest;
-- devices without traffic that night are named (their background is unknown); `--device` calibrates
+- devices without traffic that night are named (their background is unknown), and so are devices
+  that reached no counted organisation beyond their learned hosts (asleep: only DNS lookups,
+  hostless packets or their own pollers); neither gets a cutoff of its own. `--device` calibrates
   single devices on another night, and earlier per-device results are kept.
 
 ```bash

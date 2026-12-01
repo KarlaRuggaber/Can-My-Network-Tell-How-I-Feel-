@@ -75,14 +75,19 @@ def test_calibration_end_to_end(tmp_path, monkeypatch, capsys):
                  "CMN_DAILY_TABLES": s.daily_tables}.items():
         monkeypatch.setenv(k, str(v))
     ProfileStore(s).upsert(Profile("tester", "Tester", DS, all_devices=True, devices=[Device(PHONE_IP, "phone")]))
-    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--save"]) == 0
+    # one slot: its only host is learned, so the phone reached nothing beyond it (quiet: nothing to learn)
+    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--save"]) == 2
+    assert ProfileStore(s).get("tester").in_use is None
+    capsys.readouterr()
+    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--regular", "1.01",
+                           "--save"]) == 0
     in_use = ProfileStore(s).get("tester").in_use
-    assert in_use["rule"] == "orgs" and in_use["exclude"] == ["www.nzz.ch"] and in_use["cutoff"] == 2
+    assert in_use["rule"] == "orgs" and in_use["exclude"] == [] and in_use["cutoff"] == 2
     assert json.loads(capsys.readouterr().out.split("in_use for the profile:")[0])["coverage"] == 1.0
     export_dataset(DS, s, in_use=in_use)
     rec = DayStore(s.cache_dir).load(DS, date(2026, 11, 9))
     rule = api.in_use_rule(ProfileStore(s).get("tester"))
-    assert rec["activity"]["orgs_version"] == rule["version"] and max(rec["activity"]["orgs"]) == 0
+    assert rec["activity"]["orgs_version"] == rule["version"] and max(rec["activity"]["orgs"]) == 1
     days = [{"date": d.isoformat(), "phase": "baseline", "complete": True, "packets_kept": r["packets_kept"],
              "metrics": {}} for d, r in DayStore(s.cache_dir).days(DS)]
     acts = [r["activity"] for _, r in DayStore(s.cache_dir).days(DS)]
@@ -95,11 +100,13 @@ def test_each_device_gets_its_own_cutoff_and_silent_devices_are_named():
     """HP, 01.12.: Karla's MacBook, left on, reached 10 organisations at night; her phone at most 5."""
     names = {PHONE: "phone", MAC: "laptop", "10.42.2.99": "tablet"}
     r = calibrate.calibrate([(START, _night())], 48, names)
-    assert r["device_cutoffs"] == {"phone": 6, "laptop": 2} and r["silent_devices"] == ["tablet"]
-    # the laptop calibrated on another night keeps its cutoff; the person's is the highest
+    # the laptop reached only its learned poller: asleep, so no cutoff of its own (quiet)
+    assert r["device_cutoffs"] == {"phone": 6} and r["silent_devices"] == ["tablet"]
+    assert r["quiet_devices"] == ["laptop"]
+    # devices calibrated on another night keep their cutoff; the person's is the highest
     prop = calibrate.proposed_in_use({"device_cutoffs": {"laptop": 11, "tablet": 4}}, r,
                                      [(START, START.replace(hour=5))], 0.2, 1)
-    assert prop["device_cutoffs"] == {"laptop": 2, "tablet": 4, "phone": 6} and prop["cutoff"] == 6
+    assert prop["device_cutoffs"] == {"laptop": 11, "tablet": 4, "phone": 6} and prop["cutoff"] == 11
     prop = calibrate.proposed_in_use({"device_cutoffs": {"desktop": 11}}, r, [(START, START.replace(hour=5))], 0.2, 1)
     assert prop["cutoff"] == 11 and prop["calibration"]["silent_devices"] == ["tablet"]
 
@@ -107,7 +114,8 @@ def test_each_device_gets_its_own_cutoff_and_silent_devices_are_named():
 def test_one_device_can_be_calibrated_on_its_own_night():
     names = {PHONE: "phone", MAC: "laptop"}
     r = calibrate.calibrate([(START, _night())], 48, names, only=["laptop"])
-    assert r["device_cutoffs"] == {"laptop": 2} and r["learned"] == {"sync.drive.example": 0.25}
+    assert r["device_cutoffs"] == {} and r["quiet_devices"] == ["laptop"]
+    assert r["learned"] == {"sync.drive.example": 0.25}
     assert r["coverage"] == 0.25                                   # the laptop's own slots
     assert calibrate.calibrate([(START, _night())], 48, names, only=["10.42.2.21"])["device_cutoffs"] == {"phone": 6}
 
@@ -151,10 +159,11 @@ def test_a_device_with_only_dns_lookups_keeps_the_persons_cutoff():
                          "IsDNS": True, "ResolvedHost": "swscan.apple.com"} for s in range(0, 48, 6)])
     names = {PHONE: "phone", MAC: "laptop", "10.42.2.30": "macbook"}
     r = calibrate.calibrate([(START, pd.concat([df, dns], ignore_index=True))], 48, names)
-    assert "macbook" not in r["device_cutoffs"] and r["quiet_devices"] == ["macbook"]
-    assert r["device_cutoffs"] == {"phone": 6, "laptop": 2}        # the laptop's poller is a known background
+    assert "macbook" not in r["device_cutoffs"] and r["quiet_devices"] == ["laptop", "macbook"]
+    # only its own poller is no known background either: asleep, so quiet as well
+    assert r["device_cutoffs"] == {"phone": 6}
     prop = calibrate.proposed_in_use({}, r, [(START, START.replace(hour=5))], 0.2, 1)
-    assert prop["calibration"]["quiet_devices"] == ["macbook"] and "macbook" not in prop["device_cutoffs"]
+    assert prop["calibration"]["quiet_devices"] == ["laptop", "macbook"] and "macbook" not in prop["device_cutoffs"]
 
 
 def test_save_errors_are_reported_not_raised(tmp_path, monkeypatch, capsys):
@@ -165,6 +174,22 @@ def test_save_errors_are_reported_not_raised(tmp_path, monkeypatch, capsys):
         monkeypatch.setenv(k, str(v))
     ProfileStore(s).upsert(Profile("tester", "Tester", DS, all_devices=True, devices=[Device(PHONE_IP, "phone")]))
     monkeypatch.setattr(calibrate, "MIN_CUTOFF", 99)                 # above the validator's 50
-    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--save"]) == 1
+    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--regular", "1.01",
+                           "--save"]) == 1
     assert "not saved: in_use.cutoff" in capsys.readouterr().err
     assert ProfileStore(s).get("tester").in_use is None
+
+
+def test_a_sleeping_laptop_with_one_poller_keeps_the_persons_cutoff():
+    """Review of PR 47 (01.12., Thierry): with cutoff 2 from its poller alone, the next night's update
+    check with 3 organisations would count as use."""
+    names = {PHONE: "phone", MAC: "laptop"}
+    r = calibrate.calibrate([(START, _night())], 48, names)
+    assert "laptop" not in r["device_cutoffs"] and r["quiet_devices"] == ["laptop"] and r["cutoff"] == 6
+    awake = _night()
+    t = pd.Timestamp(START) + pd.Timedelta(minutes=101)
+    awake = pd.concat([awake, pd.DataFrame([{"Timestamp": t, "Source IP": MAC, "Destination IP": "8.8.4.4",
+                                             "Source Port": 50000, "Destination Port": 443, "IsDNS": False,
+                                             "ResolvedHost": h} for h in ["swcdn.example.com", "updates.other.org"]])])
+    r = calibrate.calibrate([(START, awake)], 48, names)
+    assert r["device_cutoffs"] == {"phone": 6, "laptop": 3} and r["quiet_devices"] == []

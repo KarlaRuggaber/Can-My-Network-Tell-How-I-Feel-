@@ -12,9 +12,10 @@ Everything the devices reach then is background:
   Karla's MacBook reached 10 on 01.12., her phone at most 5 on two nights). The person's cutoff,
   for devices without their own, is the highest of them. A device without traffic in the night is
   named in the report: its background is unknown, so calibrate it on a night it is on (results are
-  merged with the earlier calibration); so is a device with traffic but no counted organisation at
-  all (asleep, only DNS lookups): it keeps the person's cutoff, not the minimum. Devices are counted by name, so a phone
-  with a WiFi and a VPN address is one device. Nights with use cannot be told apart, so a second
+  merged with the earlier calibration); so is a device with traffic but no counted organisation
+  beyond its learned hosts (asleep: only DNS lookups, hostless packets or its own pollers): its
+  background while awake is unknown, so it keeps the person's cutoff, not the minimum. Devices are
+  counted by name, so a phone with a WiFi and a VPN address is one device. Nights with use cannot be told apart, so a second
   calibration night (several --night or --window) makes the cutoffs safer.
 
     python -m cmn_frontend.calibrate karla --night 2026-11-30                  # 01:00-05:00, report only
@@ -84,9 +85,11 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
     a device IP to its name (the profile's label): devices are counted by name, so a phone with a
     WiFi and a VPN address is one device with one count and one cutoff.
 
-    A device with traffic but no counted organisation in the windows, not even a learned one (asleep:
-    only DNS lookups or hostless packets), gets no cutoff of its own ("quiet_devices"): its
-    background is unknown, so it keeps the person's cutoff instead of the minimum."""
+    A device with traffic but no counted organisation in the windows beyond its learned hosts
+    (asleep: only DNS lookups, hostless packets or its own pollers) gets no cutoff of its own
+    ("quiet_devices"): its background while awake is unknown (a sleeping MacBook with one poller
+    would otherwise get 2, and its next update check with 3 organisations would count as use), so
+    it keeps the person's cutoff instead of the minimum."""
     names = dict(known_ips) if isinstance(known_ips, dict) else {ip: ip for ip in known_ips}
     # device names or IPs: calibrate just these (the others were in use)
     only_names = {names.get(o, o) for o in (only or ())}
@@ -122,10 +125,10 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
     top = counts.sort_values(ascending=False).head(5)
     seen = set(f["device"].dropna())              # devices (by name) with any traffic in the windows
     per_device = counts.groupby(level="device").max() if len(counts) else pd.Series(dtype=int)
-    # devices that reached a counted organisation at all (before the learned hosts are removed): a
-    # device whose traffic was only its own pollers has a known background (0 beyond them); one
-    # with only DNS lookups or hostless packets (asleep) has none, so no cutoff of its own
-    counted = set(traffic["device"].dropna()) & seen
+    # devices that reached a counted organisation beyond their learned hosts: only these show how
+    # high their background goes. One with only DNS lookups, hostless packets or its own pollers
+    # (asleep) does not, so it gets no cutoff of its own
+    counted = set(rest["device"].dropna()) & seen
     device_cutoffs = {d: max(MIN_CUTOFF, int(per_device.get(d, 0)) + margin) for d in sorted(counted)}
     return {
         "slots": n_slots, "coverage": round(coverage, 2), "learned": learned,
@@ -198,15 +201,17 @@ def main(argv: list[str] | None = None) -> int:
               "(--force to use it anyway)", file=sys.stderr)
         return 2
     if not result["device_cutoffs"] and not args.force:
-        print("no device reached a counted organisation in these windows: the background is unknown, so "
-              f"there is no cutoff to learn (--force to use the minimum of {MIN_CUTOFF})", file=sys.stderr)
+        print("no device reached a counted organisation beyond its learned hosts in these windows: the "
+              f"background is unknown, so there is no cutoff to learn (--force to use the minimum of {MIN_CUTOFF})",
+              file=sys.stderr)
         return 2
     if result["silent_devices"]:
         print(f"no traffic from {', '.join(result['silent_devices'])} in these windows: their background is "
               "unknown; calibrate them on a night they are on", file=sys.stderr)
     if result["quiet_devices"]:
-        print(f"{', '.join(result['quiet_devices'])} had traffic but reached no counted organisation: no cutoff "
-              "of their own (they keep the person's); calibrate them on a night they are awake", file=sys.stderr)
+        print(f"{', '.join(result['quiet_devices'])} had traffic but reached no counted organisation beyond their "
+              "learned hosts: no cutoff of their own (they keep the person's); calibrate them on a night they are "
+              "awake", file=sys.stderr)
     proposal = proposed_in_use(p.in_use, result, windows, args.regular, args.margin)
     print("in_use for the profile:", json.dumps(proposal, indent=1), sep="\n")
     if args.save:
