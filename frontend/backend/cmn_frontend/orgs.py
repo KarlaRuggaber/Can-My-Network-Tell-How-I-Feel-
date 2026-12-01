@@ -211,13 +211,16 @@ def _is_private(ip: str) -> bool:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return a.is_private and not (a.is_loopback or a.is_multicast or a.is_unspecified)
+    # broadcast (255.255.255.255 is "private" to Python), link-local and reserved addresses are no device
+    return a.is_private and not (a.is_loopback or a.is_multicast or a.is_unspecified or a.is_link_local
+                                 or a.is_reserved)
 
 
 def device_ips(df: pd.DataFrame, known: Iterable[str] = ()) -> pd.Series:
     """The home-network side of every packet: a known device IP when one takes part, else the
     private side; for DNS between a device and the resolver (both private), the side that is not
-    port 53. Without IP columns every packet belongs to one device ("all")."""
+    port 53; None when neither side is a device. Without IP columns every packet belongs to one
+    device ("all")."""
     if not {"Source IP", "Destination IP"}.issubset(df.columns):
         return pd.Series("all", index=df.index)
     src, dst = df["Source IP"].astype(str), df["Destination IP"].astype(str)
@@ -228,10 +231,11 @@ def device_ips(df: pd.DataFrame, known: Iterable[str] = ()) -> pd.Series:
         from_resolver = pd.to_numeric(df["Source Port"], errors="coerce").to_numpy() == 53
     else:
         from_resolver = np.zeros(len(df), dtype=bool)
-    out = np.where(sp & ~dp, src, np.where(dp & ~sp, dst, np.where(from_resolver, dst, src)))
+    # neither side a device (a DHCP request from 0.0.0.0 to the broadcast address): no device
+    out = np.where(sp & ~dp, src, np.where(dp & ~sp, dst, np.where(sp & dp, np.where(from_resolver, dst, src), None)))
     if known:
         out = np.where(src.isin(known), src, np.where(dst.isin(known), dst, out))
-    return pd.Series(out, index=df.index)
+    return pd.Series(out, index=df.index, dtype=object)
 
 
 def _exclusions(exclude: Iterable[str]) -> frozenset[str]:
@@ -280,7 +284,7 @@ def slot_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int, exclude: Ite
     org = row_orgs(df_day, exclude)          # CNAME heads come from the whole day, DNS rows included
     keep = org.notna().to_numpy()
     if not count_dns:
-        keep &= ~is_dns(df_day)
+        keep = keep & ~is_dns(df_day)        # not in place: pandas 3 hands out read-only arrays
     if not keep.any():
         return pd.DataFrame(columns=cols)
     df = df_day
@@ -334,7 +338,12 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
         return np.max(np.array(list(per.values())), axis=0).astype(int).tolist() if per else [0] * n_bins
 
     def named(per: dict[str, list[int]]) -> dict[str, list[int]]:
-        return {ip_to_device.get(ip) or ip: c for ip, c in per.items()}
+        """By device name; addresses with the same name (a phone on WiFi and on the VPN) are one device."""
+        out: dict[str, list[int]] = {}
+        for ip, c in per.items():
+            name = ip_to_device.get(ip) or ip
+            out[name] = [max(a, b) for a, b in zip(out[name], c)] if name in out else c
+        return out
 
     return {"orgs": busiest(per_dev),
             "orgs_devices": named(per_dev),

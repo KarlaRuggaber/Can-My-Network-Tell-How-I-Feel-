@@ -112,7 +112,7 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
     all_counts = np.concatenate([busiest, np.zeros(max(0, n_slots - len(busiest)))]) if n_slots else busiest
     peak = int(counts.max()) if len(counts) else 0
     top = counts.sort_values(ascending=False).head(5)
-    seen = set(f["device"])                       # devices with any traffic in the windows
+    seen = set(f["device"].dropna())              # devices with any traffic in the windows
     per_device = counts.groupby(level="device").max() if len(counts) else pd.Series(dtype=int)
     device_cutoffs = {names.get(d, d): max(MIN_CUTOFF, int(per_device.get(d, 0)) + margin) for d in sorted(seen)}
     return {
@@ -121,7 +121,8 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
                        "p50": float(np.percentile(all_counts, 50))},
         "cutoff": max(MIN_CUTOFF, peak + margin),
         "device_cutoffs": device_cutoffs,
-        "silent_devices": sorted(n for ip, n in names.items() if ip not in seen),
+        # by name: a phone with a WiFi and a VPN address is silent only when both are
+        "silent_devices": sorted(set(names.values()) - {names.get(d, d) for d in seen}),
         "top_slots": [{"device": d, "slot": int(s) % 10_000, "orgs": sorted(per_slot.get_group((d, s)).unique())}
                       for (d, s) in top.index],
     }

@@ -110,3 +110,9 @@ def test_one_device_can_be_calibrated_on_its_own_night():
     assert r["device_cutoffs"] == {"laptop": 2} and r["learned"] == {"sync.drive.example": 0.25}
     assert r["coverage"] == 0.25                                   # the laptop's own slots
     assert calibrate.calibrate([(START, _night())], 48, names, only=["10.42.2.21"])["device_cutoffs"] == {"phone": 6}
+
+
+def test_a_device_with_a_quiet_second_address_is_not_silent():
+    names = {PHONE: "phone", "10.42.0.21": "phone", MAC: "laptop"}       # the phone's WiFi address sent nothing
+    r = calibrate.calibrate([(START, _night())], 48, names)
+    assert r["silent_devices"] == [] and r["device_cutoffs"]["phone"] == 6

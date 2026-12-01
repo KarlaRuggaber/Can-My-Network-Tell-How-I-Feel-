@@ -347,3 +347,16 @@ def test_real_devices_are_named_by_the_profile_and_renamed_for_the_person(tmp_pa
                                    "flags": [], "tracks": [], "reference": None}}
     out = api.for_person(tl)
     assert out["observed"]["params"]["active_device_cutoffs"] == {"Device 1": 6, "Device 2": 11}
+
+
+def test_one_phone_with_two_addresses_and_no_broadcast_device():
+    rows = [_row("02:00:01", PHONE, "1.1.1.9", "a.example.org"), _row("02:00:02", PHONE, "1.1.1.9", "b.example.net"),
+            _row("02:05:01", "10.42.0.21", "1.1.1.9", "c.example.com"),               # the same phone on WiFi
+            _row("02:05:02", "10.42.0.21", "255.255.255.255", "d.example.ch")]        # a broadcast
+    out = orgs.activity_orgs(pd.DataFrame(rows), DAY, 5, BINS, {PHONE: "phone", "10.42.0.21": "phone"})
+    assert list(out["orgs_devices"]) == ["phone"]
+    assert out["orgs_devices"]["phone"][slot("02:00")] == 2 and out["orgs_devices"]["phone"][slot("02:05")] == 2
+    assert "255.255.255.255" not in orgs.device_ips(pd.DataFrame(rows)).tolist()
+    dhcp = pd.DataFrame([_row("02:06:00", "0.0.0.0", "255.255.255.255", "e.example.de")])
+    assert orgs.device_ips(dhcp).tolist() == [None]
+    assert orgs.activity_orgs(dhcp, DAY, 5, BINS, {})["orgs_devices"] == {}
