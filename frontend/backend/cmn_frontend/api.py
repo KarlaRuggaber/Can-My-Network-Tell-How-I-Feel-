@@ -361,10 +361,14 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
     return out
 
 
-def person_device_names(profile_devices: list[dict[str, Any]], keys: Any) -> dict[str, str]:
-    """"Device 1", "Device 2", ... for the person's own view: the profile's devices in their order,
-    then any other device (named by its IP), so the same device has the same name everywhere."""
+def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
+                        cutoff_keys: Any = ()) -> dict[str, str]:
+    """"Device 1", "Device 2", ... for the person's own view, so the same device has the same name
+    everywhere: the profile's devices in their order, then the devices with their own cutoff
+    (Profile.in_use device_cutoffs, which both the overview and the day view know), then any other
+    device of the day (named by its IP; it appears only in the day view)."""
     order = [d.get("label") or d.get("ip") for d in profile_devices]
+    order += sorted(k for k in set(cutoff_keys) if k not in order)
     order += sorted(k for k in set(keys) if k not in order)
     return {k: f"Device {i + 1}" for i, k in enumerate(dict.fromkeys(order))}
 
@@ -378,7 +382,7 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     tl = dict(tl)
     cutoffs = ((tl.get("observed") or {}).get("params") or {}).get("active_device_cutoffs")
     if cutoffs:    # device names of scripted runs name the condition: renamed as in the day view
-        names = person_device_names(tl["profile"].get("devices") or [], cutoffs)
+        names = person_device_names(tl["profile"].get("devices") or [], (), cutoff_keys=cutoffs)
         tl["observed"] = {**tl["observed"], "params": {**tl["observed"]["params"],
                           "active_device_cutoffs": {names[k]: v for k, v in cutoffs.items()}}}
     tl["persona"] = {"id": tl["persona"]["id"], "name": tl["persona"]["name"], "source": "",
@@ -708,7 +712,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
                                         list(activity.get("devices", {})) + list(activity.get("orgs_devices", {}))
-                                        + list(activity.get("orgs_hostless_devices", {})))
+                                        + list(activity.get("orgs_hostless_devices", {})),
+                                        cutoff_keys=in_use_rule(p)["device_cutoffs"] or ())
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
             for key in ("orgs_devices", "orgs_hostless_devices"):
                 if key in activity:

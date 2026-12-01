@@ -14,6 +14,7 @@ N datasets in parallel (days within a dataset stay sequential: some metrics read
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import sys
 import time
@@ -28,6 +29,13 @@ from .settings import Settings, load_settings
 from .store import DayStore, code_version, history_frame
 
 log = logging.getLogger("cmn_frontend.export")
+
+
+def names_signature(devices: dict[str, str]) -> str:
+    """The device names a day record was computed with (activity.devices and orgs_devices are keyed
+    by them, Profile.in_use device_cutoffs refers to them): renaming a device or adding an address
+    to a profile recomputes the days, so old records never keep the old names."""
+    return hashlib.md5(repr(sorted(devices.items())).encode()).hexdigest()[:10]
 
 
 def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | None = None,
@@ -58,6 +66,7 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
     else:
         devices = {ip: d["device"] for ip, d in load_devices(settings.devices_csv).items()
                    if d.get("dataset") == dataset}
+    names_sig = names_signature(devices)
     table_path = settings.daily_tables / f"{dataset}.daily.csv"
     # the evaluation's tables hold whole-source metrics: only usable without a device filter
     table = {} if ips or options.criteria_filter else daily.load_daily_table(table_path)
@@ -85,6 +94,7 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
         if (not dirty and cached and cached.get("signature") == sig
                 and cached.get("code_version") == version and cached.get("source") == source
                 and cached.get("in_use_signature") == opt_sig
+                and cached.get("names_signature") == names_sig
                 and (source == "computed" or cached.get("table_signature") == table_sig)):
             stats["cached"] += 1
             history.append(cached)
@@ -108,6 +118,7 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             "signature": sig,
             "code_version": version,
             "in_use_signature": opt_sig,
+            "names_signature": names_sig,
             "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "n_partitions": len(files),
             "last_partition_start": last_start.isoformat() if last_start else None,

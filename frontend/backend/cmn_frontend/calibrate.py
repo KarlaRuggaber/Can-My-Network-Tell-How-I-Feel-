@@ -12,7 +12,9 @@ Everything the devices reach then is background:
   Karla's MacBook reached 10 on 01.12., her phone at most 5 on two nights). The person's cutoff,
   for devices without their own, is the highest of them. A device without traffic in the night is
   named in the report: its background is unknown, so calibrate it on a night it is on (results are
-  merged with the earlier calibration). Nights with use cannot be told apart, so a second
+  merged with the earlier calibration); so is a device with traffic but no counted organisation at
+  all (asleep, only DNS lookups): it keeps the person's cutoff, not the minimum. Devices are counted by name, so a phone
+  with a WiFi and a VPN address is one device. Nights with use cannot be told apart, so a second
   calibration night (several --night or --window) makes the cutoffs safer.
 
     python -m cmn_frontend.calibrate karla --night 2026-11-30                  # 01:00-05:00, report only
@@ -79,28 +81,34 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
               margin: int = DEFAULT_MARGIN, only: Iterable[str] | None = None) -> dict[str, Any]:
     """From the windows' packets (start of window, prepared packets): coverage, learned hosts, the
     background count per device and slot after them, and the proposed cutoffs. `known_ips` may map
-    a device IP to its name (the profile's label), used in device_cutoffs and silent_devices."""
+    a device IP to its name (the profile's label): devices are counted by name, so a phone with a
+    WiFi and a VPN address is one device with one count and one cutoff.
+
+    A device with traffic but no counted organisation in the windows, not even a learned one (asleep:
+    only DNS lookups or hostless packets), gets no cutoff of its own ("quiet_devices"): its
+    background is unknown, so it keeps the person's cutoff instead of the minimum."""
     names = dict(known_ips) if isinstance(known_ips, dict) else {ip: ip for ip in known_ips}
-    only = set(only or ())        # device names or IPs: calibrate just these (others were in use)
-    if only:
-        names = {ip: n for ip, n in names.items() if n in only or ip in only}
+    # device names or IPs: calibrate just these (the others were in use)
+    only_names = {names.get(o, o) for o in (only or ())}
+    expected = {n for n in names.values() if not only_names or n in only_names}
+    nothing = {"slots": n_slots, "coverage": 0.0, "learned": {}, "background": {}, "cutoff": None,
+               "device_cutoffs": {}, "silent_devices": sorted(expected), "quiet_devices": [], "top_slots": []}
     rows = []
     for w, (start, df) in enumerate(windows):
         if df.empty or "ResolvedHost" not in df.columns:
             continue
         slot = ((df["Timestamp"] - pd.Timestamp(start)).dt.total_seconds() // (BIN_MIN * 60)).astype(int)
-        rows.append(pd.DataFrame({"slot": (w * 10_000 + slot).to_numpy(), "device": orgs.device_ips(df, known_ips).to_numpy(),
+        rows.append(pd.DataFrame({"slot": (w * 10_000 + slot).to_numpy(),
+                                  "device": orgs.device_names(df, names).to_numpy(),
                                   "host": orgs.resolved_hosts(df).to_numpy(object),
                                   "org": orgs.row_orgs(df, exclude).to_numpy(object), "dns": orgs.is_dns(df)}))
     if not rows:
-        return {"slots": n_slots, "coverage": 0.0, "learned": {}, "background": {}, "cutoff": None,
-                "device_cutoffs": {}, "silent_devices": sorted(names.values()), "top_slots": []}
+        return nothing
     f = pd.concat(rows, ignore_index=True)
-    if only:
-        f = f[f["device"].isin(only) | f["device"].map(lambda d: names.get(d) in only)]
+    if only_names:
+        f = f[f["device"].isin(only_names)]
         if f.empty:
-            return {"slots": n_slots, "coverage": 0.0, "learned": {}, "background": {}, "cutoff": None,
-                    "device_cutoffs": {}, "silent_devices": sorted(names.values()), "top_slots": []}
+            return nothing
     coverage = f["slot"].nunique() / n_slots if n_slots else 0.0
     traffic = f[~f["dns"] & f["org"].notna()]
     share = traffic.drop_duplicates(["slot", "host"]).groupby("host").size() / n_slots
@@ -112,9 +120,13 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
     all_counts = np.concatenate([busiest, np.zeros(max(0, n_slots - len(busiest)))]) if n_slots else busiest
     peak = int(counts.max()) if len(counts) else 0
     top = counts.sort_values(ascending=False).head(5)
-    seen = set(f["device"].dropna())              # devices with any traffic in the windows
+    seen = set(f["device"].dropna())              # devices (by name) with any traffic in the windows
     per_device = counts.groupby(level="device").max() if len(counts) else pd.Series(dtype=int)
-    device_cutoffs = {names.get(d, d): max(MIN_CUTOFF, int(per_device.get(d, 0)) + margin) for d in sorted(seen)}
+    # devices that reached a counted organisation at all (before the learned hosts are removed): a
+    # device whose traffic was only its own pollers has a known background (0 beyond them); one
+    # with only DNS lookups or hostless packets (asleep) has none, so no cutoff of its own
+    counted = set(traffic["device"].dropna()) & seen
+    device_cutoffs = {d: max(MIN_CUTOFF, int(per_device.get(d, 0)) + margin) for d in sorted(counted)}
     return {
         "slots": n_slots, "coverage": round(coverage, 2), "learned": learned,
         "background": {"max": peak, "p95": float(np.percentile(all_counts, 95)),
@@ -122,7 +134,8 @@ def calibrate(windows: list[tuple[datetime, pd.DataFrame]], n_slots: int, known_
         "cutoff": max(MIN_CUTOFF, peak + margin),
         "device_cutoffs": device_cutoffs,
         # by name: a phone with a WiFi and a VPN address is silent only when both are
-        "silent_devices": sorted(set(names.values()) - {names.get(d, d) for d in seen}),
+        "silent_devices": sorted(expected - seen),
+        "quiet_devices": sorted(seen - counted),
         "top_slots": [{"device": d, "slot": int(s) % 10_000, "orgs": sorted(per_slot.get_group((d, s)).unique())}
                       for (d, s) in top.index],
     }
@@ -141,6 +154,7 @@ def proposed_in_use(old: dict[str, Any] | None, result: dict[str, Any], windows:
                             "coverage": result["coverage"], "background": result["background"],
                             "regular": regular, "margin": margin, "learned": sorted(result["learned"]),
                             "silent_devices": result["silent_devices"],
+                            "quiet_devices": result.get("quiet_devices", []),
                             "at": date.today().isoformat()}}
 
 
@@ -183,14 +197,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"only {result['coverage']:.0%} of the slots had traffic: the devices were probably off or away "
               "(--force to use it anyway)", file=sys.stderr)
         return 2
+    if not result["device_cutoffs"] and not args.force:
+        print("no device reached a counted organisation in these windows: the background is unknown, so "
+              f"there is no cutoff to learn (--force to use the minimum of {MIN_CUTOFF})", file=sys.stderr)
+        return 2
     if result["silent_devices"]:
         print(f"no traffic from {', '.join(result['silent_devices'])} in these windows: their background is "
               "unknown; calibrate them on a night they are on", file=sys.stderr)
+    if result["quiet_devices"]:
+        print(f"{', '.join(result['quiet_devices'])} had traffic but reached no counted organisation: no cutoff "
+              "of their own (they keep the person's); calibrate them on a night they are awake", file=sys.stderr)
     proposal = proposed_in_use(p.in_use, result, windows, args.regular, args.margin)
     print("in_use for the profile:", json.dumps(proposal, indent=1), sep="\n")
     if args.save:
         p.in_use = proposal
-        store.upsert(p)
+        try:
+            store.upsert(p)
+        except ValueError as e:
+            print(f"not saved: {e}", file=sys.stderr)
+            return 1
         print(f"saved to {store.path}; the next export recomputes {p.name}'s days", file=sys.stderr)
     return 0
 

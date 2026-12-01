@@ -115,7 +115,7 @@ _TWO_PART_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", 
                       "com.br", "co.nz", "co.za", "com.cn", "com.tr", "co.in", "co.kr"}
 _CNAME_TOKEN = re.compile(r"^(?:b['\"])?([A-Za-z0-9_.-]+?)\.?['\"]?$")
 
-ALGO_VERSION = "4"          # bump when the counting itself changes (not only the lists)
+ALGO_VERSION = "5"       # bump when the counting itself changes (not only the lists)
 
 
 def signature(exclude: Iterable[str] = ()) -> str:
@@ -238,6 +238,15 @@ def device_ips(df: pd.DataFrame, known: Iterable[str] = ()) -> pd.Series:
     return pd.Series(out, index=df.index, dtype=object)
 
 
+def device_names(df: pd.DataFrame, ip_to_name: dict[str, str] | None = None) -> pd.Series:
+    """The device of every packet by name (device_ips, then the name the profile gives the address):
+    addresses with the same name, such as a phone on WiFi and on the VPN, are one device."""
+    ips = device_ips(df, ip_to_name or ())
+    if not ip_to_name:
+        return ips
+    return ips.map(lambda ip: ip if ip is None else (ip_to_name.get(ip) or ip))
+
+
 def _exclusions(exclude: Iterable[str]) -> frozenset[str]:
     return frozenset(h for h in (normalise_host(x) for x in exclude) if h)
 
@@ -273,7 +282,11 @@ def slot_of(ts: pd.Series, day, bin_min: int, n_bins: int) -> np.ndarray:
 def slot_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int, exclude: Iterable[str] = (),
               known_ips: Iterable[str] = (), count_dns: bool | None = None,
               min_packets: int | None = None) -> pd.DataFrame | None:
-    """Distinct (device, slot, organisation) with the packets of each; None without hostnames."""
+    """Distinct (device, slot, organisation) with the packets of each; None without hostnames.
+
+    With `known_ips` as a dict (IP -> device name), devices are named, and addresses with the same
+    name count as one device: a phone switching from WiFi to the VPN within a slot reaches the
+    organisations of both addresses, not the larger of the two counts."""
     if "ResolvedHost" not in df_day.columns:
         return None
     cols = ["device", "slot", "org", "packets"]
@@ -289,7 +302,8 @@ def slot_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int, exclude: Ite
         return pd.DataFrame(columns=cols)
     df = df_day
     kept = df.loc[keep]
-    frame = pd.DataFrame({"device": device_ips(kept, known_ips).to_numpy(),
+    dev = device_names(kept, known_ips) if isinstance(known_ips, dict) else device_ips(kept, known_ips)
+    frame = pd.DataFrame({"device": dev.to_numpy(),
                           "slot": slot_of(kept["Timestamp"], day, bin_min, n_bins),
                           "org": org[keep].to_numpy()})
     out = frame.groupby(["device", "slot", "org"], sort=False).size().reset_index(name="packets")
@@ -329,7 +343,8 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
     hostless = traffic.loc[traffic["ResolvedHost"].isna()]
     host_dev: dict[str, list[int]] = {}
     if len(hostless):
-        frame = pd.DataFrame({"device": device_ips(hostless, ip_to_device).to_numpy(),
+        # by device name: the packets of a phone's WiFi and VPN addresses add up
+        frame = pd.DataFrame({"device": device_names(hostless, ip_to_device).to_numpy(),
                               "slot": slot_of(hostless["Timestamp"], day, bin_min, n_bins)})
         for dev, g in frame.groupby("device", sort=True):
             host_dev[str(dev)] = np.bincount(g["slot"].to_numpy(int), minlength=n_bins).astype(int).tolist()
@@ -337,20 +352,12 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
     def busiest(per: dict[str, list[int]]) -> list[int]:
         return np.max(np.array(list(per.values())), axis=0).astype(int).tolist() if per else [0] * n_bins
 
-    def named(per: dict[str, list[int]]) -> dict[str, list[int]]:
-        """By device name; addresses with the same name (a phone on WiFi and on the VPN) are one device."""
-        out: dict[str, list[int]] = {}
-        for ip, c in per.items():
-            name = ip_to_device.get(ip) or ip
-            out[name] = [max(a, b) for a, b in zip(out[name], c)] if name in out else c
-        return out
-
     return {"orgs": busiest(per_dev),
-            "orgs_devices": named(per_dev),
+            "orgs_devices": per_dev,
             "orgs_version": signature(exclude),
             "orgs_unknown_share": round(unknown, 3) if unknown is not None else None,
             "orgs_hostless": busiest(host_dev),
-            "orgs_hostless_devices": named(host_dev)}
+            "orgs_hostless_devices": host_dev}
 
 
 def per_slot(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,

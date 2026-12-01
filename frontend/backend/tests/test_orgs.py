@@ -360,3 +360,47 @@ def test_one_phone_with_two_addresses_and_no_broadcast_device():
     dhcp = pd.DataFrame([_row("02:06:00", "0.0.0.0", "255.255.255.255", "e.example.de")])
     assert orgs.device_ips(dhcp).tolist() == [None]
     assert orgs.activity_orgs(dhcp, DAY, 5, BINS, {})["orgs_devices"] == {}
+
+
+def test_a_phone_switching_networks_reaches_the_organisations_of_both_addresses():
+    """Review of PR 47 (01.12.): WiFi and VPN in one slot were merged by the larger count (4), not 8."""
+    wifi, vpn = "10.42.0.21", "10.42.2.21"
+    rows = [_row(f"08:0{i}:00", wifi, "1.1.1.9", h) for i, h in enumerate(["a.one.ch", "b.two.ch", "c.three.ch", "d.four.ch"])]
+    rows += [_row(f"08:0{i}:30", vpn, "1.1.1.9", h) for i, h in enumerate(["e.five.ch", "f.six.ch", "g.seven.ch", "a.one.ch"])]
+    out = orgs.activity_orgs(pd.DataFrame(rows), DAY, 5, BINS, {wifi: "karla_phone", vpn: "karla_phone"})
+    assert list(out["orgs_devices"]) == ["karla_phone"]
+    assert out["orgs_devices"]["karla_phone"][slot("08:00")] == 7 and out["orgs"][slot("08:00")] == 7
+    hostless = [_row("08:01:00", wifi, "1.1.1.9", None), _row("08:02:00", vpn, "1.1.1.9", None)]
+    out = orgs.activity_orgs(pd.DataFrame(rows + hostless), DAY, 5, BINS, {wifi: "karla_phone", vpn: "karla_phone"})
+    assert out["orgs_hostless_devices"]["karla_phone"][slot("08:00")] == 2
+
+
+def test_packet_bins_of_two_addresses_with_one_name_add_up():
+    """Review of PR 47 (01.12.): the second address used to replace the first one's bins."""
+    wifi, vpn = "10.42.0.21", "10.42.2.21"
+    df = pd.DataFrame([_row("08:00:00", wifi, "1.1.1.9", "a.one.ch")] * 30 + [_row("08:01:00", vpn, "1.1.1.9", "b.two.ch")] * 5)
+    bins = activity_bins(df, DAY, {wifi: "karla_phone", vpn: "karla_phone"})
+    assert list(bins["devices"]) == ["karla_phone"] and bins["devices"]["karla_phone"][slot("08:00")] == 35
+
+
+def test_renaming_a_device_recomputes_the_days(tmp_path):
+    """Review of PR 47 (01.12.): records kept the old device names, so a device cutoff by name never matched."""
+    s = make_run(tmp_path)
+    first = export_dataset(DS, s, labels={PHONE_IP: "phone"})
+    assert first["computed"] + first["imported"] > 0
+    again = export_dataset(DS, s, labels={PHONE_IP: "phone"})
+    assert again["computed"] + again["imported"] == 0                 # nothing changed: all cached
+    renamed = export_dataset(DS, s, labels={PHONE_IP: "karla_phone"})
+    assert renamed["cached"] == 0
+    rec = store.DayStore(s.cache_dir).load(DS, date(2026, 11, 8))
+    assert "karla_phone" in rec["activity"]["devices"] and "phone" not in rec["activity"]["devices"]
+
+
+def test_device_numbers_are_the_same_in_the_overview_and_the_day_view():
+    """Review of PR 47 (01.12.): an unlabelled device with its own cutoff got another number per view."""
+    profile = [{"ip": PHONE_IP, "label": "karla_phone"}]
+    cutoffs = {"karla_phone": 6, "10.42.0.60": 9}
+    overview = api.person_device_names(profile, (), cutoff_keys=cutoffs)
+    day_view = api.person_device_names(profile, ["karla_phone", "10.42.0.50", "10.42.0.60"], cutoff_keys=cutoffs)
+    assert overview["10.42.0.60"] == day_view["10.42.0.60"] == "Device 2"
+    assert day_view["10.42.0.50"] == "Device 3"

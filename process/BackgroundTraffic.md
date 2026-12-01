@@ -290,6 +290,21 @@ fixed on `portal-active-orgs-review`:
 | The person's own view leaked device names through the new counts | Renamed like the packet series ("Device 1") |
 | `--force` was described as needed | Not needed: merging changes `daily.py` and `orgs.py`, so the next export recomputes every record anyway (on the laptop all simulated days, on the HP within the hour) |
 
+**Second review (01.12., Karla):** the reworked count had four bugs, three of them for one phone
+with two addresses under one name (WiFi and VPN, as in Karla's profile since 01.12.). Fixed:
+
+| Finding | Fix |
+| --- | --- |
+| The calibration overwrote a two-address device's cutoff with the address that sorted last (a phone with background 5 got cutoff 2) | Devices are counted by name in the calibration: one count, one cutoff |
+| The packet bins of the second address replaced the first one's (`activity.devices`) | Bins are added up per name |
+| Renaming a device or adding an address did not recompute the records, so a device cutoff by name stopped matching | Every record carries `names_signature`; a changed name recomputes the days |
+| A device with only DNS lookups in the calibration window (asleep) got cutoff 2 | It gets no cutoff of its own (`quiet_devices`) and keeps the person's; a device whose traffic was only its learned pollers keeps cutoff 2 (its background is known) |
+| Two addresses of one device were merged by the larger count, not by their different organisations | Counted on (name, slot, organisation): a phone switching networks within a slot reaches the organisations of both (`ALGO_VERSION` 5, so old counts are outdated) |
+| `calibrate --save` stopped with a traceback when the profile check failed | Reported as "not saved: …" (exit code 1) |
+| An unlabelled device with its own cutoff could get another "Device N" in the overview than in the day view | Devices with their own cutoff are numbered right after the profile's devices in both views |
+
+Tests: backend 381 passed (pandas 2.3.3 and 3.1.2), frontend 115 passed, `tsc` clean.
+
 ## The four solutions
 
 ### 1. Score every rule against known use (`inuse_eval.py`)

@@ -116,3 +116,55 @@ def test_a_device_with_a_quiet_second_address_is_not_silent():
     names = {PHONE: "phone", "10.42.0.21": "phone", MAC: "laptop"}       # the phone's WiFi address sent nothing
     r = calibrate.calibrate([(START, _night())], 48, names)
     assert r["silent_devices"] == [] and r["device_cutoffs"]["phone"] == 6
+
+
+def _busy_wifi_and_one_vpn_packet():
+    """The phone on WiFi reaches 5 organisations in every slot; the same phone on the VPN sends one packet."""
+    rows = []
+    for s in range(48):
+        t = pd.Timestamp(START) + pd.Timedelta(minutes=5 * s + 1)
+        for i, h in enumerate(["a.galaxus.com", "b.example.org", "c.foo.net", "d.bar.io", "e.baz.ch"]):
+            rows.append({"Timestamp": t, "Source IP": "10.42.0.21", "Destination IP": f"8.8.4.{i}",
+                         "Source Port": 50000, "Destination Port": 443, "IsDNS": False, "ResolvedHost": h})
+    rows.append({"Timestamp": pd.Timestamp(START) + pd.Timedelta(minutes=3), "Source IP": PHONE,
+                 "Destination IP": "8.8.4.9", "Source Port": 50000, "Destination Port": 443, "IsDNS": False,
+                 "ResolvedHost": "x.qux.com"})
+    return pd.DataFrame(rows)
+
+
+def test_two_addresses_of_one_phone_get_one_cutoff_from_both():
+    """Review of PR 47 (01.12.): the address that sorted last used to overwrite the other's cutoff (2, not 6)."""
+    names = {"10.42.0.21": "karla_phone", PHONE: "karla_phone"}
+    r = calibrate.calibrate([(START, _busy_wifi_and_one_vpn_packet())], 48, names, regular=1.1)
+    # one device: the VPN packet's organisation joins the WiFi's five in the first slot (6, plus 1)
+    assert r["device_cutoffs"] == {"karla_phone": 7} and r["cutoff"] == 7
+    assert {t["device"] for t in r["top_slots"]} == {"karla_phone"}
+    assert calibrate.calibrate([(START, _busy_wifi_and_one_vpn_packet())], 48, names, regular=1.1,
+                               only=[PHONE])["device_cutoffs"] == {"karla_phone": 7}    # by IP, too
+
+
+def test_a_device_with_only_dns_lookups_keeps_the_persons_cutoff():
+    """A MacBook asleep all night only looks names up: its background is unknown, not 0 (cutoff 2)."""
+    df = _night()
+    dns = pd.DataFrame([{"Timestamp": pd.Timestamp(START) + pd.Timedelta(minutes=5 * s), "Source IP": "10.42.2.30",
+                         "Destination IP": "10.42.2.1", "Source Port": 50000, "Destination Port": 53,
+                         "IsDNS": True, "ResolvedHost": "swscan.apple.com"} for s in range(0, 48, 6)])
+    names = {PHONE: "phone", MAC: "laptop", "10.42.2.30": "macbook"}
+    r = calibrate.calibrate([(START, pd.concat([df, dns], ignore_index=True))], 48, names)
+    assert "macbook" not in r["device_cutoffs"] and r["quiet_devices"] == ["macbook"]
+    assert r["device_cutoffs"] == {"phone": 6, "laptop": 2}        # the laptop's poller is a known background
+    prop = calibrate.proposed_in_use({}, r, [(START, START.replace(hour=5))], 0.2, 1)
+    assert prop["calibration"]["quiet_devices"] == ["macbook"] and "macbook" not in prop["device_cutoffs"]
+
+
+def test_save_errors_are_reported_not_raised(tmp_path, monkeypatch, capsys):
+    s = make_run(tmp_path)
+    for k, v in {"CMN_DATA": s.data_dir, "CMN_PROCESSED": s.processed_dir, "CMN_RUN": s.run_dir,
+                 "CMN_CACHE": s.cache_dir, "CMN_HOME": s.home_dir, "CMN_DEVICES": s.devices_csv,
+                 "CMN_DAILY_TABLES": s.daily_tables}.items():
+        monkeypatch.setenv(k, str(v))
+    ProfileStore(s).upsert(Profile("tester", "Tester", DS, all_devices=True, devices=[Device(PHONE_IP, "phone")]))
+    monkeypatch.setattr(calibrate, "MIN_CUTOFF", 99)                 # above the validator's 50
+    assert calibrate.main(["tester", "--window", "2026-11-09 01:00", "2026-11-09 01:05", "--save"]) == 1
+    assert "not saved: in_use.cutoff" in capsys.readouterr().err
+    assert ProfileStore(s).get("tester").in_use is None

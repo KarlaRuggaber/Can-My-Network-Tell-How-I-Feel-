@@ -208,8 +208,12 @@ def activity_bins(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str],
     for col in ("Source IP", "Destination IP"):
         if col not in df_day.columns:
             return out
+    # per device name: addresses with the same name (a phone on WiFi and on the VPN) are one device
+    by_name: dict[str, list[str]] = {}
     for ip, dev in ip_to_device.items():
-        mask = (df_day["Source IP"] == ip) | (df_day["Destination IP"] == ip)
+        by_name.setdefault(dev, []).append(ip)
+    for dev, ips in by_name.items():
+        mask = df_day["Source IP"].isin(ips) | df_day["Destination IP"].isin(ips)
         if mask.any():
             out["devices"][dev] = np.bincount(b[mask], minlength=n_bins).astype(int).tolist()
     return out
