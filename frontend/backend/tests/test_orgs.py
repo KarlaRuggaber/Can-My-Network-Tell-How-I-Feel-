@@ -381,6 +381,10 @@ def test_packet_bins_of_two_addresses_with_one_name_add_up():
     df = pd.DataFrame([_row("08:00:00", wifi, "1.1.1.9", "a.one.ch")] * 30 + [_row("08:01:00", vpn, "1.1.1.9", "b.two.ch")] * 5)
     bins = activity_bins(df, DAY, {wifi: "karla_phone", vpn: "karla_phone"})
     assert list(bins["devices"]) == ["karla_phone"] and bins["devices"]["karla_phone"][slot("08:00")] == 35
+    # the part over the VPN (mobile data, away from home) is kept apart for the weekly-plan suggestions
+    assert list(bins["devices_vpn"]) == ["karla_phone"] and bins["devices_vpn"]["karla_phone"][slot("08:00")] == 5
+    home_only = activity_bins(df, DAY, {wifi: "laptop"})
+    assert "devices_vpn" not in home_only
 
 
 def test_renaming_a_device_recomputes_the_days(tmp_path):

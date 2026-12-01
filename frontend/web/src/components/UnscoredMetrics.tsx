@@ -5,6 +5,7 @@ import { fmtDay, fmtNum } from "../lib/format";
 import { axisName, BAND_LABELS, baselineMarkArea, mergeMarkAreas, usualBand } from "../lib/chart";
 import { C } from "../theme";
 import { Chart } from "./Chart";
+import { Collapsible } from "./Collapsible";
 import { Icon } from "./Icon";
 import { metricUnit } from "./MetricTrends";
 import { metricName, SITE_GROUP_OF, visitText } from "../lib/metrics";
@@ -87,6 +88,7 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
         </div>
       )}
 
+      <Collapsible label="charts of the other criteria" head={<span className="muted small">Daily values of {crits.join(", ")}</span>}>
       <div className="seg" role="tablist">
         {crits.map((c) => (
           <button key={c} role="tab" aria-selected={c === active} className={c === active ? "active" : ""} onClick={() => setTab(c)}>
@@ -108,6 +110,7 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
           {tl.days.some((d) => d.phase === "baseline") && <span className="key"><i style={{ display: "inline-block", width: 16, height: 10, background: C.baselineShade, borderRadius: 2, marginRight: 5, verticalAlign: -1 }} />{BAND_LABELS.baseline}</span>}
         </div>
       )}
+      </Collapsible>
     </section>
   );
 }

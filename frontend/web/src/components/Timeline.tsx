@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Day, Note, RiskFlag, Timeline as TL } from "../api";
 import { api } from "../api";
 import { fmtDay, fmtNum } from "../lib/format";
-import { flagIcon, fmtClock, fmtHours, typicalWording } from "../lib/observed";
+import { EMPTY_HOUR, flagIcon, fmtClock, fmtHours, hourColor, typicalWording } from "../lib/observed";
 import { C } from "../theme";
 import { appendText, Dictate } from "./Dictate";
 import { Icon } from "./Icon";
@@ -33,7 +33,8 @@ const WORDS: Record<string, [string, string]> = {
 
 export type Difference = { text: string; risk: boolean; reference?: boolean };
 
-/** Clear differences of a day: from the person's usual range, then (clinicians, parents) from the typical range. */
+/** Clear differences of a day: from the person's usual range, then (clinicians, parents) from the typical range.
+ * All of them show in red, higher or lower (rule 2); `risk` keeps the direction for the assistant and the tests. */
 export function differences(tl: TL, d: Day): Difference[] {
   const o = d.observed;
   if (!o) return [];
@@ -135,8 +136,7 @@ function ClinicianTimeline({ tl, notes, onNotes, selectedDay, onSelectDay, onOpe
             or the typical range. Notes add the context the network cannot see (holidays, exams, a move to outpatient care).</p>
           <StripKey />
           <p className="sub band-key">
-            <span><i className="tl-dot-key tl-dot-key-risk" /> clearly different, risk direction</span>
-            <span><i className="tl-dot-key tl-dot-key-diff" /> clearly different, other direction</span>
+            <span><i className="tl-dot-key tl-dot-key-diff" /> clearly different from the usual or typical range, higher or lower</span>
             <span><span className="pill pill-baseline">{labels.baseline.toLowerCase()}</span> baseline days (usual weeks)</span>
           </p>
         </div>
@@ -151,7 +151,7 @@ function ClinicianTimeline({ tl, notes, onNotes, selectedDay, onSelectDay, onOpe
           const flags = flagDays.get(d.date) ?? [];
           return (
             <li key={d.date} className={`tl-day ${d.date === selectedDay ? "tl-selected" : ""}`}>
-              <div className="tl-rail" aria-hidden="true"><span className={`tl-dot ${diff.some((x) => x.risk && !x.reference) ? "tl-dot-risk" : diff.length ? "tl-dot-diff" : ""}`} /></div>
+              <div className="tl-rail" aria-hidden="true"><span className={`tl-dot ${diff.length ? "tl-dot-diff" : ""}`} /></div>
               <div className="tl-body">
                 <div className="tl-head">
                   <button className="tl-date" onClick={() => onSelectDay(d.date)}>{d.weekday} {fmtDay(d.date)}</button>
@@ -177,9 +177,9 @@ function ClinicianTimeline({ tl, notes, onNotes, selectedDay, onSelectDay, onOpe
                     {diff.length > 0 && (
                       <div className="tl-diff">
                         {diff.map((x) => onAsk
-                          ? <button key={x.text} className={`pill pill-btn ${x.risk ? "pill-neutral" : "pill-outline"} ${x.reference ? "pill-ref" : ""}`} title="Explain with the assistant"
+                          ? <button key={x.text} className={`pill pill-btn pill-risk ${x.reference ? "pill-ref" : ""}`} title="Explain with the assistant"
                               onClick={() => onAsk(`Why does ${d.weekday} ${d.date} show "${x.text}"? Which value, compared with which range, and what could explain it?`, `timeline, day ${d.date}`)}>{x.text} <Icon name="explain" size={13} /></button>
-                          : <span key={x.text} className={`pill ${x.risk ? "pill-neutral" : "pill-outline"} ${x.reference ? "pill-ref" : ""}`}>{x.text}</span>)}
+                          : <span key={x.text} className={`pill pill-risk ${x.reference ? "pill-ref" : ""}`}>{x.text}</span>)}
                       </div>
                     )}
                   </>
@@ -213,8 +213,6 @@ function ClinicianTimeline({ tl, notes, onNotes, selectedDay, onSelectDay, onOpe
   );
 }
 
-const EMPTY_HOUR = "#f3f0ec";
-
 /** Legend of the 24-hour strip (rule 7: no unexplained tiles). */
 function StripKey() {
   return (
@@ -232,14 +230,13 @@ function StripKey() {
 /** 24 cells for the hours of the day, darker = more minutes in use (neutral scale); night hours (22–06) underlined. */
 export function HourStrip({ hourly, compact = false }: { hourly: number[] | null; compact?: boolean }) {
   if (!hourly) return null;
-  const n = C.intensity.length;
   // no use = an empty cell; 1–60 minutes on the neutral scale, lightest to darkest
   return (
     <div className={`hour-strip ${compact ? "hour-strip-compact" : ""}`} role="img"
       aria-label={`Minutes in use per hour: ${hourly.map((m, h) => `${h}h ${m}`).join(", ")}`}>
       {hourly.map((m, h) => (
         <span key={h} className={`hour ${h >= 22 || h < 6 ? "hour-night" : ""}`}
-          style={{ background: m <= 0 ? EMPTY_HOUR : C.intensity[Math.min(n - 1, Math.floor((m / 60) * n))] }}
+          style={{ background: hourColor(m, C.intensity) }}
           title={`${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00, ${m} min in use`} />
       ))}
       <span className="hour-scale muted small"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></span>

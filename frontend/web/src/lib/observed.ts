@@ -154,3 +154,20 @@ export function carePurpose(care: Care | undefined | null): "assessment" | "trea
 export function lastDays(days: Day[], n: number): Day[] {
   return days.slice(-n).reverse();
 }
+
+/** Clearly different (|z| >= deviation_z) from the usual range or, with typical, from the typical range,
+ * higher or lower. Clinicians and parents see these points in red (VISUAL.md rule 2). */
+export function clearlyDifferent(obs: Observed | undefined | null, d: Day, keys: string | string[], typical = true): boolean {
+  const z = obs?.params.deviation_z ?? 1.5;
+  const o = d.observed;
+  if (!o) return false;
+  const beyond = (v: number | null | undefined) => v !== null && v !== undefined && Math.abs(v) >= z;
+  return (Array.isArray(keys) ? keys : [keys]).some((k) =>
+    beyond(o.deviation?.[k]) || (typical && beyond(o.deviation_ref?.[k])));
+}
+
+/** Colour of one hour by minutes in use: empty = no use, then the neutral scale (24 h strip, day × hour grid). */
+export const EMPTY_HOUR = "#f3f0ec";
+export function hourColor(minutes: number, scale: readonly string[]): string {
+  return minutes <= 0 ? EMPTY_HOUR : scale[Math.min(scale.length - 1, Math.floor((minutes / 60) * scale.length))];
+}

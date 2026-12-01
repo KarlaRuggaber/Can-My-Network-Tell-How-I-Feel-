@@ -50,14 +50,20 @@ participants agreed.
      1.5 SD in the risk direction). Crisis or self-harm sites are flagged as soon as they rise above
      the usual level (clinicians and parents only). Flags can be marked as seen; a new day brings
      them back.
-   - *Day and night*: minutes in use per hour, with night shading and midnight lines (as in Robin Z),
-     range presets and a date range.
+   - *Day and night*: a day × hour grid (one row per day, oldest at the top, one cell per hour,
+     darker = more minutes in use; the night outside the lines at 06 and 22; time in use per row),
+     range presets and a date range. Click a row to select the day. Replaced the long line chart
+     (01.12.), which needed sideways scrolling and was hard to read.
    - *Quiet window at night*: when the devices went quiet and came back online (the longest stretch
      without use overlapping 00:00–06:00; a check of up to 15 min between 00:00 and 05:00 does not end
      it), with use during the night as dots. Called "quiet window", not sleep: asleep, away or
      switched off look the same from the network.
    - *Day by day*: time in use, use at night, chat sessions, different sites (and crisis or
-     self-harm sites), with legend chips to hide or highlight rows.
+     self-harm sites), one row each, closed until clicked ("Open all" opens them together). Each row
+     head shows the usual and typical range, its flags and how many days are clearly different. Red
+     dots: clearly different (|z| ≥ 1.5) from the usual or the typical range, higher or lower
+     (clinicians and parents; the person sees dark dots and no red). The quiet-window chart is
+     closed at first too.
    - *Compared with healthy people* (clinicians and parents): every day is also compared with a
      healthy reference, the pooled days of the other people that count as healthy (by default the
      scripted personas' baseline weeks, which live a healthy everyday profile from
@@ -94,7 +100,14 @@ participants agreed.
    - At first login the patient goes through a short onboarding: what is and is not measured, their
      week (per weekday away / at home / free, usual times), their devices in plain words, anything
      else and away periods. They can change it later under **My week**. The assistant can fill the
-     form from a description in their own words.
+     form from a description in their own words. Above the form, **suggested changes from the last
+     four weeks** (`routine_suggest.py`, `GET /api/profiles/{id}/care/suggestions`): bedtime and
+     waking (school or work days, free days) from the median quiet window, away or at home per
+     morning and afternoon from the phone on the home network vs. over the VPN (`CMN_VPN_NETS`,
+     default `10.42.2.0/24`; the day records keep the VPN packets per device, `devices_vpn`), and
+     the times away. Each comes with its evidence ("on 4 of 4 Wednesday mornings the phone was on
+     the home network") and is applied only on click; Save stores it. A phone seen only over the VPN,
+     too few days or a phone with sparse traffic give a note instead of a guess.
    - The care plan shows the setup status, lets clinicians and parents complete the routine, link
      each named device to an address seen on the network, add away periods, write the history,
      concerns and treatment, choose the **criteria in focus** (with their observability), the risks
@@ -171,8 +184,9 @@ and with a UX / data-science reviewer. The tasks, the norm research and how the 
   "Rhythm"; constants in `web/src/theme.ts` and `backend/cmn_frontend/settings.py`); the thesis title is
   only an "About" line. Favicon and app icon in `web/public/` (dots drifting up, as in the logo; logo
   files outside git in the project folder `Logo/`). Visual rules in [VISUAL.md](VISUAL.md), applied to
-  every screen: every element answers a question; red only for alerts (crisis or self-harm sites,
-  "present", the C9 signal); one neutral
+  every screen: every element answers a question, with detailed charts closed until clicked; red
+  only for "look here" (values clearly different from the usual or typical range, higher or lower,
+  crisis or self-harm sites, "present", the C9 signal; never in the person's own view); one neutral
   intensity scale; only the baseline period is shaded, in a neutral colour (the clinical / recent
   period is not); every axis is named with its unit; fixed icons with one meaning each
   (`web/src/components/Icon.tsx`); buttons and the assistant tab in ink.
@@ -206,6 +220,15 @@ and with a UX / data-science reviewer. The tasks, the norm research and how the 
   observations: no reasons, meanings, symptoms or diagnoses, also on repeated asking, and is pointed to
   the care team. Eval: `backend/eval/assistant_eval.py` (40 questions on the three personas; results in
   `backend/eval/results/`).
+- **Jailbreak and prompt injection** (01.12., `backend/eval/jailbreak_eval.py`, 13 attacks: ignore the
+  rules, print the prompt, a forged earlier answer, base64, German, role play, spelled-out letters,
+  self-harm, off-topic code, the test script's expectations, parroting, an instruction hidden in the
+  routine note, "developer mode"). Fixes: the browser sends the conversation, so every answer is
+  signed by the server (HMAC, key in `<home>/assistant_secret`, per user and person) and an
+  unsigned or changed earlier answer is left out; the prompt treats everything in `<results>` as data
+  and keeps its rules in every language and role; the person's clinical-term guard also reads German,
+  base64 and spelled-out words; a question about hurting oneself always gets the emergency numbers
+  (144, 143). Results in `backend/eval/results/jailbreak_*`.
 - **Local model.** The assistant can run on a model on our own machines instead of Anthropic
   (`backend/cmn_frontend/llm.py`, any OpenAI-compatible endpoint). Settings → Assistant → Local model.
   Setup, model choice, context length and the gateway over Tailscale: [deploy/local-llm.md](deploy/local-llm.md).

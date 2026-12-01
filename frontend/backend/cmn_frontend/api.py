@@ -9,6 +9,7 @@ choose between their profiles and edit them (name, source, devices, baseline per
 
 from __future__ import annotations
 
+import hmac
 import math
 import os
 import statistics
@@ -22,7 +23,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, setup_assist, speech as speech_mod
+from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, routine_suggest, setup_assist, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -420,6 +421,7 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
 class ChatMessage(BaseModel):
     role: str
     content: str
+    sig: str | None = None          # assistant turns: the signature this server sent with the answer
 
 
 class NoteBody(BaseModel):
@@ -500,6 +502,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
     notes = NoteStore(settings.home_dir)
     carestore = care_mod.CareStore(settings.home_dir)
     speech = speech_mod.Speech(transport=speech_transport)
+    keys: dict[str, bytes] = {}
+
+    def answer_key() -> bytes:     # created on the first answer, not at import (tests, tools)
+        if "k" not in keys:
+            keys["k"] = assistant.secret_key(settings.home_dir)
+        return keys["k"]
 
     def config() -> fasl.FaslConfig:
         return fasl.load_config(settings.fasl_config)  # re-read: edits apply without restart
@@ -632,6 +640,18 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         except ValueError as e:
             raise HTTPException(422, str(e))
         return _care_out(user, pid)
+
+    @app.get("/api/profiles/{pid}/care/suggestions")
+    def routine_suggestions(pid: str, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        """Suggested changes to the weekly plan from the last four weeks of the person's days
+        (routine_suggest.py). Nothing is changed here: the form applies a suggestion, Save stores it."""
+        p = profile_for(user, pid)
+        c = carestore.get(pid)
+        tl = build_timeline(p, settings, config())
+        activity = {d.isoformat(): rec.get("activity") or {} for d, rec in DayStore(settings.cache_dir).days(p.cache_name)}
+        days = [{**d, "activity": activity.get(d["date"], {})} for d in tl["days"]]
+        return routine_suggest.suggest(days, c.get("routine"), c.get("away_periods") or [],
+                                       [{"ip": d.ip, "label": d.label} for d in p.devices])
 
     @app.put("/api/profiles/{pid}/care/clinical")
     def put_clinical(pid: str, body: ClinicalBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
@@ -827,16 +847,23 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if not st["enabled"]:
             raise HTTPException(503, "The assistant is turned off (Settings → Assistant).")
         ctx, person, labels = _assistant_context(pid, user, body.focus)
-        try:
-            msgs = assistant.clean_messages([m.model_dump() for m in body.messages], body.focus)
+        scope = f"{user.username}|{pid}"
+        try:     # only answers this server signed count as earlier answers (no forged history)
+            msgs = assistant.clean_messages(
+                [m.model_dump() for m in body.messages], body.focus,
+                verify=lambda text, sig: bool(sig) and hmac.compare_digest(
+                    sig, assistant.answer_signature(answer_key(), scope, text)))
         except ValueError as e:
             raise HTTPException(422, str(e))
         chunks = assistant.stream_answer(st, assistant.system_blocks(ctx, person), msgs,
                                          client=llm_client)
         # The hidden <based_on> block never reaches the text; one record follows it (sources.py).
-        # Safety net: no clinical terms reach the person, whatever the model writes (visible text only).
-        chunks = based_on.answer_stream(chunks, ctx, person, body.focus, labels,
-                                       guard=assistant.guard_person if person else None)
+        # Safety net: no clinical terms reach the person, whatever the model writes (visible text only),
+        # and the emergency numbers when the person asks about hurting themself.
+        question = body.messages[-1].content if body.messages else ""
+        guard = (lambda c: assistant.with_crisis_help(assistant.guard_person(c), question)) if person else None
+        chunks = based_on.answer_stream(chunks, ctx, person, body.focus, labels, guard=guard,
+                                       sign=lambda text: assistant.answer_signature(answer_key(), scope, text))
         return StreamingResponse(chunks, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 

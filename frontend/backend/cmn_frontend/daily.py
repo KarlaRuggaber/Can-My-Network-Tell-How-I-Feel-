@@ -29,6 +29,20 @@ from . import orgs
 # Columns the metric code reads; the rest of a partition (e.g. Capture File) is not loaded.
 _ACTIVITY_BIN_MIN = 5
 
+# Addresses the gateway gives devices on mobile data (WireGuard VPN). A device seen there is away
+# from home; the same device on the home network is at home (routine_suggest.py). CMN_VPN_NETS:
+# comma-separated networks.
+VPN_NETS = tuple(ipaddress.ip_network(n.strip(), strict=False)
+                 for n in os.environ.get("CMN_VPN_NETS", "10.42.2.0/24").split(",") if n.strip())
+
+
+def in_vpn(ip: str) -> bool:
+    try:
+        a = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return False
+    return any(a in n for n in VPN_NETS if n.version == a.version)
+
 
 @dataclass
 class MetricCode:
@@ -260,8 +274,9 @@ def compute_metric_row(df_day: pd.DataFrame, day: date, history: pd.DataFrame,
 
 def activity_bins(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str],
                   options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
-    """Packets per 5-minute bin over the day, total and per simulated device (by local IP), and the
-    different organisations per bin, for the busiest device ("orgs") and per named device
+    """Packets per 5-minute bin over the day, total and per simulated device (by local IP), the
+    part of them over the VPN ("devices_vpn", only devices with a VPN address: away from home), and
+    the different organisations per bin, for the busiest device ("orgs") and per named device
     ("orgs_devices"), see orgs.activity_orgs (left out when the data has no hostnames)."""
     n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
     out: dict[str, Any] = {"bin_minutes": _ACTIVITY_BIN_MIN, "total": [0] * n_bins, "devices": {}}
@@ -284,6 +299,11 @@ def activity_bins(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str],
         mask = df_day["Source IP"].isin(ips) | df_day["Destination IP"].isin(ips)
         if mask.any():
             out["devices"][dev] = np.bincount(b[mask], minlength=n_bins).astype(int).tolist()
+            vpn = [ip for ip in ips if in_vpn(ip)]
+            if vpn:
+                out.setdefault("devices_vpn", {})[dev] = np.bincount(
+                    b[mask & (df_day["Source IP"].isin(vpn) | df_day["Destination IP"].isin(vpn))],
+                    minlength=n_bins).astype(int).tolist()
     return out
 
 
