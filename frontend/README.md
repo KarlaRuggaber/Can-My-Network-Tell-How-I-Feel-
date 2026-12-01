@@ -71,7 +71,9 @@ participants agreed.
    different organisations each device exchanged traffic with per 5 minutes, without mail/calendar
    sync, Apple/iCloud, CDNs and DNS lookups (`orgs.py`, `process/BackgroundTraffic.md`). It is set
    per person in `profiles.json` (`in_use`: `rule`, `cutoff`, `device_cutoffs` per device, own
-   `exclude` hosts, `hostless` for calls and games, `criteria_filter`), usually by a calibration night
+   `exclude` hosts, `hostless` for calls and games, `criteria_filter`, `timing_from_use`: with the
+   organisation rule and a cutoff, the criteria's sleep and timing features come from the in-use
+   slots, see `daily.TIMING_FEATURES`; on unless set to false), usually by a calibration night
    (`python -m cmn_frontend.calibrate <profile> --night YYYY-MM-DD [--device NAME] --save`); a
    real person's profile should list all their devices' addresses (a phone on WiFi and on the VPN
    under one name), so each device is counted on its own; `CMN_ACTIVE_ORGS` is the default for
