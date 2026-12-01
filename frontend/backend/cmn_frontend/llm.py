@@ -216,8 +216,18 @@ def stream_text(cfg: dict[str, Any], system: str | list[dict[str, Any]], message
 
 
 def complete_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, Any],
-                  client: Any = None, fallback_client: Any = None) -> dict[str, Any]:
-    """One answer that follows ``schema`` (raises LLMError with a short reason)."""
+                  client: Any = None, fallback_client: Any = None, exact_model: bool = False,
+                  meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One answer that follows ``schema`` (raises LLMError with a short reason).
+
+    ``exact_model``: only the configured model answers. No other Claude model, and a local model never
+    falls back to Claude (so nothing leaves the machine, and a stored answer's model is the true one).
+    ``meta`` (a dict) receives the model that answered and the tokens used."""
+    if exact_model:
+        cfg = {k: v for k, v in cfg.items() if k != "fallback"}
+        if cfg.get("provider", DEFAULT_PROVIDER) == "local":
+            return _local_json(cfg, system, user, schema, client, meta)
+        return _claude_json(cfg, system, user, schema, client, exact_model=True, meta=meta)
     if cfg.get("provider", DEFAULT_PROVIDER) == "local":
         try:
             return _local_json(cfg, system, user, schema, client)
@@ -266,7 +276,8 @@ def stream_claude(client: Any, model: str, system: str | list[dict[str, Any]],
 
 
 def _claude_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, Any],
-                 client: Any = None) -> dict[str, Any]:
+                 client: Any = None, exact_model: bool = False,
+                 meta: dict[str, Any] | None = None) -> dict[str, Any]:
     import anthropic
     if client is None:
         client = _anthropic_client(cfg)
@@ -275,7 +286,7 @@ def _claude_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, 
             model=cfg["model"], max_tokens=8000, system=system,
             messages=[{"role": "user", "content": user}],
             output_config={"format": {"type": "json_schema", "schema": schema}, "effort": "low"},
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            **({} if exact_model else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}),
         )
     except anthropic.AuthenticationError:
         raise LLMError("no valid Anthropic credentials (Settings → Assistant)")
@@ -285,6 +296,11 @@ def _claude_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, 
         raise LLMError(f"the assistant failed ({e.status_code})")
     except anthropic.APIConnectionError:
         raise LLMError("could not reach the Anthropic API")
+    if meta is not None:
+        u = getattr(msg, "usage", None)
+        meta.update(model=getattr(msg, "model", None) or cfg["model"],
+                    input_tokens=getattr(u, "input_tokens", 0) or 0,
+                    output_tokens=getattr(u, "output_tokens", 0) or 0)
     if msg.stop_reason == "refusal":
         raise LLMError("the assistant could not answer this")
     if msg.stop_reason == "max_tokens":
@@ -367,7 +383,7 @@ def _local_stream(cfg: dict[str, Any], system: str, messages: list[dict[str, Any
 
 
 def _local_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, Any],
-                client: Any = None) -> dict[str, Any]:
+                client: Any = None, meta: dict[str, Any] | None = None) -> dict[str, Any]:
     import httpx
     http = _local_client(cfg, client)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -384,7 +400,12 @@ def _local_json(cfg: dict[str, Any], system: str, user: str, schema: dict[str, A
             r = http.post(_local_url(cfg), json={**base, "messages": messages,
                                                   "response_format": {"type": "json_object"}})
         r.raise_for_status()
-        choice = (r.json().get("choices") or [{}])[0]
+        data = r.json()
+        choice = (data.get("choices") or [{}])[0]
+        if meta is not None:
+            u = data.get("usage") or {}
+            meta.update(model=data.get("model") or cfg["model"], input_tokens=u.get("prompt_tokens") or 0,
+                        output_tokens=u.get("completion_tokens") or 0)
     except httpx.HTTPError as e:
         if cfg.get("fallback") and _unreachable(e):
             raise LocalUnreachable(_local_error(e, cfg))

@@ -7,8 +7,9 @@ IP addresses, full hostnames or the network's device labels, and it must not dia
 professionals (clinicians and researchers, auth.User.professional; never parents or the person) it
 also gets the services, i.e. the organisations (registered domains such as instagram.com) the
 person's devices reached: per hour for the last days, and per 5-minute slot for the day on screen
-(services_context), so it can tell use from apps refreshing in the background. This holds for every
-model choice (Claude or a local model). From the care plan
+(services_context), so it can tell use from apps refreshing in the background, and the sites of each
+day by kind (sites_context; cleaned hostnames, sites.py). This holds for every model choice (Claude or
+a local model). From the care plan
 it gets the routine the person stated, including the names they gave their devices ("iPhone",
 "school laptop"; never the addresses linked to them), and their away periods; clinicians and parents
 also give it the clinical setup (purpose, history, concerns, treatment, focus, normal ranges) and
@@ -43,7 +44,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import fasl, llm
+from . import fasl, llm, sites
 from .llm import DEFAULT_PROVIDER, PROVIDERS
 from .settings import PRODUCT_NAME, PRODUCT_SUBTITLE
 MAX_TURNS = 20
@@ -373,6 +374,16 @@ SYSTEM_SERVICES = """- <results> "services" lists the services (organisations su
   only Instagram and Snapchat refreshed, not counted as use"). Name them as written there.
 """
 
+# Only when "services" has the sites by category (site_classifier.py).
+SYSTEM_SITES = """- "services" > "sites" lists, per day, the websites the devices reached by kind (social, streaming, help, ...)
+  with visits and minutes while a device was in use (help and "may concern" sites: at any time). Minutes are the
+  minutes with traffic to a site during use, not the time spent on it: several sites share the same minutes. Only hostnames are known, never pages: say which site, not what was read there.
+  "help" means support or information on mental health was looked up. That can be for oneself, someone else, work
+  or study: never call it a sign of harm, risk or a symptom. "may concern mental health" is said of a site of a usual
+  kind that offers such help among other things (for example booking any doctor): say that it may, never that it does.
+  Sites in no kind are only counted ("not_known").
+"""
+
 
 def _clock(m: Any) -> str | None:
     """Minutes from midnight (negative = the evening before) as HH:MM."""
@@ -567,6 +578,33 @@ def services_context(records: list[tuple[Any, dict[str, Any]]], focus: str | Non
     }
 
 
+SITES_PER_KIND = 5
+
+
+def sites_context(records: list[tuple[Any, dict[str, Any]]], cats: sites.Categories) -> dict[str, Any] | None:
+    """Sites by category for the last SERVICES_DAYS days (professionals only), from all sites of a day
+    (activity.sites): the busiest per kind, every help site with its times, and how many are not known.
+    None when the day records have no sites, or nothing is known about any of them."""
+    out: dict[str, Any] = {}
+    with_sites = [(d, (rec.get("activity") or {}).get("sites")) for d, rec in records]
+    for d, day in [(d, x) for d, x in with_sites if x is not None][-SERVICES_DAYS:]:
+        kinds: dict[str, Any] = {}
+        for kind, found in sites.by_category(day, cats).items():
+            if kind == sites.UNKNOWN:
+                kinds["not_known"] = len(found)
+            elif kind == "help":
+                kinds[kind] = "; ".join(f"{h} {v['visits']} visits at {', '.join(v['starts'])}, {v['minutes']} min"
+                                        for h, v in found)
+            else:          # the busiest, and every flagged one however few visits it has
+                shown = found[:SITES_PER_KIND] + [x for x in found[SITES_PER_KIND:] if x[1]["may_concern"]]
+                kinds[kind] = "; ".join(f"{h} {v['visits']} visits, {v['minutes']} min"
+                                        + (f" (also {v['also']})" if v["also"] else "")
+                                        + (" (may concern mental health)" if v["may_concern"] else "") for h, v in shown)
+        if set(kinds) - {"not_known"}:
+            out[d.isoformat()] = kinds
+    return out or None
+
+
 def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                   metric_labels: dict[str, str]) -> dict[str, Any]:
     """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels;
@@ -666,9 +704,9 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
         ctx["unscored_criteria"] = {
             "note": ("metrics of criteria the configuration does not score (no weights): raw daily values, "
                      "non-zero ones only; not part of any likelihood or the gate. For C9 (suicidality) the "
-                     "portal flags a day when a metric is above its baseline mean + 2 SD, except "
-                     "'Self-harm forum visits': without URLs in the gateway data it counts all reddit.com "
-                     "packets, so it says nothing about self-harm sites and is never a C9 signal."),
+                     "portal flags a day when a metric is above its baseline mean + 2 SD. Self-harm forums "
+                     "cannot be measured (only hostnames are known, never pages), so there are no values: that "
+                     "says neither that they were visited nor that they were not."),
             "criteria": [f"{c} {fasl.CRIT_NAMES[c]}" for c in unscored],
             "baseline_mean_sd": {metric_labels.get(k, k): {"mean": _n(v["mean"]), "sd": _n(v["sd"])}
                                  for k, v in tl.get("baseline_stats", {}).items() if k[:2] in unscored and k[2] == "_"},
@@ -690,7 +728,8 @@ def system_blocks(ctx: dict[str, Any], person_view: bool) -> list[dict[str, Any]
     data = json.dumps(ctx, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     return [
         {"type": "text", "text": SYSTEM_COMMON + (SYSTEM_PERSON if person_view else SYSTEM_CLINICIAN)
-         + (SYSTEM_SERVICES if ctx.get("services") and not person_view else "")},
+         + (SYSTEM_SERVICES if ctx.get("services") and not person_view else "")
+         + (SYSTEM_SITES if (ctx.get("services") or {}).get("sites") and not person_view else "")},
         {"type": "text", "text": f"<results>\n{data}\n</results>", "cache_control": {"type": "ephemeral"}},
     ]
 

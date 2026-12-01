@@ -9,6 +9,7 @@ choose between their profiles and edit them (name, source, devices, baseline per
 
 from __future__ import annotations
 
+import importlib
 import math
 import os
 import statistics
@@ -22,7 +23,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, setup_assist, speech as speech_mod
+from . import assistant, auth, care as care_mod, daily, fasl, llm, norms, observability, observed, orgs, setup_assist, sites, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -160,7 +161,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
             "last_packet": rec.get("last_packet"),
             "computed_at": rec.get("computed_at"),
             "ground_truth": day_summary(blocks_on_day(blocks, day)) if has_plan else None,
-            "metrics": {k: v for k, v in rec["metrics"].items() if k != "Date"},
+            "metrics": observed.measurable({k: v for k, v in rec["metrics"].items() if k != "Date"}),
             "hourly": _hourly(rec.get("activity")),
             "L": sc["L"],
             "parts": sc["parts"],
@@ -236,7 +237,7 @@ def _reference_values(p: Profile, settings: Settings) -> tuple[dict[str, list[fl
     records = list(DayStore(settings.cache_dir).days(p.cache_name))
     phase_of, _ = _periods(p, [d for d, _ in records], phase_by_day(load_plan(settings.run_dir, p.source)))
     days = [{"date": day.isoformat(), "phase": phase_of.get(day, "unknown"), "complete": i + 1 < len(records),
-             "packets_kept": rec.get("packets_kept"), "metrics": rec.get("metrics", {})}
+             "packets_kept": rec.get("packets_kept"), "metrics": observed.measurable(rec.get("metrics", {}))}
             for i, (day, rec) in enumerate(records)]
     care = care_mod.CareStore(settings.home_dir).get(p.id)
     day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
@@ -359,6 +360,33 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
         out = attention_summary(tl["observed"]["flags"], seen)
     _ATTENTION_CACHE[p.id] = (key, out)
     return out
+
+
+# Day record fields that name sites or services (orgs.top_per_slot, sites.day_sites): never in the day
+# view of any login; professionals get them through the assistant only.
+SITE_FIELDS = frozenset({"orgs_top", "sites"})
+
+
+def site_categories(settings: Settings) -> sites.Categories:
+    """What is known about hostnames: the thesis lists and the stored answers (read on every request,
+    so new answers show without a restart)."""
+    daily.load_metric_code(settings.app_dir)
+    return sites.Categories.load(settings.home_dir, importlib.import_module("metrics.common"))
+
+
+def add_help_visits(days: list[dict[str, Any]], records: Any, cats: sites.Categories) -> None:
+    """Add visits to help sites that are on no fixed list to the mental-health visits of each day. Only
+    shown: the flags and scores are computed before and do not read them."""
+    extra = {d.isoformat(): sites.help_visits((rec.get("activity") or {}).get("sites"), cats) for d, rec in records}
+    for day in days:
+        more, obs = extra.get(day["date"]), day.get("observed")
+        if not more or not obs:
+            continue
+        visits = dict(obs.get("site_visits") or {})
+        old = visits.get("mental_health") or {"visits": 0, "starts": [], "minutes": 0}
+        visits["mental_health"] = {"visits": old["visits"] + more["visits"], "minutes": old["minutes"] + more["minutes"],
+                                   "starts": sorted({*old["starts"], *more["starts"]})}
+        day["observed"] = {**obs, "site_visits": visits}
 
 
 def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
@@ -602,6 +630,9 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
                             can_see=user.can_see)
         if user.role == "single":
             return for_person(tl)
+        if user.professional:
+            p = profile_for(user, pid)
+            add_help_visits(tl["days"], DayStore(settings.cache_dir).days(p.cache_name), site_categories(settings))
         return {**tl, "notes": notes.notes(pid), "seen": notes.seen(pid)}
 
     # ---- onboarding and care plan ----
@@ -720,8 +751,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             raise HTTPException(404, f"no data for {pid} on {day}")
         blocks = [] if user.role == "single" else blocks_on_day(load_plan(settings.run_dir, p.source), d)
         activity = rec.get("activity")
-        if activity:        # the services are for professionals, through the assistant only (services_context)
-            activity = {k: v for k, v in activity.items() if k != "orgs_top"}
+        if activity:        # which sites and services: only for professionals, through the assistant
+            activity = {k: v for k, v in activity.items() if k not in SITE_FIELDS}
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
@@ -809,7 +840,11 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         labels, _ = _metric_labels(str(settings.app_dir))
         ctx = assistant.build_context(tl, config(), person, labels)
         if not person and user.professional:
-            services = assistant.services_context(list(DayStore(settings.cache_dir).days(p.cache_name)), focus)
+            records = list(DayStore(settings.cache_dir).days(p.cache_name))
+            services = assistant.services_context(records, focus) or {}
+            by_kind = assistant.sites_context(records, site_categories(settings))
+            if by_kind:
+                services["sites"] = by_kind
             if services:
                 ctx["services"] = services
         return ctx, person, labels

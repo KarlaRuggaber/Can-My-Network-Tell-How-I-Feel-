@@ -40,7 +40,7 @@ OBSERVABILITY: dict[str, dict[str, Any]] = {
            "cannot": "thoughts or intent; search terms and page content (no URLs in the gateway data)",
            "caveats": ["Comes in single episodes: shown as a flag on the day, not through the several-days rule.",
                        "DNS-over-HTTPS or iCloud Private Relay hide the hostnames.",
-                       "'Self-harm forum visits' counts all reddit.com packets without URLs and is not used."]},
+                       "Self-harm forums cannot be measured: only hostnames are known, never pages."]},
 }
 
 # Which criteria each observed risk speaks to (for choosing a patient's focus by criterion).
