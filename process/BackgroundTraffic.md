@@ -1,6 +1,6 @@
 # Background traffic on real devices: "in use" around the clock
 
-Status 01.12.2026, 17:05: PR 47 is merged and deployed on the HP. The organisation rule is **on for
+Status 01.12.2026, 17:20: PR 47 is merged and deployed on the HP. The organisation rule is **on for
 Thierry** (cutoff 10) and **on for Karla** (phone 6, MacBook 7), both checked against their Screen
 Time (see "Thierry: Screen Time and switching on" and "Karla: Screen Time and switching on"); everybody
 else still has the packet rule. Still missing: the controlled app test; see "Steps on the HP" at the
@@ -524,13 +524,20 @@ python -m cmn_frontend.calibrate karla --window "2026-11-29 00:00" "2026-11-29 0
 ```
 
 `in_use.calibration` holds only the last of the two reports (the phone's); the MacBook's window is
-documented here. Computed with the portal's counting code for these settings, before the hourly export:
+documented here. The hourly export of 17:10 recomputed all her days without errors (finished 17:16). Read
+afterwards with the portal's own code, all data read-only: the rule is active (reason `ok`), and all four
+days carry the current settings. The quiet windows and the pages themselves were not checked:
 
 | Day | Before (packets) | Now (organisations) | Use 00–06 before / now | Screen Time phone / MacBook | In use per hour (00 … 23) |
 | --- | --- | --- | --- | --- | --- |
-| 29.11. | 23.2 h | 3.9 h | 355 / 10 min | 2 h 2 min / 1 h 39 min | `.....2...3..2+72257.411.` |
+| 28.11. (from 18:10) | 2.1 h | 0.3 h | 0 / 0 min | – | `..................3....1` |
+| 29.11. | 23.2 h | 4.0 h | 355 / 10 min | 2 h 2 min / 1 h 39 min | `.....2...3..2#72257.411.` |
 | 30.11. | 23.0 h | 5.3 h | 340 / 0 min | 3 h 5 min / 7 h 48 min | `......14#+.21587.2..282.` |
-| 01.12. (to 16:45) | 16.2 h | 5.6 h | 345 / 0 min | 4 h 22 min (to 16:34) / 5 h 49 min (to 16:08) | `......126####5122.......` |
+| 01.12. (to about 17:10; packets to 16:45) | 16.2 h | 5.6 h | 345 / 0 min | 4 h 22 min (to 16:34) / 5 h 49 min (to 16:08) | `......126####5122.......` |
+
+One slot of 29.11. comes from an unnamed device, 10.42.0.138, seen in one 5-minute file at 13:00. The
+MacBook's fixed address 10.42.0.22 starts in the same file, so it is most likely the MacBook on a
+temporary address (not confirmed); without it the day has 3.9 h.
 
 The 10 minutes on 29.11. are the known use at 05:26. The phone and MacBook overlap, so their Screen
 Times do not add up to the person's time in use. Much of the MacBook's use is missing on the portal
@@ -579,8 +586,8 @@ tests inside the image. Still to do:
    person's `in_use` if step 2 or 3 shows it helps without false alarms at night.
 5. **Criteria:** done; the filter stays off (see above).
 6. **Switch on:** merged and deployed on 01.12. (the previous image is kept as
-   `cmn-portal-v3:pre-pr47`); on for Thierry and for Karla (saved 17:04, applied by the next hourly
-   export). `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own
+   `cmn-portal-v3:pre-pr47`); on for Thierry and for Karla (saved 17:04, applied by the export
+   of 17:10). `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own
    setting.
 
 **Switching off** for a person: set their `in_use` to `{"rule": "packets"}` (or restore the profile
