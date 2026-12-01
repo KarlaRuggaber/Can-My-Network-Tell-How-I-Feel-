@@ -1,11 +1,12 @@
 # Background traffic on real devices: "in use" around the clock
 
-Status 01.12.2026, 17:00: PR 47 is merged and deployed on the HP. The organisation rule is **on for
-Thierry** (cutoff 10, chosen with his Screen Time, see "Thierry: Screen Time and switching on");
-everybody else, Karla included, still has the packet rule. In review (not deployed): the criteria's
-timing features from the in-use slots ("The criteria's timing features from the in-use slots").
-Still missing: Karla's Screen Time (then her switch-on with phone 6, MacBook 8) and the controlled
-app test; see "Steps on the HP" at the end.
+Status 01.12.2026, 18:00: PR 47, 48 and 50 are merged and deployed on the HP. The organisation rule
+is **on for Thierry** (cutoff 10, chosen with his Screen Time, see "Thierry: Screen Time and
+switching on") and **for Karla** (her own calibration of three nights, written to her profile at
+17:04: phone 6, MacBook 7, 43 learned hosts); the simulated people keep the packet rule. For both,
+the criteria's timing features come from the in-use slots ("The criteria's timing features from the
+in-use slots"). Still missing: Karla's Screen Time, to check her cutoffs, and the controlled app
+test; see "Steps on the HP" at the end.
 
 ## Problem
 
@@ -506,6 +507,21 @@ The criterion scores move less, since three days are hardly a baseline yet: C1 o
 almost 01:00). On 30.11. the iOS refresh at 05:00 ends the night in both layers: first activity
 05:02 instead of about 07:00.
 
+Karla's days with her own calibration (in the portal since 18:00):
+
+| Day | In use | Use 00–06 | Quiet window | Longest inactivity (criteria) |
+| --- | --- | --- | --- | --- |
+| 29.11. | 4.0 h | 10 min (her known use at 05:26) | 23:10–05:30 | 4.1 h |
+| 30.11. | 5.3 h | 0 min | 22:25–06:30 | 2.6 h |
+| 01.12. | 5.6 h | 0 min | 22:35–06:35 | 1.7 h |
+
+The longest inactivity looks short although her nights were quiet: the thesis measures it as the
+longest gap *between two packets of the same calendar day*. When nothing is in use after midnight,
+the night starts at 00:00 without a packet before it, and the gap until her first use is not
+counted. The scripted people have the same property (median 7–8 h only because they often have
+night blocks after midnight), so the criteria of real and simulated people are computed the same
+way; a measure across midnight would change the thesis definition for everyone.
+
 ## Limitations
 
 - **Single-service use stays the main weakness.** Even with `hostless`, messaging, studying and short
@@ -545,9 +561,9 @@ tests inside the image. Still to do:
    (needs `CMN_HOME` writable). `hostless` stays off: for Thierry it only added false alarms.
 5. **Criteria:** the filter stays off; the timing features come from the in-use slots for everybody
    with the organisation rule once that change is merged and deployed (Thierry first).
-6. **Switch on:** merged and deployed on 01.12. (the previous image is kept as
-   `cmn-portal-v3:pre-pr47`); on for Thierry. For Karla: write her calibration to her profile
-   (`calibrate ... --save` with `CMN_HOME` writable, or as for Thierry), then run the export.
+6. **Switch on:** merged and deployed on 01.12. (the previous images are kept as
+   `cmn-portal-v3:pre-pr47` and `cmn-portal-v3:pre-pr50`); on for Thierry (16:54) and Karla (her own
+   calibration, 17:04; backup `profiles.json.bak-before-karla-calibration-20261201-1702`).
    `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own setting.
 
 **Switching off** for a person: set their `in_use` to `{"rule": "packets"}` (or restore the profile

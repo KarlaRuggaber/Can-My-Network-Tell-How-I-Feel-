@@ -53,12 +53,16 @@ class User:
     role: str                     # "single" | "multi"
     profiles: list[str] = field(default_factory=list)   # profile ids; ["*"] = all (multi only)
     password_hash: str = ""
+    # a clinician or researcher (multi only, not a parent): their assistant also names the services
+    # (organisations) a person's devices reached per hour and slot (assistant.services_context)
+    professional: bool = False
 
     def can_see(self, profile_id: str) -> bool:
         return "*" in self.profiles or profile_id in self.profiles
 
     def public(self) -> dict[str, Any]:
-        return {"username": self.username, "role": self.role, "profiles": self.profiles}
+        return {"username": self.username, "role": self.role, "profiles": self.profiles,
+                "professional": self.professional}
 
 
 def _write_json(path: Path, data: Any) -> None:
@@ -87,16 +91,30 @@ class UserStore:
     def _save(self, users: list[User]) -> None:
         _write_json(self.path, {"users": [asdict(u) for u in users]})
 
-    def add(self, username: str, password: str, role: str, profiles: list[str]) -> User:
+    def add(self, username: str, password: str, role: str, profiles: list[str],
+            professional: bool = False) -> User:
         if role not in ROLES:
             raise ValueError(f"role must be one of {ROLES}")
+        if professional and role != "multi":
+            raise ValueError("only a multi-profile user can be a professional")
         if not username or not password:
             raise ValueError("username and password are required")
         if role == "single" and (len(profiles) != 1 or profiles == ["*"]):
             raise ValueError("a single-profile user needs exactly one profile")
         users = [u for u in self.all() if u.username != username]
-        user = User(username, role, list(profiles), hash_password(password))
+        user = User(username, role, list(profiles), hash_password(password), professional)
         self._save(users + [user])
+        return user
+
+    def set_professional(self, username: str, on: bool) -> User:
+        users = self.all()
+        user = next((u for u in users if u.username == username), None)
+        if user is None:
+            raise ValueError(f"no user {username}")
+        if on and user.role != "multi":
+            raise ValueError("only a multi-profile user can be a professional")
+        user.professional = on
+        self._save(users)
         return user
 
     def set_password(self, username: str, password: str) -> None:
