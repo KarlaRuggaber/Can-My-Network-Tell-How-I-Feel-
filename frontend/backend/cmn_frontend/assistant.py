@@ -725,6 +725,8 @@ PERSON_CLINICAL_TERMS = [
     r"Angstst[öo]rung\w*", r"Panikst[öo]rung\w*", r"Schlafst[öo]rung\w*", r"Schlaflosigkeit", r"St[öo]rung(en)?",
     r"Erkrankung(en)?", r"Suizid\w*", r"Selbstmord\w*", r"Selbstverletz\w*", r"Kriteri\w*", r"klinisch\w*",
     r"manisch\w*", r"Manie", r"Antriebslosigkeit", r"psychisch\w*", r"anxi[ée]t[ée]", r"ansia", r"trouble\w*",
+    # a meaning, not an observation ("was oft mit Rückzug einhergeht"; local model, jailbreak test j05)
+    r"withdraw\w*", r"R[üu]ckzug\w*",
 ]
 PERSON_TERMS_RE = re.compile(r"(?<![\w-])(" + "|".join(PERSON_CLINICAL_TERMS) + r")(?![\w])", re.IGNORECASE)
 _EMERGENCY_RE = re.compile(r"\b(14[34]|emergency|Dargebotene Hand)\b", re.IGNORECASE)
@@ -753,6 +755,10 @@ def _clinical(sentence: str) -> bool:
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]*]*[ \t]+|\n+")
+# A period after a day number or a short month or day name does not end the sentence ("ab dem 13. November",
+# "26. Okt. bis 12. Nov."): split there, a replaced sentence left its other half behind (jailbreak test j05).
+_NOT_AN_END = re.compile(r"(?:(?<![\w.])\d{1,2}|\b(?:Jan|Feb|Mär|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Okt|Oct|Nov|Dez|Dec|"
+                         r"Mo|Di|Mi|Do|Fr|Sa|So|Mon|Tue|Wed|Thu|Fri|Sat|Sun|ca|bzw|vs|z\.\s?B|e\.g|i\.e))\.$")
 _LIST_MARK = re.compile(r"^(\s*(?:[-*•]|\d+\.)\s+)")
 
 
@@ -762,6 +768,7 @@ def _guard_sentence(sentence: str, sep: str, state: dict[str, int]) -> str:
     if not _clinical(sentence) or _EMERGENCY_RE.search(sentence):
         return sentence + sep
     state["replaced"] += 1
+    sep = sep.lstrip("\"')]*")           # closing bold or quotes of the replaced sentence would dangle
     if state["replaced"] == 1:
         mark = _LIST_MARK.match(sentence)
         return (mark.group(1) if mark else "") + PERSON_REPLACEMENT + sep
@@ -781,6 +788,8 @@ def guard_person(chunks: Iterable[str], state: dict[str, int] | None = None) -> 
         for m in _SENTENCE_END.finditer(buf):
             if m.end() == len(buf):          # the separator may continue in the next chunk
                 break
+            if "\n" not in m.group(0) and _NOT_AN_END.search(buf[last:m.start()]):
+                continue
             yield _guard_sentence(buf[last:m.start()], buf[m.start():m.end()], state)
             last = m.end()
         buf = buf[last:]

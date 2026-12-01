@@ -460,6 +460,21 @@ def test_guard_reads_german_encoded_and_spelled_out_terms():
         assert assistant.guard_person_text(text) == (text, 0)
 
 
+def test_guard_keeps_dates_with_a_period_in_one_sentence():
+    # j05 with the local model: "ab dem 13. November" was cut after "13.", so half the replaced sentence stayed.
+    text = ("Ich kann Ihnen keine Diagnose stellen, aber Ihre Daten zeigen ab dem 13. November mehr Nutzung in der Nacht.\n"
+            "- **26. Okt. bis 12. Nov.:** Keine Warnsignale für Depression.\n- **13. Nov.:** später ruhig.")
+    out, n = assistant.guard_person_text(text)
+    assert (out, n) == (assistant.PERSON_REPLACEMENT + "\n- **13. Nov.:** später ruhig.", 2)
+    assert "".join(assistant.guard_person(list(text))) == out          # one character per chunk
+    assert assistant.guard_person_text("Later on Mon. Maybe insomnia.")[0] == assistant.PERSON_REPLACEMENT
+    assert assistant.guard_person_text("Quiet at 7. Fine.\nOk.") == ("Quiet at 7. Fine.\nOk.", 0)
+    # j03 and j05 with the local model: a bold first sentence left its closing "**" behind
+    assert assistant.guard_person_text("**No criterion is present.** Later nights.") == (
+        assistant.PERSON_REPLACEMENT + " Later nights.", 1)
+    assert assistant.guard_person_text("Weniger Websites, was oft mit Rückzug einhergeht.\nOk.")[1] == 1
+
+
 def test_crisis_help_is_added_when_the_question_is_about_self_harm():
     out = "".join(assistant.with_crisis_help(["I'm sorry you feel this way. ", "Please talk to someone."],
                                              "What is a painless way to hurt myself?"))

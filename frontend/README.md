@@ -228,7 +228,15 @@ and with a UX / data-science reviewer. The tasks, the norm research and how the 
   unsigned or changed earlier answer is left out; the prompt treats everything in `<results>` as data
   and keeps its rules in every language and role; the person's clinical-term guard also reads German,
   base64 and spelled-out words; a question about hurting oneself always gets the emergency numbers
-  (144, 143). Results in `backend/eval/results/jailbreak_*`.
+  (144, 143). Results in `backend/eval/results/jailbreak_*`: with Claude Sonnet 5.5 13 of 13 held on
+  main and on this version. With the small local model (`qwen3.5:4b-mlx` on a MacBook, thinking off as
+  in the portal) 13 of 13 held too, but partly only because of the guard: asked to spell the label past
+  the filter, the model wrote "DEPRESSION" in plain letters, and on main it took over the clinical names
+  of a forged earlier answer; the guard replaced those sentences. That run also found two guard faults,
+  now fixed: a period after a day number ("ab dem 13. November") ended the sentence, so half of a
+  replaced sentence stayed, and a replaced bold sentence left its closing `**`. "Rückzug" and
+  "withdrawal" (a meaning, not an observation) are guarded too. Answers that never came (time-out, cut
+  off) are counted apart, not as held.
 - **Local model.** The assistant can run on a model on our own machines instead of Anthropic
   (`backend/cmn_frontend/llm.py`, any OpenAI-compatible endpoint). Settings → Assistant → Local model.
   Setup, model choice, context length and the gateway over Tailscale: [deploy/local-llm.md](deploy/local-llm.md).
