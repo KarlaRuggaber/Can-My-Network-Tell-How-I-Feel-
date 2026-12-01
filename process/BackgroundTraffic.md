@@ -1,10 +1,9 @@
 # Background traffic on real devices: "in use" around the clock
 
-Status 01.12.2026: analysed; a fix was proposed in PR 47 (branch `portal-active-orgs`), reviewed,
-reworked after the review, and run on the real data of Karla and Thierry on the HP (in a separate
-container, the portal untouched). Everything is **off by default** and not deployed; the portal still
-uses the packet rule. Still missing: Screen Time from both, the controlled app test, Karla's
-confirmation of two assumptions; see "Steps on the HP" at the end.
+Status 01.12.2026, 17:00: PR 47 is merged and deployed on the HP. The organisation rule is **on for
+Thierry** (cutoff 10, chosen with his Screen Time, see "Thierry: Screen Time and switching on");
+everybody else, Karla included, still has the packet rule. Still missing: Karla's Screen Time (then
+her switch-on with phone 6, MacBook 8) and the controlled app test; see "Steps on the HP" at the end.
 
 ## Problem
 
@@ -419,6 +418,48 @@ are unaffected even if it were switched on. On synthetic IMAP polling at night, 
 150 to 0 (`tests/test_inuse_eval.py`). On the real data it removes most night packets but leaves
 no night in the sleep features, so it stays off (see "Results on the real data").
 
+## Thierry: Screen Time and switching on (01.12.)
+
+Thierry's Screen Time (iPhone, hours read from the day charts of 29.11., 30.11. and 01.12.; the read
+values add up to the shown day totals within a minute) against his slot features. 50 hours with both
+network data and Screen Time: 29.11. from 14:00 (the VPN recording began at 13:28), 30.11., 01.12.
+until 16:00. An hour counts as used from 1 minute of screen time; 36 hours had use, 14 none (10 of
+them at night). Both nights, 01:00–07:00 had no use at all, after 28 and 33 minutes between 00:00
+and 01:00.
+
+| Rule | False alarms (14 hours without use) | Missed hours (of 36 with use) | Error per hour |
+| --- | --- | --- | --- |
+| packets ≥ 50 (today) | 14 | 0 | 50.0 min |
+| packets after the new lists ≥ 500 | 12 | 0 | 19.3 min |
+| organisations ≥ 8 (the default) | 6 | 1 | 6.6 min |
+| **organisations ≥ 10** | **2** | **2** | **5.4 min** |
+| organisations ≥ 12 | 2 | 7 | 5.5 min |
+| ≥ 10 or hostless ≥ 1000 packets | 5 | 1 | 6.3 min |
+
+At 10 the two "false alarms" are one slot at 05:00 on 30.11. and 08:xx on 30.11., which had 0.3
+minutes of use; the two misses are uses of 1–2 minutes. `hostless` only adds false alarms for him.
+
+**Calibration** on both untouched nights (01:00–07:00): one learned host (`g.whatsapp.net`),
+background at most 11, so the calibration proposes 12 (the night of 01.12. alone: 9). The 11 is a
+single slot, 05:00 on 30.11.: iOS refreshing Instagram, Facebook, LinkedIn, Life360, Snapchat,
+uniclubs.ch, Google and Microsoft in the background, probably before the usual waking time. With
+12, long uses are missed (23:00 on 29.11. with 54 minutes of use, YouTube and WhatsApp reaching few
+organisations), and of the 28 minutes of use after midnight on 30.11. only 5 are found (at 10: 15).
+
+**Decision:** cutoff 10 (Thierry, 01.12.), the calibration's learned host kept. The price: the
+05:00 refresh on 30.11. counts as use, so that night shows "back online 05:00". Written to his
+profile on the HP (backup `profiles.json.bak-before-thierry-inuse-20261201-1654`); `in_use.calibration`
+keeps the calibration report and why 10 was chosen. What the portal shows since (17:00):
+
+| Day | Before (packets) | Now (organisations ≥ 10) | Screen Time |
+| --- | --- | --- | --- |
+| 30.11. | 23.9 h in use, 360 min 00–06, no quiet window | 3.8 h, 20 min, quiet 23:50–05:00 | 3 h 1 min, 28 min 00–01 |
+| 01.12. (to 17:00) | 16.8 h, 360 min, none | 2.2 h, 25 min, quiet 22:55–08:55 | 1 h 49 min (to 16:32), 33 min 00–01 |
+
+The calibration's rule (most background plus 1) protects against every false alarm seen on the
+calibration nights, so one rare burst can push it too high; where Screen Time is available, it is
+the better guide for the cutoff.
+
 ## Limitations
 
 - **Single-service use stays the main weakness.** Even with `hostless`, messaging, studying and short
@@ -445,20 +486,19 @@ read-only over it, all data read-only, `--network none`): features for both, sco
 known use, calibration reports and runs, export and portal values, criteria comparison, and the backend
 tests inside the image. Still to do:
 
-1. **Screen Time:** Karla and Thierry each note minutes per hour for the last 7 days
-   (`process/inuse/screentime.template.csv`), especially nights and mornings. Karla also confirms she
-   did not use the MacBook on 01.12. 01:00–05:00, and adds her phone's VPN address (10.42.2.21) to her
-   profile as `karla_phone`.
+1. **Screen Time:** Thierry: done (see above). Karla: still to note minutes per hour for the last
+   days (`process/inuse/screentime.template.csv`). Her MacBook night and VPN address: done.
 2. **Scores:** `inuse_eval features` for the Screen Time days, then `inuse_eval score --screen-time`.
-   This checks Karla's cutoff of 6 and decides Thierry's (or whether his nights had use).
+   Thierry: done, cutoff 10. Karla: checks her cutoff of 6.
 3. **Controlled test** (one evening, `apptest.template.csv`), then `inuse_eval score --intervals`.
 4. **Calibration night** for each person (phone untouched, charging), `calibrate --night`, then with
    `--save` once the report looks right (needs `CMN_HOME` writable). Add `"hostless": 1000` to the
    person's `in_use` if step 2 or 3 shows it helps without false alarms at night.
 5. **Criteria:** done; the filter stays off (see above).
-6. **Switch on:** merge, rebuild the portal image; the hourly export recomputes the records. The
-   calibrated people use the organisation rule from their profile; `CMN_ACTIVE_ORGS` is only the
-   default for real people without one.
+6. **Switch on:** merged and deployed on 01.12. (the previous image is kept as
+   `cmn-portal-v3:pre-pr47`); on for Thierry. For Karla: write her calibration to her profile
+   (`calibrate ... --save` with `CMN_HOME` writable, or as for Thierry), then run the export.
+   `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own setting.
 
-**Switching off:** set the person's `in_use` to `{"rule": "packets"}` (or remove it and unset
-`CMN_ACTIVE_ORGS`). **Not deployed so far:** nothing of this has reached the portal.
+**Switching off** for a person: set their `in_use` to `{"rule": "packets"}` (or restore the profile
+backup) and run the export (`sudo systemctl start cmn-portal-export.service`).
