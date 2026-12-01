@@ -11,6 +11,7 @@ from cmn_frontend import assistant, auth, orgs
 from cmn_frontend.api import create_app
 from cmn_frontend.export import export_dataset
 from cmn_frontend.profiles import Profile, ProfileStore
+from cmn_frontend.store import DayStore
 from fixtures import DS, make_run
 
 DAY = date(2026, 11, 30)
@@ -81,6 +82,21 @@ def test_only_professionals_get_the_services(portal):
     assert assistant.SYSTEM_SERVICES in texts[0]
     for t in texts[1:]:                                                       # a parent, the person
         assert '"services"' not in t and "nzz.ch" not in t and assistant.SYSTEM_SERVICES not in t
+
+
+def test_the_day_view_never_names_the_services(portal):
+    """orgs_top is in the day record: the day view must not hand it to a parent, the person or anyone."""
+    users = auth.UserStore(portal.home_dir)
+    users.add("clinician", "pw-clinician", "multi", ["*"])
+    rec = DayStore(portal.cache_dir).load(DS, date(2026, 11, 8))
+    assert "nzz.ch" in str(rec["activity"]["orgs_top"])                       # it is stored (for the assistant)
+    for user in ("doc", "clinician", "parent", "anna"):
+        c = TestClient(create_app(portal))
+        c.post("/api/login", json={"username": user, "password": f"pw-{user}"})
+        r = c.get("/api/profiles/tester/days/2026-11-08")
+        assert r.status_code == 200 and "nzz" not in r.text and "orgs_top" not in r.text
+        assert r.json()["activity"]["total"]                                   # the rest of the day is there
+        assert "nzz" not in c.get("/api/profiles/tester").text
 
 
 def test_professional_is_a_multi_user_switch(tmp_path):

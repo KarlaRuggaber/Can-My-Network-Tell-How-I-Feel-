@@ -720,6 +720,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             raise HTTPException(404, f"no data for {pid} on {day}")
         blocks = [] if user.role == "single" else blocks_on_day(load_plan(settings.run_dir, p.source), d)
         activity = rec.get("activity")
+        if activity:        # the services are for professionals, through the assistant only (services_context)
+            activity = {k: v for k, v in activity.items() if k != "orgs_top"}
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
