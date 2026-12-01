@@ -70,9 +70,11 @@ participants agreed.
    night in bursts larger than much real use, so for real people "in use" can instead count the
    different organisations each device exchanged traffic with per 5 minutes, without mail/calendar
    sync, Apple/iCloud, CDNs and DNS lookups (`orgs.py`, `process/BackgroundTraffic.md`). It is set
-   per person in `profiles.json` (`in_use`: `rule`, `cutoff`, own `exclude` hosts, `hostless` for
-   calls and games, `criteria_filter`), usually by a calibration night (`python -m
-   cmn_frontend.calibrate <profile> --night YYYY-MM-DD --save`); `CMN_ACTIVE_ORGS` is the default for
+   per person in `profiles.json` (`in_use`: `rule`, `cutoff`, `device_cutoffs` per device, own
+   `exclude` hosts, `hostless` for calls and games, `criteria_filter`), usually by a calibration night
+   (`python -m cmn_frontend.calibrate <profile> --night YYYY-MM-DD [--device NAME] --save`); a
+   real person's profile should list all their devices' addresses (a phone on WiFi and on the VPN
+   under one name), so each device is counted on its own; `CMN_ACTIVE_ORGS` is the default for
    real people without such a setting. Off by default. Changing the lists recomputes the day records
    on the next export; `python -m cmn_frontend.inuse_eval` scores the rules against Screen Time or a
    controlled app test.
