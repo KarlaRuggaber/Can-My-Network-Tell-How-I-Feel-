@@ -1,12 +1,11 @@
 # Background traffic on real devices: "in use" around the clock
 
-Status 01.12.2026, 18:00: PR 47, 48 and 50 are merged and deployed on the HP. The organisation rule
-is **on for Thierry** (cutoff 10, chosen with his Screen Time, see "Thierry: Screen Time and
-switching on") and **for Karla** (her own calibration of three nights, written to her profile at
-17:04: phone 6, MacBook 7, 43 learned hosts); the simulated people keep the packet rule. For both,
-the criteria's timing features come from the in-use slots ("The criteria's timing features from the
-in-use slots"). Still missing: Karla's Screen Time, to check her cutoffs, and the controlled app
-test; see "Steps on the HP" at the end.
+Status 01.12.2026, 18:10: PR 47, 48, 50 and 51 are merged and deployed on the HP. The organisation
+rule is **on for Thierry** (cutoff 10) and **on for Karla** (phone 6, MacBook 7), both checked against
+their Screen Time (see "Thierry: Screen Time and switching on" and "Karla: Screen Time and switching
+on"); the simulated people keep the packet rule. For both, the criteria's timing features come from
+the in-use slots ("The criteria's timing features from the in-use slots"). Still missing: the
+controlled app test; see "Steps on the HP" at the end.
 
 ## Problem
 
@@ -237,7 +236,9 @@ calibrated alone on 01.12. 01:00–05:00 (`--device karla_laptop`, assuming she 
 learned hosts, background at most 7, cutoff **8**. Thierry's night of 30.11. reaches 9 (cutoff 10), but
 it includes Wise, GMX, uniclubs.ch and Life360. His Screen Time later showed the phone lay untouched
 from 01:00 to 07:00 on both nights, so this was background; his cutoff was then chosen with Screen
-Time (10, see "Thierry: Screen Time and switching on").
+Time (10, see "Thierry: Screen Time and switching on"). *(Karla's MacBook was later
+calibrated on another window, cutoff 7 instead of 8, see "Karla: Screen Time and switching on"; so the
+organisation rows of Karla and Thierry below are not what the portal shows.)*
 
 **What the portal would show** (portal code path: export into a scratch cache, then the timeline;
 Karla with her calibration, Thierry on the default cutoff 8):
@@ -398,6 +399,9 @@ python -m cmn_frontend.calibrate karla --night 2026-11-29 --night 2026-11-30 --s
 python -m cmn_frontend.calibrate karla --night 2026-12-01 --device karla_laptop --save
 ```
 
+(Examples of the call; the windows Karla's saved calibration really used are in "Karla: Screen Time and
+switching on".) A laptop has to be calibrated awake but unused, not asleep: see there.
+
 `--save` writes `Profile.in_use` (rule, cutoff, exclude, the calibration report); the next hourly export
 recomputes the person's days (their `in_use_signature` changed), then the portal uses the rule. A
 second calibration night makes the cutoff safer. A night in which the devices had traffic in under
@@ -468,6 +472,95 @@ The calibration's rule (most background plus 1) protects against every false ala
 calibration nights, so one rare burst can push it too high; where Screen Time is available, it is
 the better guide for the cutoff.
 
+## Karla: Screen Time and switching on (01.12.)
+
+Karla's Screen Time for 23.11. to 01.12., iPhone and MacBook separately (18 screenshots; the hourly
+bars were measured in the images and add up to the shown day totals within a minute). Her captures
+begin on 28.11. at 18:10, so 28.11. from 19:00 to 01.12. until 16:00 can be compared; the days before
+have no traffic. An hour counts as used from 1 minute. Only hours in which the device had traffic are
+judged: phone 66 hours (36 used, 30 not, 17 of these at night), MacBook 28 hours (11 used, 17 not, 6 of
+these at night).
+
+**What it confirms.** Neither device was used between 01:00 and 05:00 on 29.11., 30.11. and 01.12.
+(the calibration nights), and the phone was used for 4 minutes at 05:xx on 29.11. (the known 05:26).
+
+**MacBook: a sleeping night is the wrong calibration.** On Sunday 29.11. 15:00–20:15 the MacBook was on
+but not used (Screen Time 0, confirmed by Karla), and still reached up to 21 organisations per slot:
+WhatsApp, Spotify, Grammarly, GitHub, Microsoft, Claude and others polling. An awake MacBook polls
+services a sleeping one does not, so three windows were compared (report only):
+
+| MacBook calibrated on | Learned hosts | Cutoff | Used hours found (of 11) | False alarms (17 hours without use) | Time in the used hours (Screen Time 7.2 h) |
+| --- | --- | --- | --- | --- | --- |
+| night 30.11. 22:00 – 01.12. 08:00 | 16 | 9 | 11 | 6 (all on Sunday) | 8.5 h |
+| night and Sunday together | 26 | 16 | 10 | 0 | 5.8 h |
+| **Sunday 29.11. 15:00–20:15** | **43** | **7** | **10** | **0** | **7.8 h** |
+
+Together, the night dilutes the Sunday pollers below the 20 % of slots, so fewer are learned and the
+cutoff has to rise to 16. The Sunday window is the calibration in use. On Sunday itself, 0 false alarms
+is true by construction; the night of 30.11.–01.12. is an independent check: the MacBook stayed at 4
+organisations or fewer. The one missed hour is 01.12. 13:xx (27 minutes of use).
+
+**Phone.** Calibrated on the untouched hours of three nights (29.11. 00:00–05:00, 29.11. 23:00 – 30.11.
+06:00, 30.11. 23:00 – 01.12. 06:00). Alone this gives cutoff 7 (one slot at 03:xx on 01.12. reached 6).
+Learned hosts apply to the whole person, so with the MacBook's 43 hosts left out as well the background
+is at most 5 and the cutoff is **6**. Against Screen Time, with those hosts left out:
+
+| Phone rule | False alarms (30 hours without use) | of these, hours with 0 minutes | Missed hours (of 36) | Error per hour | Time in use (Screen Time 9.7 h) |
+| --- | --- | --- | --- | --- | --- |
+| packets ≥ 50 (before) | 30 | 23 | 0 | 47.3 min | 61.7 h |
+| organisations ≥ 5 | 5 | 1 | 1 | 5.7 min | 13.9 h |
+| **organisations ≥ 6** | **4** | **0** | **4** | **4.8 min** | **11.4 h** |
+| organisations ≥ 7 | 4 | 0 | 5 | 4.7 min | 10.2 h |
+| organisations ≥ 8 (the default) | 4 | 0 | 8 | 5.1 min | 7.8 h |
+
+The 4 "false alarms" at 6 are hours with 0.2–0.4 minutes of use. The 4 missed hours have 7–12 minutes
+of use. On the idle night hours the packet rule showed 960 minutes of use, the new rule 0 (partly by
+construction, since the nights are the calibration; the hours by day are independent of it).
+
+**Saved** to her profile on the HP on 01.12. at 17:04 (backup
+`profiles.json.bak-before-karla-calibration-20261201-1702`; only her `in_use` changed): rule `orgs`,
+`device_cutoffs` `karla_phone` 6 and `karla_laptop` 7, 43 own hosts, 7 for any other device. The MacBook
+has to be saved first, so that the phone's calibration leaves its hosts out:
+
+```bash
+python -m cmn_frontend.calibrate karla --window "2026-11-29 15:00" "2026-11-29 20:15" --device karla_laptop --save
+python -m cmn_frontend.calibrate karla --window "2026-11-29 00:00" "2026-11-29 05:00" \
+    --window "2026-11-29 23:00" "2026-11-30 06:00" --window "2026-11-30 23:00" "2026-12-01 06:00" \
+    --device karla_phone --save
+```
+
+`in_use.calibration` holds only the last of the two reports (the phone's); the MacBook's window is
+documented here. The hourly export of 17:10 recomputed all her days without errors (finished 17:16). Read
+afterwards with the portal's own code, all data read-only: the rule is active (reason `ok`), and all four
+days carry the current settings. The pages themselves were not checked; the quiet windows, read live later (Thierry): 23:10–05:30
+(29.11.), 22:25–06:30 (30.11.), 22:35–06:35 (01.12.):
+
+| Day | Before (packets) | Now (organisations) | Use 00–06 before / now | Screen Time phone / MacBook | In use per hour (00 … 23) |
+| --- | --- | --- | --- | --- | --- |
+| 28.11. (from 18:10) | 2.1 h | 0.3 h | 0 / 0 min | – | `..................3....1` |
+| 29.11. | 23.2 h | 4.0 h | 355 / 10 min | 2 h 2 min / 1 h 39 min | `.....2...3..2#72257.411.` |
+| 30.11. | 23.0 h | 5.3 h | 340 / 0 min | 3 h 5 min / 7 h 48 min | `......14#+.21587.2..282.` |
+| 01.12. (to about 17:10; packets to 16:45) | 16.2 h | 5.6 h | 345 / 0 min | 4 h 22 min (to 16:34) / 5 h 49 min (to 16:08) | `......126####5122.......` |
+
+One slot of 29.11. comes from an unnamed device, 10.42.0.138, seen in one 5-minute file at 13:00. The
+MacBook's fixed address 10.42.0.22 starts in the same file, so it is most likely the MacBook on a
+temporary address (not confirmed); without it the day has 3.9 h.
+
+The 10 minutes on 29.11. are the known use at 05:26. The phone and MacBook overlap, so their Screen
+Times do not add up to the person's time in use. Much of the MacBook's use is missing on the portal
+because it was not on the gateway's network then: 12 further used hours had no traffic from it.
+
+Since the criteria's timing features come from the in-use slots (18:00), her longest inactivity
+looks short (29.11. 4.1 h, 30.11. 2.6 h, 01.12. 1.7 h) although her nights were quiet: the thesis measures it as the
+longest gap *between two packets of the same calendar day*. When nothing is in use after midnight,
+the night starts at 00:00 without a packet before it, and the gap until her first use is not
+counted. The scripted people have the same property (median 7–8 h only because they often have
+night blocks after midnight), so the criteria of real and simulated people are computed the same
+way; a measure across midnight would change the thesis definition for everyone.
+
+**Open:** on 01.12. around 11:50 the MacBook reached 272 organisations in one slot; that is a program,
+not browsing. The slots around it are in use anyway.
+
 ## The criteria's timing features from the in-use slots (01.12.)
 
 The organisation rule fixed the portal's first layer (quiet window, time in use, night use), but the
@@ -507,20 +600,6 @@ The criterion scores move less, since three days are hardly a baseline yet: C1 o
 almost 01:00). On 30.11. the iOS refresh at 05:00 ends the night in both layers: first activity
 05:02 instead of about 07:00.
 
-Karla's days with her own calibration (in the portal since 18:00):
-
-| Day | In use | Use 00–06 | Quiet window | Longest inactivity (criteria) |
-| --- | --- | --- | --- | --- |
-| 29.11. | 4.0 h | 10 min (her known use at 05:26) | 23:10–05:30 | 4.1 h |
-| 30.11. | 5.3 h | 0 min | 22:25–06:30 | 2.6 h |
-| 01.12. | 5.6 h | 0 min | 22:35–06:35 | 1.7 h |
-
-The longest inactivity looks short although her nights were quiet: the thesis measures it as the
-longest gap *between two packets of the same calendar day*. When nothing is in use after midnight,
-the night starts at 00:00 without a packet before it, and the gap until her first use is not
-counted. The scripted people have the same property (median 7–8 h only because they often have
-night blocks after midnight), so the criteria of real and simulated people are computed the same
-way; a measure across midnight would change the thesis definition for everyone.
 
 ## Limitations
 
@@ -529,11 +608,16 @@ way; a measure across midnight would change the thesis definition for everyone.
 - **Apple's own apps never count as use** (iMessage, FaceTime, Apple Music, App Store, iCloud Photos);
   the controlled test measures how much this matters.
 - **Streams buffer:** half of the video-stream slots have no traffic, for every rule.
-- **Little ground truth:** Karla two known use slots and two nights, Thierry 50 hours of Screen Time
-  over two and a half days. Both cutoffs fit their data (Karla 6, Thierry 10), but a week of Screen
-  Time each would make them reliable, and it would show whether the iOS refresh at 05:00 recurs.
-- **Learned hosts are per person, not per device:** the MacBook's pollers (Teams, SharePoint, LinkedIn)
-  no longer count on the phone either.
+- **Little ground truth:** Screen Time of two people over about three days (Thierry 50 hours; Karla's
+  phone 66 and MacBook 28 hours, one Sunday as the MacBook's calibration). The same days set and check
+  the cutoffs in part; a new week would be an independent check, and would show whether Thierry's iOS
+  refresh at 05:00 recurs.
+- **Learned hosts are per person, not per device:** the MacBook's pollers (43 hosts, e.g. Teams, WhatsApp,
+  Spotify, Grammarly, Claude) no longer count on the phone either. No used hour of Karla's phone was lost
+  by it at cutoff 6, but very light use of only these services can be missed on both devices.
+- **A calibration window has to match how the device is left:** a sleeping laptop says nothing about an
+  awake, unused one (see Karla's MacBook).
+- **Use outside the gateway's network is invisible**, e.g. 12 used hours of Karla's MacBook.
 - **Encrypted DNS** (Karla's phone reaches Quad9) hides hostnames; such traffic only counts with
   `hostless`.
 - **The thesis sleep and timing criteria of real people** are only as good as the in-use slots
@@ -550,20 +634,21 @@ read-only over it, all data read-only, `--network none`): features for both, sco
 known use, calibration reports and runs, export and portal values, criteria comparison, and the backend
 tests inside the image. Still to do:
 
-1. **Screen Time:** Thierry: done (see above). Karla: still to note minutes per hour for the last
-   days (`process/inuse/screentime.template.csv`). Her MacBook night and VPN address: done.
+1. **Screen Time:** Thierry and Karla: done (see above). Karla's MacBook window and VPN address: done.
 2. **Scores:** `inuse_eval features` for the Screen Time days, then `inuse_eval score --screen-time`.
-   Thierry: done, cutoff 10. Karla: checks her cutoff of 6.
+   Thierry: done, cutoff 10. Karla: done, phone 6, MacBook 7.
 3. **Controlled test** (one evening, `apptest.template.csv`), then `inuse_eval score --intervals`.
-4. **Calibration night:** done for both (Karla: phone 6 on 29./30.11., MacBook 8 on 01.12.; Thierry:
-   30.11. and 01.12., proposed 12, cutoff 10 chosen with his Screen Time). For a new person: their
-   devices untouched for a night, `calibrate --night`, then `--save` once the report looks right
-   (needs `CMN_HOME` writable). `hostless` stays off: for Thierry it only added false alarms.
+4. **Calibration:** done for both (Karla: phone 6 on three untouched nights with the MacBook's hosts
+   left out, MacBook 7 on Sunday 29.11. 15:00–20:15, on but unused: a laptop is calibrated the way it is
+   left; Thierry: 30.11. and 01.12., proposed 12, cutoff 10 chosen with his Screen Time). For a new
+   person: their devices untouched (a laptop awake but unused), `calibrate --window ... --device ...`,
+   then `--save` once the report looks right (needs `CMN_HOME` writable). `hostless` stays off: for
+   Thierry it only added false alarms.
 5. **Criteria:** the filter stays off; the timing features come from the in-use slots for everybody
-   with the organisation rule once that change is merged and deployed (Thierry first).
+   with their own cutoff (deployed 01.12., 18:00: Thierry and Karla).
 6. **Switch on:** merged and deployed on 01.12. (the previous images are kept as
-   `cmn-portal-v3:pre-pr47` and `cmn-portal-v3:pre-pr50`); on for Thierry (16:54) and Karla (her own
-   calibration, 17:04; backup `profiles.json.bak-before-karla-calibration-20261201-1702`).
+   `cmn-portal-v3:pre-pr47`, `pre-pr50` and `pre-pr51`); on for Thierry (16:54) and for Karla (saved
+   17:04, applied by the export of 17:10; backup `profiles.json.bak-before-karla-calibration-20261201-1702`).
    `CMN_ACTIVE_ORGS` stays unset: it is only the default for real people without their own setting.
 
 **Switching off** for a person: set their `in_use` to `{"rule": "packets"}` (or restore the profile
