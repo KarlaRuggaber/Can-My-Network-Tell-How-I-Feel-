@@ -107,8 +107,9 @@ names, more than the real use (45–51). Counting **organisations other than App
 separates the two on both nights.
 
 These organisation counts were made with the first version of PR 47: DNS lookups counted, and the
-phone and the MacBook were counted together. The reworked count (below) differs on both points, so the
-numbers and the cutoff of 8 have to be computed again on the HP.
+phone and the MacBook were counted together. The reworked count (below) differs on both points; the
+numbers were computed again on the HP on 01.12. (see "Results on the real data (01.12., reworked
+count)"), and the cutoffs now come from each person's data (Karla 6, Thierry 10).
 
 ## Solution: count organisations instead of packets
 
@@ -177,8 +178,9 @@ not touched). Hourly bars: in-use slots per hour, `.` = none, `#` = all 12, `+` 
 | 30.11 (to 08:50) | packets | 8.8 h | 360 min | – | – | – | `########+...............` |
 | | organisations ≥ 8 | 2.7 h | 115 min | 00:55 | 05:00 | 4.1 h | `8652.2252...............` |
 
-- Without ground truth from Thierry it is open whether 00:00–03:00 and 05:00–08:00 on 30.11 were
-  real use (Spotify, chats) or background.
+- Without ground truth from Thierry it was open whether 00:00–03:00 and 05:00–08:00 on 30.11 were
+  real use (Spotify, chats) or background. His Screen Time answered it: use only between 00:00 and
+  01:00, none from 01:00 to 07:00 (see "Thierry: Screen Time and switching on").
 
 ## Results on the real data (01.12., reworked count)
 
@@ -232,8 +234,9 @@ background at most 5, cutoff **6**, the same value the known use points to. One 
 enough (29.11. alone gives 4, which the burst on 30.11. exceeds). Her MacBook was off on both nights;
 calibrated alone on 01.12. 01:00–05:00 (`--device karla_laptop`, assuming she did not use it then): 15
 learned hosts, background at most 7, cutoff **8**. Thierry's night of 30.11. reaches 9 (cutoff 10), but
-it includes Wise, GMX, uniclubs.ch and Life360: it is no calibration until his Screen Time shows the
-phone lay untouched.
+it includes Wise, GMX, uniclubs.ch and Life360. His Screen Time later showed the phone lay untouched
+from 01:00 to 07:00 on both nights, so this was background; his cutoff was then chosen with Screen
+Time (10, see "Thierry: Screen Time and switching on").
 
 **What the portal would show** (portal code path: export into a scratch cache, then the timeline;
 Karla with her calibration, Thierry on the default cutoff 8):
@@ -253,7 +256,8 @@ Karla with her calibration, Thierry on the default cutoff 8):
 
 Karla's 10 minutes at night on 29.11. are her known phone use at 05:26. On 01.12., without the
 MacBook's own cutoff, the same night showed 130 minutes of "use"; with it, 5. Thierry's night use
-(40 and 50 min) is open until his Screen Time is in.
+(40 and 50 min at cutoff 8) was partly real: his Screen Time shows 28 and 33 minutes between 00:00
+and 01:00 and none after.
 
 **Criteria filter (solution 4) on the real data:**
 
@@ -272,8 +276,8 @@ slots instead of packets, a change to the thesis code.
 
 ## Review of PR 47 (30.11) and what changed
 
-The review (on the PR) found four bugs, several weak spots in the method and smaller points. All are
-fixed on `portal-active-orgs-review`:
+The review (on the PR) found four bugs, several weak spots in the method and smaller points. All were
+fixed before PR 47 was merged (01.12.):
 
 | Finding | Fix |
 | --- | --- |
@@ -351,8 +355,9 @@ organisation rule misses:
   to 0.86. How low it can go depends on the person's night background: solution 3.
 - Video streams buffer in bursts, so about half of their slots have no traffic at all; no network rule
   finds them.
-- Counting DNS lookups or not makes no difference on the scripted devices (Android, Windows); on an
-  iPhone it may, which the HP run will show.
+- Counting DNS lookups or not makes no difference on the scripted devices (Android, Windows), nor on
+  the two iPhones: Karla's scores are identical, and for Thierry lookups only raise the counts by
+  about 2 (lookups ≥ 12 scores like traffic ≥ 10, F1 0.94 each). Traffic only stays.
 - The scripted devices are browsers in containers. Their apps load more trackers than native apps, so
   real recall is likely lower; precision against real background needs the real data.
 
@@ -508,8 +513,9 @@ almost 01:00). On 30.11. the iOS refresh at 05:00 ends the night in both layers:
 - **Apple's own apps never count as use** (iMessage, FaceTime, Apple Music, App Store, iCloud Photos);
   the controlled test measures how much this matters.
 - **Streams buffer:** half of the video-stream slots have no traffic, for every rule.
-- **Very little ground truth:** two use slots and two nights of one person. Karla's cutoff of 6 fits
-  both her known use and her calibration, but Screen Time over a week is needed before switching on.
+- **Little ground truth:** Karla two known use slots and two nights, Thierry 50 hours of Screen Time
+  over two and a half days. Both cutoffs fit their data (Karla 6, Thierry 10), but a week of Screen
+  Time each would make them reliable, and it would show whether the iOS refresh at 05:00 recurs.
 - **Learned hosts are per person, not per device:** the MacBook's pollers (Teams, SharePoint, LinkedIn)
   no longer count on the phone either.
 - **Encrypted DNS** (Karla's phone reaches Quad9) hides hostnames; such traffic only counts with
@@ -533,9 +539,10 @@ tests inside the image. Still to do:
 2. **Scores:** `inuse_eval features` for the Screen Time days, then `inuse_eval score --screen-time`.
    Thierry: done, cutoff 10. Karla: checks her cutoff of 6.
 3. **Controlled test** (one evening, `apptest.template.csv`), then `inuse_eval score --intervals`.
-4. **Calibration night** for each person (phone untouched, charging), `calibrate --night`, then with
-   `--save` once the report looks right (needs `CMN_HOME` writable). Add `"hostless": 1000` to the
-   person's `in_use` if step 2 or 3 shows it helps without false alarms at night.
+4. **Calibration night:** done for both (Karla: phone 6 on 29./30.11., MacBook 8 on 01.12.; Thierry:
+   30.11. and 01.12., proposed 12, cutoff 10 chosen with his Screen Time). For a new person: their
+   devices untouched for a night, `calibrate --night`, then `--save` once the report looks right
+   (needs `CMN_HOME` writable). `hostless` stays off: for Thierry it only added false alarms.
 5. **Criteria:** the filter stays off; the timing features come from the in-use slots for everybody
    with the organisation rule once that change is merged and deployed (Thierry first).
 6. **Switch on:** merged and deployed on 01.12. (the previous image is kept as
