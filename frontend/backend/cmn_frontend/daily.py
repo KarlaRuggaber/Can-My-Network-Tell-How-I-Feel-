@@ -324,11 +324,14 @@ def site_visits(df_day: pd.DataFrame, day: date, groups: dict[str, frozenset]) -
             continue
         gaps = ts.diff().dt.total_seconds().fillna(float("inf")) > VISIT_GAP_MIN * 60
         visit_id = gaps.cumsum()
-        starts, minutes = [], 0
+        starts, minutes, spans = [], 0, []
         for _, t in ts.groupby(visit_id):
             starts.append(t.iloc[0].strftime("%H:%M"))
             minutes += max(1, int(round((t.iloc[-1] - t.iloc[0]).total_seconds() / 60)))
-        out[name] = {"visits": len(starts), "starts": starts, "minutes": minutes}
+            spans.append([t.iloc[0].hour * 60 + t.iloc[0].minute, t.iloc[-1].hour * 60 + t.iloc[-1].minute])
+        # spans: [first, last] minute of each visit, to join them with help sites on no list (sites.help_visits);
+        # never shown (observed.build leaves them out)
+        out[name] = {"visits": len(starts), "starts": starts, "minutes": minutes, "spans": spans}
     return out
 
 

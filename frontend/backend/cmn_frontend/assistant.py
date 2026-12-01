@@ -3,13 +3,14 @@
 It is an explanation layer only. Claude receives the derived daily results that the portal already
 shows (likelihoods per criterion, metric values, membership degrees μ and weights w, baseline mean
 and SD, the gate per period) and explains where a finding comes from. It never sees raw packets,
-IP addresses, full hostnames or the network's device labels, and it must not diagnose. For
-professionals (clinicians and researchers, auth.User.professional; never parents or the person) it
-also gets the services, i.e. the organisations (registered domains such as instagram.com) the
+IP addresses or the network's device labels, and it must not diagnose. Parents and the person's own
+login never give it a hostname. For professionals (clinicians and researchers, auth.User.professional)
+it also gets the services, i.e. the organisations (registered domains such as instagram.com) the
 person's devices reached: per hour for the last days, and per 5-minute slot for the day on screen
-(services_context), so it can tell use from apps refreshing in the background, and the sites of each
-day by kind (sites_context; cleaned hostnames, sites.py). This holds for every model choice (Claude or
-a local model). From the care plan
+(services_context), so it can tell use from apps refreshing in the background; and the sites of each
+day by kind (sites_context): cleaned hostnames (sites.clean_host, e.g. selbsthilfeschweiz.ch), with
+visits, minutes and, for help sites, the start time of each visit. This holds for every model choice
+(Claude or a local model). From the care plan
 it gets the routine the person stated, including the names they gave their devices ("iPhone",
 "school laptop"; never the addresses linked to them), and their away periods; clinicians and parents
 also give it the clinical setup (purpose, history, concerns, treatment, focus, normal ranges) and
@@ -581,13 +582,18 @@ def services_context(records: list[tuple[Any, dict[str, Any]]], focus: str | Non
 SITES_PER_KIND = 5
 
 
-def sites_context(records: list[tuple[Any, dict[str, Any]]], cats: sites.Categories) -> dict[str, Any] | None:
-    """Sites by category for the last SERVICES_DAYS days (professionals only), from all sites of a day
-    (activity.sites): the busiest per kind, every help site with its times, and how many are not known.
-    None when the day records have no sites, or nothing is known about any of them."""
+def sites_context(records: list[tuple[Any, dict[str, Any]]], cats: sites.Categories,
+                  focus: str | None = None) -> dict[str, Any] | None:
+    """Sites by category for the last SERVICES_DAYS days and the day on screen (a date in `focus`, as
+    services_context; professionals only), from all sites of a day (activity.sites): the busiest per kind,
+    every help site with its times, and how many are not known. None when the day records have no sites,
+    or nothing is known about any of them."""
     out: dict[str, Any] = {}
-    with_sites = [(d, (rec.get("activity") or {}).get("sites")) for d, rec in records]
-    for d, day in [(d, x) for d, x in with_sites if x is not None][-SERVICES_DAYS:]:
+    with_sites = [(d, x) for d, rec in records if (x := (rec.get("activity") or {}).get("sites")) is not None]
+    chosen = with_sites[-SERVICES_DAYS:]
+    wanted = set(_DATE_RE.findall(focus or "")) - {d.isoformat() for d, _ in chosen}
+    chosen = [(d, x) for d, x in with_sites if d.isoformat() in wanted][:1] + chosen
+    for d, day in chosen:
         kinds: dict[str, Any] = {}
         for kind, found in sites.by_category(day, cats).items():
             if kind == sites.UNKNOWN:
@@ -607,7 +613,8 @@ def sites_context(records: list[tuple[Any, dict[str, Any]]], cats: sites.Categor
 
 def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                   metric_labels: dict[str, str]) -> dict[str, Any]:
-    """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels;
+    """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels
+    (professionals' services and sites are added to it separately: services_context, sites_context);
     the routine's device names as the person wrote them, and (clinicians and parents only) the clinical
     setup and the day notes."""
     configured = [c for c in fasl.CRIT_KEYS if cfg.configured(c)]
@@ -728,7 +735,7 @@ def system_blocks(ctx: dict[str, Any], person_view: bool) -> list[dict[str, Any]
     data = json.dumps(ctx, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     return [
         {"type": "text", "text": SYSTEM_COMMON + (SYSTEM_PERSON if person_view else SYSTEM_CLINICIAN)
-         + (SYSTEM_SERVICES if ctx.get("services") and not person_view else "")
+         + (SYSTEM_SERVICES if (ctx.get("services") or {}).get("by_hour_last_days") and not person_view else "")
          + (SYSTEM_SITES if (ctx.get("services") or {}).get("sites") and not person_view else "")},
         {"type": "text", "text": f"<results>\n{data}\n</results>", "cache_control": {"type": "ephemeral"}},
     ]

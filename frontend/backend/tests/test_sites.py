@@ -3,7 +3,7 @@
 import importlib
 import json
 import stat
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import pytest
@@ -97,7 +97,8 @@ def test_day_sites_counts_visits_and_keeps_quiet_sites():
                       + _rows("20:04:00", "guest.ch", 4, src=GUEST) + _rows("20:05:00", None, 7))
     got = sites.day_sites(df, DAY, {PHONE: "phone"})
     assert set(got) == {"selbsthilfeschweiz.ch", "v.srf.ch"}     # no lookups, no Apple, no unnamed device
-    assert got["selbsthilfeschweiz.ch"] == {"visits": 2, "minutes": 3, "packets": 6, "starts": ["20:00", "21:00"]}
+    assert got["selbsthilfeschweiz.ch"] == {"visits": 2, "minutes": 3, "packets": 6, "starts": ["20:00", "21:00"],
+                                            "spans": [[1200, 1206], [1260, 1260]]}
     assert "guest.ch" in sites.day_sites(df, DAY)                # no named devices: all traffic of the source
     assert sites.day_sites(df.iloc[:0], DAY) == {} and sites.day_sites(df.drop(columns="ResolvedHost"), DAY) == {}
 
@@ -369,6 +370,7 @@ def test_only_professionals_get_the_sites(run, monkeypatch):
     for t in texts[1:]:
         assert "nzz.ch" not in t and assistant.SYSTEM_SITES not in t
     visits = {u: [(d["observed"].get("site_visits") or {}).get("mental_health") for d in tl[u]["days"]] for u in tl}
+    assert not any('"spans"' in json.dumps(t) for t in tl.values())        # the visit times stay on the server
     assert visits["doc"][0]["visits"] == 3 and not any(visits["parent"]) and not any(visits["anna"])
     # flags, scores and metrics are the same for both multi users
     strip = lambda t: [{k: v for k, v in d.items() if k != "observed"} for d in t["days"]]      # noqa: E731
@@ -617,7 +619,7 @@ def test_visits_are_counted_within_the_devices_own_use():
     names = {PHONE: "phone", MACIP: "mac"}
     got = sites.day_sites(df, DAY, names, {"phone": _slots((9, 0)), "mac": _slots((20, 0))}, ["g.whatsapp.net"])
     assert got["g.whatsapp.net"]["minutes"] == 288 and got["g.whatsapp.net"]["used"] is None      # own background host
-    assert got["mmg.whatsapp.net"]["used"] == {"visits": 1, "minutes": 1, "starts": ["09:01"]}
+    assert got["mmg.whatsapp.net"]["used"] == {"visits": 1, "minutes": 1, "starts": ["09:01"], "spans": [[541, 541]]}
     assert got["nzz.ch"]["visits"] == 2 and got["nzz.ch"]["used"]["starts"] == ["09:02"]          # 15:01 was not in use
     assert got["mac.example"]["used"] is None            # the phone was in use then, not the laptop
     assert got["selbsthilfeschweiz.ch"]["used"] is None and got["selbsthilfeschweiz.ch"]["visits"] == 1
@@ -655,3 +657,39 @@ def test_the_export_limits_sites_for_people_with_a_cutoff(tmp_path):
     assert site["used"] is None and site["visits"] == 3
     export_dataset(DS, s)
     assert "used" not in DayStore(s.cache_dir).load(DS, date(2026, 11, 8))["activity"]["sites"]["nzz.ch"]
+
+
+def test_help_visits_are_counted_as_the_listed_ones():
+    """One visit to two help sites at once is one visit; minutes from its first to its last minute, as
+    daily.site_visits counts the listed ones, and joined with them."""
+    cats = sites.Categories(LISTS, {h: {"category": "help"} for h in ("a-help.ch", "b-help.ch")})
+    v = lambda spans: {"visits": len(spans), "minutes": 99, "packets": 1, "starts": [], "spans": spans}   # noqa: E731
+    day = {"a-help.ch": v([[1200, 1205], [1300, 1300]]), "b-help.ch": v([[1203, 1212]])}
+    assert sites.help_visits(day, cats) == {"visits": 2, "minutes": 12 + 1, "starts": ["20:00", "21:40"]}
+    listed = {"visits": 1, "starts": ["21:45"], "minutes": 3, "spans": [[1305, 1308]]}
+    assert sites.help_visits(day, cats, listed) == {"visits": 2, "minutes": 12 + 8, "starts": ["20:00", "21:40"]}
+    # a site whose record does not hold every visit is added as it is
+    day["a-help.ch"] = {**day["a-help.ch"], "visits": 14, "starts": ["08:00"]}
+    assert sites.help_visits(day, cats) == {"visits": 14 + 1, "minutes": 99 + 9, "starts": ["08:00", "20:03"]}
+
+
+def test_categories_are_loaded_again_only_when_a_file_changes(tmp_path):
+    from cmn_frontend import api
+    from types import SimpleNamespace
+    s = SimpleNamespace(app_dir=APP, home_dir=tmp_path)
+    first = api.site_categories(s)
+    assert api.site_categories(s) is first and first.of("nzz.ch") == sites.UNKNOWN
+    sites.SiteStore(tmp_path).add({"nzz.ch": {"category": "news"}})
+    assert api.site_categories(s) is not first and api.site_categories(s).of("nzz.ch") == "news"
+
+
+def test_the_assistant_gets_the_sites_of_the_day_on_screen_and_no_services_text_without_services():
+    cats = sites.Categories(LISTS, {"nzz.ch": {"category": "news"}})
+    rec = lambda: {"activity": {"sites": {"nzz.ch": {"visits": 1, "minutes": 1, "packets": 1, "starts": ["10:00"]}}}}  # noqa: E731
+    records = [(DAY - timedelta(days=i), rec()) for i in range(20, -1, -1)]
+    old = (DAY - timedelta(days=15)).isoformat()
+    assert old not in assistant.sites_context(records, cats)
+    with_focus = assistant.sites_context(records, cats, f"What happened on {old}?")
+    assert old in with_focus and len(with_focus) == assistant.SERVICES_DAYS + 1
+    text = "".join(b["text"] for b in assistant.system_blocks({"services": {"sites": with_focus}}, False))
+    assert assistant.SYSTEM_SITES in text and assistant.SYSTEM_SERVICES not in text

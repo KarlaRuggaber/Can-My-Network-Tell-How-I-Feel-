@@ -13,8 +13,10 @@ import importlib
 import math
 import os
 import statistics
+import sys
 from datetime import date, timedelta
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -23,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, daily, fasl, llm, norms, observability, observed, orgs, setup_assist, sites, speech as speech_mod
+from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, setup_assist, site_lists, sites, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -137,8 +139,10 @@ def profile_meta(p: Profile) -> dict[str, Any]:
 
 def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                    reference_source: str | None = None, age_band: str | None = None,
-                   can_see: Callable[[str], bool] | None = None) -> dict[str, Any]:
-    """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names)."""
+                   can_see: Callable[[str], bool] | None = None,
+                   help_sites: sites.Categories | None = None) -> dict[str, Any]:
+    """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
+    `help_sites` (professionals only): also the visits to help sites on no fixed list (add_help_visits)."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
@@ -198,6 +202,8 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          device_cutoffs=rule["device_cutoffs"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
+    if help_sites is not None:
+        add_help_visits(days, records, help_sites)
     return {
         "profile": {**profile.to_json(), "has_plan": has_plan,
                     "phase_labels": {"baseline": "Baseline", "current": "Clinical" if has_plan else "Recent"}},
@@ -367,26 +373,42 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
 SITE_FIELDS = frozenset({"orgs_top", "sites"})
 
 
+_CATS_CACHE: dict[tuple, sites.Categories] = {}
+
+
+def _mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def site_categories(settings: Settings) -> sites.Categories:
-    """What is known about hostnames: the thesis lists and the stored answers (read on every request,
-    so new answers show without a restart)."""
-    daily.load_metric_code(settings.app_dir)
-    return sites.Categories.load(settings.home_dir, importlib.import_module("metrics.common"))
+    """What is known about hostnames: the thesis lists, the public lists and the stored answers. Loaded
+    again when the answers or the list file change, so new answers show without a restart."""
+    home, app = Path(settings.home_dir), str(Path(settings.app_dir).resolve())
+    key = (str(home), app, _mtime_ns(home / sites.SiteStore.FILE), _mtime_ns(home / site_lists.FILE))
+    if key not in _CATS_CACHE:
+        if app not in sys.path:           # the thesis lists only: no need to load the metric code
+            sys.path.insert(0, app)
+        _CATS_CACHE.clear()               # one entry: the old lookup's connection closes with it
+        _CATS_CACHE[key] = sites.Categories.load(home, importlib.import_module("metrics.common"))
+    return _CATS_CACHE[key]
 
 
 def add_help_visits(days: list[dict[str, Any]], records: Any, cats: sites.Categories) -> None:
-    """Add visits to help sites that are on no fixed list to the mental-health visits of each day. Only
-    shown: the flags and scores are computed before and do not read them."""
-    extra = {d.isoformat(): sites.help_visits((rec.get("activity") or {}).get("sites"), cats) for d, rec in records}
+    """Add visits to help sites that are on no fixed list to the mental-health visits of each day, joined with
+    the listed ones (sites.help_visits). Only shown: the flags and scores are computed before and do not read them."""
+    extra = {}
+    for d, rec in records:
+        act = rec.get("activity") or {}
+        extra[d.isoformat()] = sites.help_visits(act.get("sites"), cats,
+                                                 (act.get("site_visits") or {}).get("mental_health"))
     for day in days:
-        more, obs = extra.get(day["date"]), day.get("observed")
-        if not more or not obs:
+        joined, obs = extra.get(day["date"]), day.get("observed")
+        if not joined or not obs:
             continue
-        visits = dict(obs.get("site_visits") or {})
-        old = visits.get("mental_health") or {"visits": 0, "starts": [], "minutes": 0}
-        visits["mental_health"] = {"visits": old["visits"] + more["visits"], "minutes": old["minutes"] + more["minutes"],
-                                   "starts": sorted({*old["starts"], *more["starts"]})}
-        day["observed"] = {**obs, "site_visits": visits}
+        day["observed"] = {**obs, "site_visits": {**(obs.get("site_visits") or {}), "mental_health": joined}}
 
 
 def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
@@ -627,12 +649,10 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if age_band is not None and age_band not in norms.AGE_BANDS:
             raise HTTPException(400, f"age_band must be one of {', '.join(norms.AGE_BANDS)}")
         tl = build_timeline(profile_for(user, pid), settings, config(), reference, age_band,
-                            can_see=user.can_see)
+                            can_see=user.can_see,
+                            help_sites=site_categories(settings) if user.professional else None)
         if user.role == "single":
             return for_person(tl)
-        if user.professional:
-            p = profile_for(user, pid)
-            add_help_visits(tl["days"], DayStore(settings.cache_dir).days(p.cache_name), site_categories(settings))
         return {**tl, "notes": notes.notes(pid), "seen": notes.seen(pid)}
 
     # ---- onboarding and care plan ----
@@ -842,7 +862,7 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if not person and user.professional:
             records = list(DayStore(settings.cache_dir).days(p.cache_name))
             services = assistant.services_context(records, focus) or {}
-            by_kind = assistant.sites_context(records, site_categories(settings))
+            by_kind = assistant.sites_context(records, site_categories(settings), focus)
             if by_kind:
                 services["sites"] = by_kind
             if services:

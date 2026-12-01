@@ -155,12 +155,20 @@ def list_category(host: str, lists: dict[str, str]) -> tuple[str | None, bool]:
 
 # ── Sites of a day ───────────────────────────────────────────────────────────────────────────
 
+def _hhmm(minute: int) -> str:
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
 def _visits(minutes: np.ndarray) -> dict[str, Any]:
     """Sorted minutes of the day with traffic -> visits (a new one after VISIT_GAP_MIN), minutes and starts. Minutes are
-    those with traffic, not from the first to the last: a widget that polls every few minutes would count for hours."""
-    starts = [int(x) for i, x in enumerate(minutes) if i == 0 or x - minutes[i - 1] > VISIT_GAP_MIN]
-    return {"visits": len(starts), "minutes": int(len(minutes)),
-            "starts": [f"{s // 60:02d}:{s % 60:02d}" for s in starts[:MAX_STARTS]]}
+    those with traffic, not from the first to the last: a widget that polls every few minutes would count for hours.
+    "spans": [first, last] minute of the first MAX_STARTS visits, so that visits of several help sites can be joined
+    with the listed ones (help_visits); never shown."""
+    first = [i for i, x in enumerate(minutes) if i == 0 or x - minutes[i - 1] > VISIT_GAP_MIN]
+    last = [i - 1 for i in first[1:]] + [len(minutes) - 1]
+    return {"visits": len(first), "minutes": int(len(minutes)),
+            "starts": [_hhmm(int(minutes[i])) for i in first[:MAX_STARTS]],
+            "spans": [[int(minutes[a]), int(minutes[b])] for a, b in list(zip(first, last))[:MAX_STARTS]]}
 
 
 def day_sites(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str] | None = None,
@@ -229,8 +237,10 @@ class SiteStore:
     """<home>/site_categories.json: hostname -> answer. It shows which sites people visited, so it
     stays on this machine, readable by its owner only, and is never in git."""
 
+    FILE = "site_categories.json"
+
     def __init__(self, home: Path):
-        self.path = Path(home) / "site_categories.json"
+        self.path = Path(home) / self.FILE
 
     def load(self) -> dict[str, dict[str, Any]]:
         """Raises ValueError for an unreadable file: overwriting it would lose every answer."""
@@ -357,11 +367,40 @@ def by_category(sites: dict[str, Any] | None, cats: Categories) -> dict[str, lis
     return out
 
 
-def help_visits(sites: dict[str, Any] | None, cats: Categories) -> dict[str, Any] | None:
-    """Visits to help sites that no fixed list has (the listed ones are in daily.site_visits already)."""
-    found = [(h, v) for h, v in by_category(sites, cats).get("help", [])
-             if list_category(h, cats.lists)[0] != "help"]
+def _complete_spans(v: dict[str, Any] | None) -> list[list[int]] | None:
+    """The visits of a site as [first, last] minutes, or None when the record does not hold all of them (older records,
+    or more than MAX_STARTS visits)."""
+    spans = (v or {}).get("spans")
+    return spans if isinstance(spans, list) and len(spans) == v.get("visits") else None
+
+
+def help_visits(sites: dict[str, Any] | None, cats: Categories,
+                listed: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Visits to help sites that no fixed list has, joined with `listed` (daily.site_visits of the listed
+    mental-health sites, which counts those already), or None when there are no such sites.
+
+    Counted as daily.site_visits counts: a visit ends after VISIT_GAP_MIN minutes without traffic to any of these
+    sites (reading two help sites at once is one visit), and lasts from its first to its last minute (at least 1).
+    Where a record does not hold the times of every visit, that site's visits and minutes are added as they are."""
+    found = [v for h, v in (sites or {}).items()
+             if list_category(h, cats.lists)[0] != "help" and cats.info(h)["category"] == "help"]
     if not found:
         return None
-    return {"visits": sum(v["visits"] for _, v in found), "minutes": sum(v["minutes"] for _, v in found),
-            "starts": sorted({s for _, v in found for s in v["starts"]})}
+    spans: list[list[int]] = []
+    visits = minutes = 0
+    starts: set[str] = set()
+    for v in [*found, *([listed] if listed else [])]:
+        s = _complete_spans(v)
+        if s is None:
+            visits, minutes = visits + int(v.get("visits") or 0), minutes + int(v.get("minutes") or 0)
+            starts.update(v.get("starts") or [])
+        else:
+            spans += s
+    joined: list[list[int]] = []
+    for a, b in sorted(spans):
+        if joined and a - joined[-1][1] <= VISIT_GAP_MIN:
+            joined[-1][1] = max(joined[-1][1], b)
+        else:
+            joined.append([a, b])
+    return {"visits": visits + len(joined), "minutes": minutes + sum(max(1, b - a) for a, b in joined),
+            "starts": sorted(starts | {_hhmm(a) for a, _ in joined})}

@@ -537,7 +537,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
             obs["in_use_note"] = (f"{round(unknown * 100)} % of the traffic had no hostname, so use "
                                   "such as calls may be missing from the time in use.")
         sens = sensitive_metrics(m, metric_baseline)
-        visits = (activity[i] or {}).get("site_visits") or {}
+        visits = {g: {k: x for k, x in v.items() if k != "spans"}          # spans: for sites.help_visits only
+                  for g, v in ((activity[i] or {}).get("site_visits") or {}).items()}
         obs["site_visits"] = visits          # per site group: visits, start times, minutes (clinicians)
         obs["sensitive"] = [_sensitive_item(k, labels(k) if labels else metric_names.plain(k), _num(m[k]), visits)
                             for k in sens]
