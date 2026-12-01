@@ -50,6 +50,22 @@ def test_sites_count_as_their_organisation():
     assert orgs.counted_organisation("studynet.unisg.ch") == "unisg.ch"       # only the sync host is out
 
 
+def test_one_service_counts_once():
+    """HP, 30.11.: Microsoft 365 apps syncing at night reached 12 Microsoft domains in one slot."""
+    microsoft = ["roaming.officeapps.live.com", "x.sharepoint.com", "api.onedrive.com", "y.microsoftpersonalcontent.com",
+                 "mobile.events.data.microsoft.com", "z.azurewebsites.net", "b.appcenter.ms", "substrate.office.com",
+                 "edge.skype.com", "outlook.cloud.microsoft", "login.microsoftonline.com", "a.office.net"]
+    assert {orgs.counted_organisation(h) for h in microsoft} == {"microsoft"}
+    # other services stay apart (joining them cost too much recall, see the doc)
+    assert orgs.counted_organisation("i.instagram.com") == "instagram.com"
+    assert orgs.counted_organisation("www.gstatic.com") == "gstatic.com"
+    assert orgs.counted_organisation("autodiscover-s.outlook.com") is None       # account discovery: sync
+    # ad and analytics networks stay apart: they show content being loaded
+    assert orgs.counted_organisation("securepubads.g.doubleclick.net") == "doubleclick.net"
+    assert orgs.counted_organisation("www.google-analytics.com") == "google-analytics.com"
+    assert orgs.counted_organisation("dns.quad9.net") is None and orgs.counted_organisation("dns.google") is None
+
+
 def _packets(rows):
     ts = pd.to_datetime([f"2026-11-29 {t}" for t, _ in rows])
     return pd.DataFrame({"Timestamp": ts, "ResolvedHost": [h for _, h in rows],
@@ -294,3 +310,40 @@ def test_calls_to_bare_addresses_count_when_switched_on():
     assert days[1]["observed"]["online_hours"] == 4 + 5 / 60 and out["params"]["active_hostless"] == 1000
     acts[0].pop("orgs_hostless")                                      # an older record without the counts
     assert ob.build(days, acts, {}, active_orgs=8, active_hostless=1000)["params"]["active_rule_reason"] == "missing"
+
+
+def test_a_laptop_left_on_gets_its_own_cutoff():
+    days, acts = _night_of_syncing()
+    for a in acts:
+        phone, laptop = list(a["orgs"]), [0] * BINS
+        for s in range(0, 6 * 12):
+            laptop[s] = 9                                          # the laptop's own background at night
+        a["orgs_devices"] = {"phone": phone, "laptop": laptop}
+        a["orgs"] = [max(x, y) for x, y in zip(phone, laptop)]
+    ob.build(days, acts, {}, active_orgs=8)
+    assert days[1]["observed"]["night_minutes"] == 360             # one cutoff: the laptop looks like use
+    out = ob.build(days, acts, {}, active_orgs=8, device_cutoffs={"laptop": 11})
+    assert days[1]["observed"]["night_minutes"] == 0 and days[1]["observed"]["online_hours"] == 4
+    assert out["params"]["active_device_cutoffs"] == {"laptop": 11}
+    acts[0].pop("orgs_devices")                                    # an older record without them
+    assert ob.build(days, acts, {}, active_orgs=8, device_cutoffs={"laptop": 11})["params"]["active_rule_reason"] == "missing"
+    validate_in_use({"device_cutoffs": {"karla_laptop": 11, "10.42.2.21": 6}})
+    with pytest.raises(ValueError):
+        validate_in_use({"device_cutoffs": {"laptop": 0}})
+
+
+def test_real_devices_are_named_by_the_profile_and_renamed_for_the_person(tmp_path):
+    from cmn_frontend.export import tasks
+    s = make_run(tmp_path)
+    ProfileStore(s).upsert(Profile("karla", "Karla", DS, all_devices=True, devices=[Device(PHONE_IP, "karla_phone")],
+                                   in_use={"rule": "orgs", "cutoff": 6, "device_cutoffs": {"karla_phone": 6, "10.42.9.9": 11}}))
+    t = tasks(s, [DS])[0]
+    assert t[3] == {PHONE_IP: "karla_phone"} and t[4]["cutoff"] == 6     # the source task names her devices
+    export_dataset(*t[:1], s, ips=t[1], cache_name=t[2], labels=t[3], in_use=t[4])
+    rec = store.DayStore(s.cache_dir).load(DS, date(2026, 11, 8))
+    assert list(rec["activity"]["orgs_devices"]) == ["karla_phone"]
+    tl = {"persona": {"id": "x", "name": "x"}, "profile": {"devices": [{"ip": PHONE_IP, "label": "karla_phone"}]},
+          "days": [], "observed": {"params": {"active_device_cutoffs": {"karla_phone": 6, "10.42.9.9": 11}},
+                                   "flags": [], "tracks": [], "reference": None}}
+    out = api.for_person(tl)
+    assert out["observed"]["params"]["active_device_cutoffs"] == {"Device 1": 6, "Device 2": 11}

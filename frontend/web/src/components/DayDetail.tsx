@@ -23,21 +23,28 @@ type Props = {
   activeOrgs?: number;
   /** Organisation rule: packets without a hostname in 5 minutes that also count (calls, games). */
   activeHostless?: number;
+  /** Organisation rule: a device's own cutoff (by device name), e.g. a laptop left on at night. */
+  activeDeviceCutoffs?: Record<string, number>;
   /** Why the organisation rule is (not) used (params.active_rule_reason). */
   ruleReason?: string;
 };
 
 /** The "How is in use counted?" text for the rule the overview used. */
 export function inUseExplanation(rule: InUseRule, activePackets: number, activeOrgs: number | undefined,
-                                 reason: string | undefined, activeHostless?: number): string {
+                                 reason: string | undefined, activeHostless?: number,
+                                 deviceCutoffs?: Record<string, number>): string {
   if (rule === "orgs") {
     const calls = activeHostless
       ? ` Calls and games, which go to addresses without a hostname, count from ${activeHostless} such packets.`
       : " Calls and games mostly go to addresses without a hostname and are not counted.";
+    const own = Object.entries(deviceCutoffs ?? {});
+    const perDevice = own.length
+      ? ` Some devices have their own cutoff, measured on a night they lay untouched: ${own.map(([d, c]) => `${deviceRole(d)} ${c}`).join(", ")}.`
+      : "";
     return `A device counts as in use for 5 minutes when it exchanged traffic with at least ${activeOrgs} different `
       + "organisations (sites and apps with the services they load). Mail and calendar sync, the phone's own system "
       + "services and content-delivery networks do not count, and devices are counted one by one. Use of a single "
-      + `app (a chat, music) can stay below this, so short or single-app use may be missing.${calls}`;
+      + `app (a chat, music) can stay below this, so short or single-app use may be missing.${perDevice}${calls}`;
   }
   const base = `A device counts as in use for 5 minutes when it sends at least ${activePackets} packets in them; `
     + "background syncing alone does not count.";
@@ -61,7 +68,7 @@ export function orgsInUse(orgs: number[], cutoff: number, hostless?: number[], h
 }
 
 export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phaseLabels, activePackets = 50,
-                            activeRule = "packets", activeOrgs, activeHostless, ruleReason }: Props) {
+                            activeRule = "packets", activeOrgs, activeHostless, activeDeviceCutoffs, ruleReason }: Props) {
   const [detail, setDetail] = useState<DD | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [onlyClinical, setOnlyClinical] = useState(false);
@@ -75,8 +82,9 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
   const devices = useMemo(() => {
     const fromBlocks = (detail?.blocks ?? []).map((b) => b.device);
     const fromTraffic = Object.keys(detail?.activity?.devices ?? {});
-    return [...new Set([...fromTraffic, ...fromBlocks])].sort((a, b) => deviceRole(b).localeCompare(deviceRole(a)));
-  }, [detail]);
+    const fromOrgs = activeRule === "orgs" ? Object.keys(detail?.activity?.orgs_devices ?? {}) : [];
+    return [...new Set([...fromTraffic, ...fromOrgs, ...fromBlocks])].sort((a, b) => deviceRole(b).localeCompare(deviceRole(a)));
+  }, [detail, activeRule]);
 
   // Minutes in use per hour and device, by the same rule as the overview: a 5-minute slot counts when
   // the device sent at least `activePackets` packets in it, or (organisation rule) reached at least
@@ -88,9 +96,10 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
     const binMin = act.bin_minutes;
     const zeros = Array<number>(act.total.length).fill(0);
     const perDevice = (d: string) => byOrgs
-      ? hourlyInUse(orgsInUse(act.orgs_devices![d] ?? zeros, activeOrgs!, act.orgs_hostless_devices?.[d], activeHostless), 1, binMin)
+      ? hourlyInUse(orgsInUse(act.orgs_devices![d] ?? zeros, activeDeviceCutoffs?.[d] ?? activeOrgs!,
+                              act.orgs_hostless_devices?.[d], activeHostless), 1, binMin)
       : hourlyInUse(act.devices[d], activePackets, binMin);
-    const series = devices.filter((d) => act.devices[d]).map((d, i) => ({
+    const series = devices.filter((d) => act.devices[d] || (byOrgs && act.orgs_devices![d])).map((d, i) => ({
       name: deviceRole(d), type: "bar", barGap: "10%", barCategoryGap: "30%",
       data: perDevice(d),
       itemStyle: { color: deviceColor(d, i), borderRadius: [2, 2, 0, 0] },
@@ -112,7 +121,7 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
       },
       series,
     };
-  }, [detail, devices, activePackets, activeOrgs, activeHostless, byOrgs]);
+  }, [detail, devices, activePackets, activeOrgs, activeHostless, activeDeviceCutoffs, byOrgs]);
 
   const activityOption = useMemo(() => {
     if (!detail?.activity) return null;
@@ -161,7 +170,8 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
         <details className="howto">
           <summary>How is "in use" counted?</summary>
           <p>
-            {inUseExplanation(byOrgs ? "orgs" : "packets", activePackets, activeOrgs, ruleReason, activeHostless)} A day runs from
+            {inUseExplanation(byOrgs ? "orgs" : "packets", activePackets, activeOrgs, ruleReason, activeHostless,
+                              activeDeviceCutoffs)} A day runs from
             midnight to midnight, so a late evening can show up on the next day.
           </p>
         </details>

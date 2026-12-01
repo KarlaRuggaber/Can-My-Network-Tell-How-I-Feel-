@@ -8,7 +8,8 @@ the same few servers, mostly the operating system's own.
 
 Per device and slot, after the thesis background filter (metrics.common.drop_background), this
 counts the different registered domains ("organisations", e.g. galaxus.com for static03.galaxus.com)
-that the device exchanged traffic with. Left out:
+that the device exchanged traffic with; Microsoft 365's many domains count once (SERVICE_FAMILIES).
+Left out:
 
 - mail, calendar and contacts sync (it runs around the clock),
 - operating system and infrastructure: Apple and iCloud services, content-delivery and DNS networks,
@@ -47,6 +48,7 @@ import pandas as pd
 SYNC_HOST_PATTERNS = [
     r"\.tm\.svc\.cloud\.microsoft$",                  # Outlook app sync (atm2.outlook.mira.tm.svc…)
     r"^outlook\.(office365|office|live)\.com$",
+    r"^autodiscover(-s)?\.",                          # Exchange account discovery (Outlook, iOS Mail)
     r"^(imap|pop|pop3|smtp)\d*\.",                    # any IMAP/POP/SMTP server
     r"(^|[.-])(caldav|carddav)[.-]",                  # caldav.gmx.net, p185-caldav.icloud.com
     r"^calendar\.google\.com$",
@@ -65,11 +67,28 @@ INFRA_ORGS = frozenset({
     "3gppnetwork.org",
     # certificate checks
     "digicert.com",
+    # public DNS resolvers (encrypted DNS: the lookups themselves are not visible, see the doc)
+    "quad9.net", "dns.google", "cloudflare-dns.com", "nextdns.io", "adguard-dns.com", "opendns.com",
 })
 INFRA_HOST_PATTERNS = [
     r"\.arpa$",          # DNS service discovery (_dns.resolver.arpa, service.arpa), reverse lookups
     r"\.apple$",         # Apple's own top-level domain (token.safebrowsing.apple)
 ]
+
+# One service, many registered domains: counted as one organisation. Found on the HP (30.11.):
+# Microsoft 365 apps (OneDrive, Outlook, Teams) syncing at night reached 12 Microsoft domains in one
+# slot. Only Microsoft is joined: joining Google, Meta, YouTube, Snapchat, TikTok and others as well
+# was tested and cost far more than it gave (scripted people, cutoff 7: recall 0.71 -> 0.49, at night
+# 0.72 -> 0.30), because ordinary web use loads several of their domains (process/BackgroundTraffic.md).
+SERVICE_FAMILIES: dict[str, tuple[str, ...]] = {
+    "microsoft": ("microsoft.com", "microsoftonline.com", "live.com", "live.net", "outlook.com", "hotmail.com",
+                  "office.com", "office.net", "office365.com", "sharepoint.com", "sharepointonline.com",
+                  "onedrive.com", "1drv.com", "1drv.ms", "microsoftpersonalcontent.com", "svc.ms",
+                  "azure.com", "azure.net", "azurewebsites.net", "windows.net", "windows.com",
+                  "cloud.microsoft", "skype.com", "skypeassets.com", "appcenter.ms", "msauth.net",
+                  "msftauth.net", "gfx.ms", "aka.ms", "lync.com", "msocdn.com", "msn.com", "bing.com"),
+}
+FAMILY_OF = {d: f for f, domains in SERVICE_FAMILIES.items() for d in domains}
 
 # Background of this deployment, not of phones in general: kept apart from the generic lists so a
 # new site knows what to replace (a person's own pollers come from their calibration night).
@@ -96,7 +115,7 @@ _TWO_PART_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", 
                       "com.br", "co.nz", "co.za", "com.cn", "com.tr", "co.in", "co.kr"}
 _CNAME_TOKEN = re.compile(r"^(?:b['\"])?([A-Za-z0-9_.-]+?)\.?['\"]?$")
 
-ALGO_VERSION = "3"          # bump when the counting itself changes (not only the lists)
+ALGO_VERSION = "4"          # bump when the counting itself changes (not only the lists)
 
 
 def signature(exclude: Iterable[str] = ()) -> str:
@@ -104,7 +123,8 @@ def signature(exclude: Iterable[str] = ()) -> str:
     rule is applied only when all of a person's records carry the current signature."""
     h = hashlib.md5()
     for part in (ALGO_VERSION, SYNC_HOST_PATTERNS, sorted(INFRA_ORGS), INFRA_HOST_PATTERNS,
-                 sorted(DEPLOYMENT_ORGS), DEPLOYMENT_HOST_PATTERNS, LOCAL_SUFFIXES, COUNT_DNS_LOOKUPS,
+                 sorted(DEPLOYMENT_ORGS), DEPLOYMENT_HOST_PATTERNS, sorted(FAMILY_OF.items()),
+                 LOCAL_SUFFIXES, COUNT_DNS_LOOKUPS,
                  MIN_ORG_PACKETS, sorted(_TWO_PART_SUFFIXES), sorted(normalise_host(h) or "" for h in exclude)):
         h.update(repr(part).encode())
     return h.hexdigest()[:10]
@@ -147,7 +167,7 @@ def counted_organisation(host: str | None, exclude: frozenset[str] = frozenset()
     org = organisation(h)
     if org in INFRA_ORGS or org in DEPLOYMENT_ORGS or org in exclude:
         return None
-    return org
+    return FAMILY_OF.get(org, org)
 
 
 def cname_heads(df: pd.DataFrame) -> dict[str, str]:
@@ -285,7 +305,8 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
     """The day record's organisation fields, or None when the data has no hostnames.
 
     orgs: per slot, the most different organisations of any one device (the person is in use when
-    any device is); orgs_devices: the same per named device (ip_to_device); orgs_version: signature()
+    any device is); orgs_devices: the same per device (named by ip_to_device, else by its IP: each
+    device can have its own cutoff, Profile.in_use "device_cutoffs"); orgs_version: signature()
     of the lists used; orgs_unknown_share: share of the day's traffic packets without a hostname
     (high: the count cannot see much of the traffic, e.g. calls to bare addresses);
     orgs_hostless / orgs_hostless_devices: traffic packets without a hostname per slot, for the
@@ -312,12 +333,15 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
     def busiest(per: dict[str, list[int]]) -> list[int]:
         return np.max(np.array(list(per.values())), axis=0).astype(int).tolist() if per else [0] * n_bins
 
+    def named(per: dict[str, list[int]]) -> dict[str, list[int]]:
+        return {ip_to_device.get(ip) or ip: c for ip, c in per.items()}
+
     return {"orgs": busiest(per_dev),
-            "orgs_devices": {ip_to_device[ip]: c for ip, c in per_dev.items() if ip in ip_to_device},
+            "orgs_devices": named(per_dev),
             "orgs_version": signature(exclude),
             "orgs_unknown_share": round(unknown, 3) if unknown is not None else None,
             "orgs_hostless": busiest(host_dev),
-            "orgs_hostless_devices": {ip_to_device[ip]: c for ip, c in host_dev.items() if ip in ip_to_device}}
+            "orgs_hostless_devices": named(host_dev)}
 
 
 def per_slot(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,

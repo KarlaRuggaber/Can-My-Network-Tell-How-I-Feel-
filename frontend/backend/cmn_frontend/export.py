@@ -19,6 +19,7 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timezone
+from typing import Any
 
 from . import daily
 from .groundtruth import load_devices
@@ -138,11 +139,14 @@ def tasks(settings: Settings, datasets: list[str] | None) -> list[tuple]:
     from .profiles import ProfileStore
     sources = datasets or list_datasets(settings.processed_dir)
     profiles = ProfileStore(settings).all()
-    whole = {}
+    whole: dict[str, Any] = {}
     for p in profiles:
         if p.view_key == "all" and p.source not in whole:
-            whole[p.source] = p.in_use
-    out: list[tuple] = [(ds, None, ds, None, whole.get(ds)) for ds in sources]
+            whole[p.source] = p
+    # a whole-source profile also names the devices (real people are not in the runner's devices.csv)
+    out: list[tuple] = [(ds, None, ds,
+                         ({d.ip: d.label or d.ip for d in whole[ds].devices} or None) if ds in whole else None,
+                         whole[ds].in_use if ds in whole else None) for ds in sources]
     seen = set()
     for p in profiles:
         if p.view_key == "all" or p.source not in sources or p.cache_name in seen:

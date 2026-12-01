@@ -89,3 +89,24 @@ def test_calibration_end_to_end(tmp_path, monkeypatch, capsys):
     out = ob.build(days, acts, {}, active_orgs=rule["cutoff"], orgs_version=rule["version"])
     assert out["params"]["active_rule"] == "orgs"
     assert calibrate.main(["nobody", "--night", "2026-11-09"]) == 1
+
+
+def test_each_device_gets_its_own_cutoff_and_silent_devices_are_named():
+    """HP, 01.12.: Karla's MacBook, left on, reached 10 organisations at night; her phone at most 5."""
+    names = {PHONE: "phone", MAC: "laptop", "10.42.2.99": "tablet"}
+    r = calibrate.calibrate([(START, _night())], 48, names)
+    assert r["device_cutoffs"] == {"phone": 6, "laptop": 2} and r["silent_devices"] == ["tablet"]
+    # the laptop calibrated on another night keeps its cutoff; the person's is the highest
+    prop = calibrate.proposed_in_use({"device_cutoffs": {"laptop": 11, "tablet": 4}}, r,
+                                     [(START, START.replace(hour=5))], 0.2, 1)
+    assert prop["device_cutoffs"] == {"laptop": 2, "tablet": 4, "phone": 6} and prop["cutoff"] == 6
+    prop = calibrate.proposed_in_use({"device_cutoffs": {"desktop": 11}}, r, [(START, START.replace(hour=5))], 0.2, 1)
+    assert prop["cutoff"] == 11 and prop["calibration"]["silent_devices"] == ["tablet"]
+
+
+def test_one_device_can_be_calibrated_on_its_own_night():
+    names = {PHONE: "phone", MAC: "laptop"}
+    r = calibrate.calibrate([(START, _night())], 48, names, only=["laptop"])
+    assert r["device_cutoffs"] == {"laptop": 2} and r["learned"] == {"sync.drive.example": 0.25}
+    assert r["coverage"] == 0.25                                   # the laptop's own slots
+    assert calibrate.calibrate([(START, _night())], 48, names, only=["10.42.2.21"])["device_cutoffs"] == {"phone": 6}

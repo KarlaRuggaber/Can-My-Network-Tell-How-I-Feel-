@@ -113,14 +113,14 @@ def in_use_rule(p: Profile) -> dict[str, Any]:
     `version` is the signature the person's day records must carry (their own excluded hosts)."""
     iu = p.in_use or {}
     rule = iu.get("rule")
-    packets = {"rule": "packets", "cutoff": 0, "version": None, "hostless": 0}
+    packets = {"rule": "packets", "cutoff": 0, "version": None, "hostless": 0, "device_cutoffs": None}
     if rule == "packets" or (rule is None and p.persona):
         return packets
     cutoff = int(iu.get("cutoff") or observed.active_orgs() or (observed.DEFAULT_ACTIVE_ORGS if rule == "orgs" else 0))
     if cutoff <= 0:
         return packets
     return {"rule": "orgs", "cutoff": cutoff, "version": orgs.signature(iu.get("exclude") or ()),
-            "hostless": int(iu.get("hostless") or 0)}
+            "hostless": int(iu.get("hostless") or 0), "device_cutoffs": iu.get("device_cutoffs") or None}
 
 
 def orgs_cutoff(p: Profile) -> int:
@@ -190,10 +190,11 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          lambda k: labels.get(k, k),
                          reference=typical_reference(settings, profile, reference_source, age_band, can_see,
                                                      rule=observed.effective_rule(activity, rule["cutoff"], rule["version"],
-                                                                                  rule["hostless"])),
+                                                                                  rule["hostless"], rule["device_cutoffs"])),
                          day_types=day_types, focus=clinical.get("focus"), normals=clinical.get("normals"),
                          changes=care_mod.change_flags_on(care.get("clinical")),   # one rule: the care plan's (K5)
-                         active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"])
+                         active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"],
+                         device_cutoffs=rule["device_cutoffs"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
     return {
@@ -229,7 +230,7 @@ def _reference_values(p: Profile, settings: Settings) -> tuple[dict[str, list[fl
     The person's away periods (holidays, hospital stays) are left out, as in their own usual range."""
     rule = in_use_rule(p)
     key = (p.id, p.cache_name, p.reference_mode, p.baseline_first, p.baseline_last, observed.active_packets(),
-           tuple(rule.values()), *_folder_sig(p, settings), _mtime(settings.home_dir / "care.json"))
+           repr(rule), *_folder_sig(p, settings), _mtime(settings.home_dir / "care.json"))
     if key in _REF_CACHE:
         return _REF_CACHE[key]
     records = list(DayStore(settings.cache_dir).days(p.cache_name))
@@ -241,7 +242,8 @@ def _reference_values(p: Profile, settings: Settings) -> tuple[dict[str, list[fl
     day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
                  for d in days}
     out = observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types,
-                         active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"])
+                         active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"],
+                         device_cutoffs=rule["device_cutoffs"])
     mode = p.reference_mode
     vals = observed.track_values(
         days, lambda d: d["complete"] and d["observed"]["has_data"] and d["observed"]["day_type"] != "away_period"
@@ -344,7 +346,7 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
     home = settings.home_dir
     key = (repr(p.to_json()), n_files, newest,
            _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
-           _mtime(settings.fasl_config), observed.active_packets(), tuple(in_use_rule(p).values()),
+           _mtime(settings.fasl_config), observed.active_packets(), repr(in_use_rule(p)),
            reference_source_default(), norms.age_band(),
            ref_sig if ref_sig is not None else reference_signature(settings))
     hit = _ATTENTION_CACHE.get(p.id)
@@ -359,6 +361,14 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
     return out
 
 
+def person_device_names(profile_devices: list[dict[str, Any]], keys: Any) -> dict[str, str]:
+    """"Device 1", "Device 2", ... for the person's own view: the profile's devices in their order,
+    then any other device (named by its IP), so the same device has the same name everywhere."""
+    order = [d.get("label") or d.get("ip") for d in profile_devices]
+    order += sorted(k for k in set(keys) if k not in order)
+    return {k: f"Device {i + 1}" for i, k in enumerate(dict.fromkeys(order))}
+
+
 def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     """What a single-profile user (the person themself) may see.
 
@@ -366,6 +376,11 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     suggest symptoms (no expectation or placebo effect). The second period is called "Recent".
     """
     tl = dict(tl)
+    cutoffs = ((tl.get("observed") or {}).get("params") or {}).get("active_device_cutoffs")
+    if cutoffs:    # device names of scripted runs name the condition: renamed as in the day view
+        names = person_device_names(tl["profile"].get("devices") or [], cutoffs)
+        tl["observed"] = {**tl["observed"], "params": {**tl["observed"]["params"],
+                          "active_device_cutoffs": {names[k]: v for k, v in cutoffs.items()}}}
     tl["persona"] = {"id": tl["persona"]["id"], "name": tl["persona"]["name"], "source": "",
                      "scripted": False, "condition": "", "summary": "", "profile": None,
                      "baseline_profile": None, "expected": {}, "episode": None}
@@ -691,9 +706,9 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         activity = rec.get("activity")
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
-            names = {d: f"Device {i + 1}" for i, d in enumerate(
-                dict.fromkeys(list(activity.get("devices", {})) + list(activity.get("orgs_devices", {}))
-                              + list(activity.get("orgs_hostless_devices", {}))))}
+            names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
+                                        list(activity.get("devices", {})) + list(activity.get("orgs_devices", {}))
+                                        + list(activity.get("orgs_hostless_devices", {})))
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
             for key in ("orgs_devices", "orgs_hostless_devices"):
                 if key in activity:

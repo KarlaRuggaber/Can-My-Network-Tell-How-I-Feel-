@@ -53,7 +53,8 @@ class Profile:
     # How "in use" is counted (observed.py, orgs.py); None: packets for scripted personas, else the
     # CMN_ACTIVE_ORGS default. Keys: rule ("packets" | "orgs"), cutoff (organisations per 5 min),
     # exclude (the person's own background hosts), hostless (packets without a hostname per 5 min
-    # that also count, for calls and games; 0: off), criteria_filter (bool), calibration (report).
+    # that also count, for calls and games; 0: off), device_cutoffs (device name or IP -> its own
+    # cutoff, e.g. a laptop left on at night), criteria_filter (bool), calibration (report).
     in_use: dict[str, Any] | None = None
 
     @property
@@ -151,6 +152,10 @@ def validate_in_use(in_use: dict[str, Any]) -> None:
     if not isinstance(exclude, list) or not all(isinstance(h, str) and _HOST_RE.match(h.strip().lower().rstrip("."))
                                                 for h in exclude):
         raise ValueError("in_use.exclude: a list of hostnames")
+    dc = in_use.get("device_cutoffs")
+    if dc is not None and (not isinstance(dc, dict) or not all(
+            isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 50 for k, v in dc.items())):
+        raise ValueError("in_use.device_cutoffs: device name or IP -> a whole number from 1 to 50")
     hostless = in_use.get("hostless")
     if hostless is not None and (isinstance(hostless, bool) or not isinstance(hostless, int) or hostless < 0):
         raise ValueError("in_use.hostless: packets without a hostname per 5 minutes (0: off)")

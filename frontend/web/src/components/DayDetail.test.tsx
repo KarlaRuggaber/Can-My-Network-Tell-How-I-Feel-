@@ -27,4 +27,10 @@ describe("in use per device", () => {
     expect(orgsInUse(orgs, 8, hostless, 1000)[276]).toBe(1);
     expect(inUseExplanation("orgs", 50, 8, "ok", 1000)).toContain("count from 1000 such packets");
   });
+
+  it("names devices with their own cutoff", () => {
+    const text = inUseExplanation("orgs", 50, 6, "ok", undefined, { karla_laptop: 11 });
+    expect(text).toContain("own cutoff");
+    expect(text).toContain("11");
+  });
 });
