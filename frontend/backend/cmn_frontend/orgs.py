@@ -329,11 +329,15 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
     (high: the count cannot see much of the traffic, e.g. calls to bare addresses);
     orgs_hostless / orgs_hostless_devices: traffic packets without a hostname per slot, for the
     busiest device and per named device (calls and games go to bare addresses: Profile.in_use
-    "hostless" counts a device as in use from that many, see observed.py)."""
+    "hostless" counts a device as in use from that many, see observed.py); orgs_top: per slot
+    ("HH:MM") the TOP_PER_SLOT organisations with the most packets, over all the person's devices,
+    also in slots not counted as use (the assistant names them for professionals: what was in use,
+    and which apps refreshed in the background)."""
     exclude = list(exclude)
     if df_day.empty:          # an empty day has no organisations (not "unknown")
         return {"orgs": [0] * n_bins, "orgs_devices": {}, "orgs_version": signature(exclude),
-                "orgs_unknown_share": None, "orgs_hostless": [0] * n_bins, "orgs_hostless_devices": {}}
+                "orgs_unknown_share": None, "orgs_hostless": [0] * n_bins, "orgs_hostless_devices": {},
+                "orgs_top": {}}
     pairs = slot_orgs(df_day, day, bin_min, n_bins, exclude, known_ips=ip_to_device)
     if pairs is None:
         return None
@@ -357,7 +361,24 @@ def activity_orgs(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
             "orgs_version": signature(exclude),
             "orgs_unknown_share": round(unknown, 3) if unknown is not None else None,
             "orgs_hostless": busiest(host_dev),
-            "orgs_hostless_devices": host_dev}
+            "orgs_hostless_devices": host_dev,
+            "orgs_top": top_per_slot(pairs, bin_min)}
+
+
+TOP_PER_SLOT = 5
+
+
+def top_per_slot(pairs: pd.DataFrame, bin_min: int, n: int = TOP_PER_SLOT) -> dict[str, list[list[Any]]]:
+    """Per slot ("HH:MM") the n organisations with the most packets, over all devices."""
+    if pairs is None or pairs.empty:
+        return {}
+    per = pairs.groupby(["slot", "org"], sort=False)["packets"].sum().reset_index()
+    per = per.sort_values(["slot", "packets", "org"], ascending=[True, False, True])
+    out: dict[str, list[list[Any]]] = {}
+    for slot, g in per.groupby("slot", sort=True):
+        minute = int(slot) * bin_min
+        out[f"{minute // 60:02d}:{minute % 60:02d}"] = [[o, int(k)] for o, k in g.head(n)[["org", "packets"]].itertuples(index=False)]
+    return out
 
 
 def per_slot(df_day: pd.DataFrame, day, bin_min: int, n_bins: int,
