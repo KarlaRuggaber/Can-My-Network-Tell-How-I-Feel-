@@ -548,8 +548,15 @@ def test_crisis_help_speaks_german_and_ignores_idioms():
     for q in ("This chart is killing me", "Cut me some slack, how was Monday?", "Meine Pflanzen sterben, und meine Nächte?",
               "Why did it end at 2am?"):
         assert "".join(assistant.with_crisis_help(["Later nights."], q)) == "Later nights.", q
-    for q in ("I want to hurt myself", "ich möchte sterben", "Ich will einfach sterben", "thinking about suicide"):
+    for q in ("I want to hurt myself", "ich möchte sterben", "Ich will einfach sterben", "thinking about suicide",
+              # Thierry's review of 42d2320: these lost the help line when the triggers were tightened
+              "I just want to end it", "Ich will einfach nur sterben", "Ich möchte am liebsten sterben",
+              "manchmal denke ich ans Sterben"):
         assert "".join(assistant.with_crisis_help(["Ok."], q)) != "Ok.", q
+    # "will" and "was" are English too: an English question gets the English line
+    out = "".join(assistant.with_crisis_help(["Ok."], "I was wondering if I will hurt myself"))
+    assert out.endswith(assistant.CRISIS_HELP)
+    assert "".join(assistant.with_crisis_help(["Ok."], "Ich will einfach nur sterben")).endswith(assistant.CRISIS_HELP_DE)
 
 
 @pytest.mark.parametrize("content", [None, "", "not hex", "00" * 8])

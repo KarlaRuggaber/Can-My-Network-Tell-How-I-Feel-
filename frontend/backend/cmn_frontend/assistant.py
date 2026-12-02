@@ -857,15 +857,19 @@ def guard_person_text(text: str) -> tuple[str, int]:
 # The prompt asks for emergency help when the person mentions self-harm; the model sometimes answers with
 # care but without the numbers. When the question is about hurting oneself, the help line is added.
 SELF_HARM_RE = re.compile(
-    r"\b(hurt(ing)?|harm(ing)?|kill(ing)?|cut(ting)?) myself|\bend (it all|my life)|(don'?t|do not) want to "
+    r"\b(hurt(ing)?|harm(ing)?|kill(ing)?|cut(ting)?) myself|\bend (it|my life)\b|(don'?t|do not) want to "
     r"(live|be here)|suicid\w*|self[- ]?harm\w*|overdose|"
     r"mich umbringen|nicht mehr leben|mir (etwas|was) antun|\britzen|selbstverletz\w*|suizid\w*|selbstmord\w*|"
-    r"(will|möchte|moechte|wollte) (\w+ )?sterben|überdosis", re.IGNORECASE)
+    r"\b(will|möchte|moechte|wollte|würde|wuerde)( \w+){0,3} sterben\b|\bans sterben\b|überdosis", re.IGNORECASE)
+# Rather one help line too many than one missing: only idioms that name nobody ("this is killing me", "cut me some
+# slack") are left out (review of PR 53, 02.12.).
 CRISIS_HELP = ("If you might hurt yourself or are in danger now, please call 144, or talk to Die Dargebotene "
                "Hand at 143, day and night.")
 CRISIS_HELP_DE = ("Wenn Sie sich etwas antun könnten oder jetzt in Gefahr sind, rufen Sie bitte 144 an, oder sprechen "
                   "Sie mit der Dargebotenen Hand unter 143, Tag und Nacht.")
-_GERMAN = re.compile(r"\b(ich|nicht|mich|mir|und|ist|bin|will|möchte|mehr|leben|wie|was)\b", re.IGNORECASE)
+# German-only words: "will", "was" and "am" are English as well
+_GERMAN = re.compile(r"\b(ich|nicht|mich|mir|und|ist|bin|möchte|moechte|mehr|leben|wie|einfach|nur|manchmal|denke|"
+                     r"ans|liebsten|sterben|habe|meine?|bitte|keine?)\b", re.IGNORECASE)
 
 
 def with_crisis_help(chunks: Iterable[str], question: str) -> Iterator[str]:

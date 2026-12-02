@@ -373,6 +373,15 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
 # Day record fields that name sites or services (orgs.top_per_slot, sites.day_sites): never in the day
 # view of any login; professionals get them through the assistant only.
 SITE_FIELDS = frozenset({"orgs_top", "sites"})
+# When a device was away from home (on mobile data): the person and professionals only, never parents
+# (review of PR 53, 02.12.). The same for the suggestions drawn from it (routine_suggest: half days, leaving and
+# coming back); parents keep the bedtime and waking suggestions.
+AWAY_FIELDS = frozenset({"devices_vpn"})
+AWAY_SUGGESTIONS = frozenset({"week", "away_from", "away_to"})
+
+
+def sees_away(user: auth.User) -> bool:
+    return user.role == "single" or user.professional
 # Day record fields keyed by device: the person sees "Device 1", ... instead of the network's labels.
 PER_DEVICE_FIELDS = ("devices", "devices_vpn", "orgs_devices", "orgs_hostless_devices")
 
@@ -705,8 +714,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         tl = build_timeline(p, settings, config(), records=records)
         activity = {d.isoformat(): rec.get("activity") or {} for d, rec in records}
         days = [{**d, "activity": activity.get(d["date"], {})} for d in tl["days"]]
-        return routine_suggest.suggest(days, c.get("routine"), c.get("away_periods") or [],
-                                       [{"ip": d.ip, "label": d.label} for d in p.devices])
+        out = routine_suggest.suggest(days, c.get("routine"), c.get("away_periods") or [],
+                                      [{"ip": d.ip, "label": d.label} for d in p.devices])
+        if not sees_away(user):
+            out["suggestions"] = [s for s in out["suggestions"] if s["field"] not in AWAY_SUGGESTIONS]
+            out["notes"] = [n for n in out["notes"] if not n.startswith("Away or at home")]
+        return out
 
     @app.put("/api/profiles/{pid}/care/clinical")
     def put_clinical(pid: str, body: ClinicalBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
@@ -796,7 +809,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         blocks = [] if user.role == "single" else blocks_on_day(load_plan(settings.run_dir, p.source), d)
         activity = rec.get("activity")
         if activity:        # which sites and services: only for professionals, through the assistant
-            activity = {k: v for k, v in activity.items() if k not in SITE_FIELDS}
+            hidden = SITE_FIELDS if sees_away(user) else SITE_FIELDS | AWAY_FIELDS
+            activity = {k: v for k, v in activity.items() if k not in hidden}
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
