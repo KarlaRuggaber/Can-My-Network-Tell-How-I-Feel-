@@ -1,8 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Config, Day, Timeline } from "../api";
 import { phaseGate } from "../lib/gate";
 import { agreement, CriteriaSummary, episodePossible } from "./CriteriaSummary";
-import { c9Days } from "./UnscoredMetrics";
+import { c9Days, UnscoredMetrics } from "./UnscoredMetrics";
 
 describe("agreement", () => {
   it("compares the gate state with the profile expectation", () => {
@@ -123,8 +123,19 @@ describe("C9 flag", () => {
       { date: "2026-11-09", metrics: ["C9_F1_CrisisLineHits", "C9_F4_Forum"] },
       { date: "2026-11-10", metrics: ["C9_F4_Forum"] },
     ]);
-    // reddit fallback count is never a signal, however high
+    // an old reddit.com packet count is never a signal, however high
     const reddit = tl.days.map((d) => ({ ...d, metrics: { C9_F4_SelfHarmForumVisits: 335382 } }));
     expect(c9Days({ ...tl, days: reddit, baseline_stats: { C9_F4_SelfHarmForumVisits: { mean: 0, sd: 0, n: 2 } } })).toEqual([]);
+  });
+
+  it("says that self-harm forums have no value, not that they are always 0", () => {
+    const days = tl.days.map((d) => ({ ...d, metrics: { C9_F1_CrisisLineHits: 0, C9_F4_SelfHarmForumVisits: null } }));
+    render(<UnscoredMetrics tl={{ ...tl, days }} cfg={cfg} selectedDay={null} onSelectDay={() => undefined} step={5} />);
+    const closed = screen.queryByRole("button", { name: /Show charts of the other criteria/ });   // collapsed in newer views
+    if (closed) fireEvent.click(closed);
+    const zero = screen.getByText(/^Always 0:/), missing = screen.getByText(/^No value/);
+    expect(missing.textContent).toMatch(/cannot be measured.*self.?harm/i);
+    expect(zero.textContent).not.toMatch(/self.?harm/i);
+    expect(zero.textContent).toMatch(/crisis/i);
   });
 });

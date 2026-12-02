@@ -1317,15 +1317,14 @@ def _fn_suicide_method_query_ratio(df: pd.DataFrame, *_):
     return (hits/total if total else np.nan, {"hits": hits, "total": total})
 
 def _fn_self_harm_forum_visits(df: pd.DataFrame, *_):
-    # Needs URL (best) or falls back to SLD==reddit.com
-    if "URL" in df.columns:
-        patt = re.compile("|".join(SELF_HARM_FORUM_PATTERNS), re.I)
-        n = int(df["URL"].dropna().astype(str).str.contains(patt).sum())
-        return (float(n), {"visits": n})
-    if "SLD" in df.columns:
-        n = int(df[df["SLD"].isin({"reddit.com"})].shape[0])
-        return (float(n), {"visits": n, "note": "SLD fallback"})
-    return (np.nan, {})
+    # Needs page addresses (URL). Without them it is not available, as the other two forum metrics: the hostname
+    # says nothing about the page. Until 01.12.2026 it then counted every reddit.com packet, also Reddit's ad
+    # tracker on other sites and ordinary browsing.
+    if "URL" not in df.columns:
+        return (np.nan, {})
+    patt = re.compile("|".join(SELF_HARM_FORUM_PATTERNS), re.I)
+    n = int(df["URL"].dropna().astype(str).str.contains(patt).sum())
+    return (float(n), {"visits": n})
 
 def _fn_self_harm_forum_up_bytes(df: pd.DataFrame, *_):
     if "URL" not in df.columns or not {"Source IP","Destination IP","Length"}.issubset(df.columns):

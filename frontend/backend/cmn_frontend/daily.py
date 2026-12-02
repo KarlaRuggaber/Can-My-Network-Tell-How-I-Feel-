@@ -24,7 +24,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from . import orgs
+from . import orgs, sites
 
 # Columns the metric code reads; the rest of a partition (e.g. Capture File) is not loaded.
 _ACTIVITY_BIN_MIN = 5
@@ -114,8 +114,9 @@ def load_metric_code(app_dir: Path, ip_cache: bool | None = None) -> MetricCode:
         labels=labels,
         criterion_of=criterion_of,
         site_groups={"crisis": frozenset(getattr(common, "CRISIS_SLDS", ())),
-                     "therapy": frozenset(getattr(common, "THERAPY_SLDS", ())),
-                     "mental_health": frozenset(getattr(common, "MENTAL_HEALTH_SLDS", ()))},
+                     # without the sites that are for any doctor or illness (sites.CORRECTIONS)
+                     "therapy": frozenset(getattr(common, "THERAPY_SLDS", ())) - set(sites.CORRECTIONS),
+                     "mental_health": frozenset(getattr(common, "MENTAL_HEALTH_SLDS", ())) - set(sites.CORRECTIONS)},
     )
 
 
@@ -196,10 +197,9 @@ TIMING_FEATURES = frozenset({
 })
 
 
-def in_use_rows(df_day: pd.DataFrame, day: date, bins: dict[str, Any], ip_to_device: dict[str, str],
-                options: InUseOptions) -> np.ndarray:
-    """Per packet: its device (by name) was in use in its slot, by the person's organisation rule
-    (the device's own cutoff, else the person's; hostless packets too when set)."""
+def active_slots(bins: dict[str, Any], options: InUseOptions) -> dict[str, np.ndarray]:
+    """Per device (by name) the slots it was in use in, by the person's organisation rule (the device's
+    own cutoff, else the person's; hostless packets too when set)."""
     n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
     cutoffs = dict(options.device_cutoffs)
     hostless = bins.get("orgs_hostless_devices") or {}
@@ -209,6 +209,14 @@ def in_use_rows(df_day: pd.DataFrame, day: date, bins: dict[str, Any], ip_to_dev
         if options.hostless and dev in hostless:
             a = a | (np.asarray(hostless[dev]) >= options.hostless)
         active[dev] = a
+    return active
+
+
+def in_use_rows(df_day: pd.DataFrame, day: date, bins: dict[str, Any], ip_to_device: dict[str, str],
+                options: InUseOptions) -> np.ndarray:
+    """Per packet: its device (by name) was in use in its slot (active_slots)."""
+    n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
+    active = active_slots(bins, options)
     if df_day.empty or not active:
         return np.zeros(len(df_day), dtype=bool)
     names = orgs.device_names(df_day, ip_to_device).to_numpy(object)
@@ -218,6 +226,13 @@ def in_use_rows(df_day: pd.DataFrame, day: date, bins: dict[str, Any], ip_to_dev
         mine = names == dev
         keep = keep | (mine & a[slots])
     return keep
+
+
+def _sites(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str], bins: dict[str, Any],
+           options: InUseOptions) -> dict[str, Any]:
+    """The sites of the day; for a person with the organisation rule and a cutoff also within use."""
+    active = active_slots(bins, options) if options.cutoff > 0 and "orgs_devices" in bins else None
+    return sites.day_sites(df_day, day, ip_to_device, active, options.exclude)
 
 
 def prepare_day(df: pd.DataFrame, day: date, code: MetricCode,
@@ -329,11 +344,14 @@ def site_visits(df_day: pd.DataFrame, day: date, groups: dict[str, frozenset]) -
             continue
         gaps = ts.diff().dt.total_seconds().fillna(float("inf")) > VISIT_GAP_MIN * 60
         visit_id = gaps.cumsum()
-        starts, minutes = [], 0
+        starts, minutes, spans = [], 0, []
         for _, t in ts.groupby(visit_id):
             starts.append(t.iloc[0].strftime("%H:%M"))
             minutes += max(1, int(round((t.iloc[-1] - t.iloc[0]).total_seconds() / 60)))
-        out[name] = {"visits": len(starts), "starts": starts, "minutes": minutes}
+            spans.append([t.iloc[0].hour * 60 + t.iloc[0].minute, t.iloc[-1].hour * 60 + t.iloc[-1].minute])
+        # spans: [first, last] minute of each visit, to join them with help sites on no list (sites.help_visits);
+        # never shown (observed.build leaves them out)
+        out[name] = {"visits": len(starts), "starts": starts, "minutes": minutes, "spans": spans}
     return out
 
 
@@ -397,6 +415,7 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
         row = compute_metric_row(df_day, day, history, code)
         bins = activity_bins(df_day, day, ip_to_device, options)
         bins["site_visits"] = site_visits(df_day, day, code.site_groups)
+        bins["sites"] = _sites(df_day, day, ip_to_device, bins, options)
         first = df_day["Timestamp"].iloc[0].isoformat()
         last = df_day["Timestamp"].iloc[-1].isoformat()
     timing = None
@@ -450,10 +469,11 @@ def activity_for_day(files: list[Path], day: date, code: MetricCode,
     n_raw = int(len(raw))
     df_day = prepare_day(raw, day, code, options)
     del raw
+    bins = activity_bins(df_day, day, ip_to_device, options)
     out = {
         "local_ips": local_ip_counts(df_day),
-        "activity": {**activity_bins(df_day, day, ip_to_device, options),
-                     "site_visits": site_visits(df_day, day, code.site_groups)},
+        "activity": {**bins, "site_visits": site_visits(df_day, day, code.site_groups),
+                     "sites": _sites(df_day, day, ip_to_device, bins, options)},
         "packets_raw": n_raw,
         "packets_kept": int(len(df_day)),
         "first_packet": df_day["Timestamp"].iloc[0].isoformat() if len(df_day) else None,
