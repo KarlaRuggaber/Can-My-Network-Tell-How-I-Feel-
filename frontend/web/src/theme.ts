@@ -1,5 +1,5 @@
 // Look of the midterm presentation: Book Antiqua titles, Arial text, thin black outlines. v3 rules
-// (frontend/VISUAL.md): red only for alerts, one neutral intensity scale, only the baseline period
+// (frontend/VISUAL.md): red only for "look here", one neutral intensity scale, only the baseline period
 // shaded. Data colours checked with the dataviz palette validator (light mode, white surface).
 export const BRAND = { red: "#DC3A4F", beige: "#EBD6C1", ink: "#262626" };
 
@@ -33,7 +33,8 @@ export const C = {
   intensity: ["#bcb4ae", "#a69d96", "#92877e", "#7e7268", "#6a5d51", "#57483c", "#443528", "#322315"],
   intensityWhiteFrom: 3,            // white cell text from this step on (>= 4.67:1); ink before it (>= 4.96:1)
 
-  // The only reds: a flag that needs attention, crisis/self-harm sites, "present", the C9 signal,
+  // The only reds (clinicians and parents): a value clearly different from the usual or typical range
+  // (higher or lower), a flag that needs attention, crisis/self-harm sites, "present", the C9 signal,
   // recording. alert is 6.5:1 on white (text and marks); alertSoft is a background tint.
   alert: "#b3243a",
   alertSoft: "#fdeef0",

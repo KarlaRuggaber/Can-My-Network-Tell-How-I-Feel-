@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type AwayPeriod, type Care, type Routine } from "../api";
 import { AwayEditor, defaultRoutine, RoutineForm } from "./RoutineForm";
+import { RoutineSuggestions } from "./RoutineSuggestions";
 import { Icon } from "./Icon";
 
 type Props = {
@@ -116,6 +117,7 @@ export function MyWeek({ profileId, care, assistant, onSaved, onClose }: {
         </button>
       </div>
       {msg && <p className={msg.kind === "error" ? "error" : "notice"}>{msg.text}</p>}
+      <RoutineSuggestions profileId={profileId} value={routine} onChange={setRoutine} person />
       <RoutineForm profileId={profileId} value={routine} onChange={setRoutine} person assistant={assistant} />
       <AwayEditor value={away} onChange={setAway} person />
       <div className="row-actions"><button className="btn btn-primary" onClick={save}>Save</button></div>

@@ -1,14 +1,15 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { Day, RiskFlag, SeenMarks, Timeline } from "../api";
-import { axisName, BAND_LABELS, baselineMarkArea, mergeMarkAreas, typicalBand, usualBand } from "../lib/chart";
+import { axisName, baselineMarkArea, mergeMarkAreas, typicalBand, usualBand } from "../lib/chart";
 import { fmtDay, fmtNum } from "../lib/format";
 import { visitText } from "../lib/metrics";
 import {
-  carePurpose, flagIcon, flagKind, flagSentence, fmtClock, fmtHours, fmtTrack, inRange, percentileText,
-  trackAxis, trackIcon, typicalRange, typicalWording, usualRange, type RangeKey, type Typical,
+  carePurpose, clearlyDifferent, EMPTY_HOUR, flagIcon, flagKind, flagSentence, fmtClock, fmtHours, fmtTrack, hourColor,
+  inRange, percentileText, trackAxis, trackIcon, typicalRange, typicalWording, usualRange, type RangeKey, type Typical,
 } from "../lib/observed";
 import { C } from "../theme";
 import { Chart } from "./Chart";
+import { Collapsible } from "./Collapsible";
 import { Icon, ICON_MEANING } from "./Icon";
 import { WeekTable } from "./WeekTable";
 import "./overview.css";
@@ -174,7 +175,11 @@ function FlagGroup({ title, note, flags, empty, calm, render, sort }: {
   );
 }
 
-/** Day and night, devices quiet at night, day by day. The person sees them behind "Show charts". */
+/** The three quiet-window values: a night is marked when any of them is clearly different. */
+const QUIET_KEYS = ["quiet_start", "quiet_end", "quiet_hours"];
+
+/** Day and night, devices quiet at night, day by day. The person sees them behind "Show charts".
+ * Only the day × hour grid is open at first; the other charts open on click. */
 function Charts({ tl, person, selectedDay, onSelectDay }: {
   tl: Timeline; person: boolean; selectedDay: string | null; onSelectDay: (d: string) => void;
 }) {
@@ -182,25 +187,23 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
   const [range, setRange] = useState<RangeKey>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [nightShade, setNightShade] = useState(false);
-  const [midnight, setMidnight] = useState(true);
   const [toolbar, setToolbar] = useState(!person);
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const [focus, setFocus] = useState<string | null>(null);
+  const [rowsOpen, setRowsOpen] = useState<{ open: boolean; at: number } | undefined>(undefined);
   const days = useMemo(() => inRange(tl.days, range, from, to), [tl, range, from, to]);
 
   const purpose = carePurpose(tl.care);
   const whose = person ? "your" : `${tl.persona.name}'s`;
-  // the person sees no flags (A3)
+  // the person sees no flags (A3) and no red (rule 2)
   const flags = person ? [] : obs.flags;
   const flagsByTrack = new Map<string, RiskFlag[]>();
   for (const f of flags) flagsByTrack.set(f.track, [...(flagsByTrack.get(f.track) ?? []), f]);
   const rows = obs.tracks.filter((t) => ROW_KEYS.includes(t.key)).sort((a, b) => ROW_KEYS.indexOf(a.key) - ROW_KEYS.indexOf(b.key));
   const group = `obs-${tl.profile.id}`;
-  const quietFlagged = new Set(["quiet_start", "quiet_end", "quiet_hours"].flatMap((k) => flagsByTrack.get(k) ?? [])
-    .filter((f) => flagKind(f) !== "change").flatMap((f) => f.days));
-  const hasRef = !!obs.reference;
+  const quietDifferent = new Set(person ? [] : days.filter((d) => clearlyDifferent(obs, d, QUIET_KEYS)).map((d) => d.date));
+  const hasRef = !!obs.reference && !person;
   const hasBaseline = days.some((d) => d.phase === "baseline");
+  const uStart = usualRange(obs, "quiet_start");
+  const uEnd = usualRange(obs, "quiet_end");
 
   const rangeKeys = (typicalFirst: boolean) => {
     const usual = <span key="u"><i className="key-usual" /> {whose} usual range (mean ± 1 SD)</span>;
@@ -208,12 +211,21 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
     return typicalFirst ? [typical, usual] : [usual, typical];
   };
   const baselineKey = hasBaseline ? <span><i className="key-shade" /> Baseline (usual weeks)</span> : null;
+  const differentKey = person
+    ? <span><i className="kdot" /> clearly different from your usual range</span>
+    : <span><i className="kdot kdot-alert" /> clearly different from {whose} usual range{hasRef ? " or the typical range" : ""}, higher or lower
+        {rows.some((t) => t.sensitive) ? "; crisis or self-harm sites above their usual level" : ""}</span>;
+  const count = (n: number, what: string, how = "clearly different") => n > 0 && (
+    <span className={`small diff-count ${person ? "" : "diff-count-alert"}`}>
+      <i className={`kdot ${person ? "" : "kdot-alert"}`} /> {n} {n === 1 ? what : `${what}s`} {how}
+    </span>
+  );
 
   return (
     <>
       {person && (
         <button className="link small chart-options" aria-expanded={toolbar} onClick={() => setToolbar((t) => !t)}>
-          {toolbar ? "Hide chart options" : "Chart options (days, night, midnight)"}
+          {toolbar ? "Hide chart options" : "Chart options (which days)"}
         </button>
       )}
       {toolbar && (
@@ -228,63 +240,65 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
             <span>–</span>
             <input type="date" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); setRange("custom"); }} />
           </div>
-          <label className="toggle"><input type="checkbox" checked={nightShade} onChange={(e) => setNightShade(e.target.checked)} /> Mark night (22–06)</label>
-          <label className="toggle"><input type="checkbox" checked={midnight} onChange={(e) => setMidnight(e.target.checked)} /> Mark midnight</label>
         </div>
       )}
 
-      <h3 className="chart-title"><Icon name="clock" /> Day and night</h3>
-      <p className="sub">Minutes in use per hour. Gaps mean no use: asleep, away or devices off look the same from the network.</p>
-      <DayNight days={days} nightShade={nightShade} midnight={midnight} selectedDay={selectedDay} onSelectDay={onSelectDay} />
-      <p className="sub band-key">
-        <span><i className="key-area" /> minutes in use per hour</span>
-        {baselineKey}
-        <span><i className="key-nodata" /> no data</span>
-        {midnight && <span><i className="key-line" /> midnight</span>}
-        {nightShade && <span><i className="key-night" /> night 22–06</span>}
-      </p>
+      <Collapsible defaultOpen label="day and night grid" className="chart-section"
+        head={<h3 className="chart-title"><Icon name="clock" /> Day and night</h3>}>
+        <p className="sub">One row per day, one cell per hour: the darker, the more minutes in use. Empty cells mean no use:
+          asleep, away or devices off look the same from the network.</p>
+        <DayHourGrid days={days} selectedDay={selectedDay} onSelectDay={onSelectDay} />
+        <p className="sub band-key strip-key">
+          <span className="strip-ramp" aria-hidden="true">
+            {[EMPTY_HOUR, ...C.intensity].map((c) => <i key={c} style={{ background: c }} />)}
+          </span>
+          <span>empty = no use, light to dark = a few minutes to the whole hour</span>
+          <span><i className="key-night-cols" /> night 22–06 (outside the lines)</span>
+          {baselineKey}
+          <span><i className="key-nodata" /> no data</span>
+        </p>
+      </Collapsible>
 
-      <h3 className="chart-title"><Icon name="moon" /> Devices quiet at night</h3>
-      <p className="sub">When the devices went quiet and came back online{person ? "" : " (longest stretch without use overlapping 00:00–06:00; a short check at night does not end it)"}.
-        Asleep, away or switched off look the same from the network: this is not sleep.</p>
-      <QuietWindows tl={tl} days={days} person={person} flagged={quietFlagged} selectedDay={selectedDay} onSelectDay={onSelectDay} />
-      <p className="sub band-key">
-        <span><i className="key-bar" /> quiet: went quiet → back online</span>
-        {rangeKeys(purpose === "assessment")}
-        {baselineKey}
-        <span><i className="kdot kdot-night" /> use during the quiet window</span>
-        {!person && quietFlagged.size > 0 && <span><i className="key-bar key-bar-flag" /> night in a flag</span>}
-      </p>
+      <Collapsible label="quiet window chart" className="chart-section"
+        head={<>
+          <h3 className="chart-title"><Icon name="moon" /> Devices quiet at night</h3>
+          {uStart && uEnd && <span className="muted small">usually {fmtClock(uStart.mid)} → {fmtClock(uEnd.mid)}</span>}
+          {count(quietDifferent.size, "night")}
+        </>}>
+        <p className="sub">When the devices went quiet and came back online{person ? "" : " (longest stretch without use overlapping 00:00–06:00; a short check at night does not end it)"}.
+          Asleep, away or switched off look the same from the network: this is not sleep.</p>
+        <QuietWindows tl={tl} days={days} person={person} different={quietDifferent} selectedDay={selectedDay} onSelectDay={onSelectDay} />
+        <p className="sub band-key">
+          <span><i className="key-bar" /> quiet: went quiet → back online</span>
+          {rangeKeys(purpose === "assessment")}
+          {baselineKey}
+          <span><i className="kdot kdot-night" /> use during the quiet window</span>
+          {!person && <span><i className="key-bar key-bar-diff" /> clearly different from the usual{hasRef ? " or typical" : ""} range</span>}
+        </p>
+      </Collapsible>
 
-      <h3 className="chart-title">Day by day</h3>
-      <p className="chart-drag-hint phone-only">Showing the last 7 days. Drag a chart sideways for earlier days; all rows move together.</p>
-      <p className="sub band-key">
-        {rangeKeys(purpose === "assessment")}
-        {baselineKey}
-        <span><i className="kdot" /> clearly different from {whose} usual range{rows.some((t) => t.risk.length) && !person ? ", in the risk direction" : ""}</span>
-        {!person && <span><i className="kdot kdot-change" /> clearly different the other way</span>}
-        {hasRef && <span><i className="kdot kdot-ring" /> outside the typical range only</span>}
-        {rows.some((t) => t.sensitive) && <span><i className="kdot kdot-alert" /> crisis or self-harm sites</span>}
-      </p>
-      <div className="chips legend-chips" role="group" aria-label="Show or hide rows">
-        {rows.map((t) => (
-          <button key={t.key} className={`chip ${hidden.has(t.key) ? "chip-off" : "chip-on-soft"}`}
-            onClick={() => setHidden((h) => { const n = new Set(h); if (n.has(t.key)) n.delete(t.key); else n.add(t.key); return n; })}
-            onMouseEnter={() => setFocus(t.key)} onMouseLeave={() => setFocus(null)}
-            aria-pressed={!hidden.has(t.key)}>
-            <Icon name={trackIcon(t.key)} size={14} /> {t.label}
-          </button>
-        ))}
+      <div className="day-by-day-head">
+        <h3 className="chart-title">Day by day</h3>
+        <button className="link small" onClick={() => setRowsOpen((o) => ({ open: !o?.open, at: Date.now() }))}>
+          {rowsOpen?.open ? "Close all" : "Open all"}
+        </button>
       </div>
+      <p className="sub band-key">
+        {rangeKeys(purpose === "assessment")}
+        {baselineKey}
+        {differentKey}
+      </p>
+      <p className="chart-drag-hint phone-only">Showing the last 7 days. Drag a chart sideways for earlier days; all open rows move together.</p>
       <div className="track-rows">
-        {rows.filter((t) => !hidden.has(t.key)).map((t) => {
+        {rows.map((t) => {
           const u = usualRange(obs, t.key);
-          const ty = typicalRange(obs, t.key);
+          const ty = person ? null : typicalRange(obs, t.key);
           const usualTxt = u && <span key="u" className="muted small">usual {fmtTrack(t.key, u.lo)} – {fmtTrack(t.key, u.hi)}</span>;
           const typTxt = ty && <span key="t" className="muted small typical-txt" title={typicalTitle(ty)}>typical {fmtTrack(t.key, ty.lo)} – {fmtTrack(t.key, ty.hi)}{ty.proxyNote || ty.citation ? " ⓘ" : ""}</span>;
+          const nDiff = days.filter((d) => t.sensitive ? (d.observed?.sensitive ?? []).length > 0 : clearlyDifferent(obs, d, t.key, !person)).length;
           return (
-            <div key={t.key} className={`track-row ${focus && focus !== t.key ? "dim" : ""}`}>
-              <div className="track-head">
+            <Collapsible key={t.key} force={rowsOpen} label={`${t.label} chart`} className="track-row"
+              head={<>
                 <span className="track-name"><Icon name={trackIcon(t.key)} /> {t.label}</span>
                 {purpose === "assessment" ? [typTxt, usualTxt] : [usualTxt, typTxt]}
                 {(flagsByTrack.get(t.key) ?? []).map((f) => (
@@ -292,9 +306,10 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
                     <Icon name={flagIcon(f)} size={14} /> {typicalWording(f.title)}
                   </span>
                 ))}
-              </div>
+                {count(nDiff, "day", t.sensitive ? "above the usual level" : undefined)}
+              </>}>
               <TrackChart tl={tl} days={days} track={t.key} person={person} group={group} selectedDay={selectedDay} onSelectDay={onSelectDay} />
-            </div>
+            </Collapsible>
           );
         })}
       </div>
@@ -325,79 +340,44 @@ function selectedIndex(days: Day[], d: string | null) {
 }
 
 const AXIS_LABEL = { color: C.text2, fontSize: 10 };
-const tsOf = (date: string, h: number) => new Date(`${date}T${String(h).padStart(2, "0")}:00:00`).getTime();
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const hh = (h: number) => String(h).padStart(2, "0");
 
-/** Baseline days as a neutral band on a time axis, covering whole days (the shared helper marks day starts). */
-function baselineTimeBand(days: Day[]) {
-  const b = days.filter((d) => d.phase === "baseline");
-  if (!b.length) return [];
-  return [[
-    { xAxis: tsOf(b[0].date, 0), itemStyle: { color: C.baselineShade },
-      label: { show: true, position: "insideTopLeft", formatter: BAND_LABELS.baseline, color: C.text2, fontSize: 10 } },
-    { xAxis: tsOf(b[b.length - 1].date, 0) + 864e5 },
-  ]];
-}
-
-/** Robin Z-style course over time: minutes in use per hour, baseline band and midnight lines. */
-function DayNight({ days, nightShade, midnight, selectedDay, onSelectDay }: {
-  days: Day[]; nightShade: boolean; midnight: boolean; selectedDay: string | null; onSelectDay: (d: string) => void;
+/** Day × hour grid (actogram style, replaces the long line chart): one row per day, oldest at the top,
+ * one cell per hour, darker = more minutes in use. Nights sit outside the lines at 06 and 22; a click
+ * on a row selects the day. */
+export function DayHourGrid({ days, selectedDay, onSelectDay }: {
+  days: Day[]; selectedDay: string | null; onSelectDay: (d: string) => void;
 }) {
-  const option = useMemo(() => {
-    const data: [number, number | null][] = [];
-    const noData: object[] = [];
-    for (const d of days) {
-      const a = d.observed?.active_hourly;
-      if (!a || !d.observed?.has_data) {
-        noData.push([{ xAxis: tsOf(d.date, 0), itemStyle: { color: "rgba(0,0,0,0)", borderColor: C.muted, borderWidth: 1, borderType: "dotted" } },
-          { xAxis: tsOf(d.date, 0) + 864e5 }]);
-        data.push([tsOf(d.date, 0), null]);
-        continue;
-      }
-      a.forEach((v, h) => data.push([tsOf(d.date, h) + 18e5, v]));
-    }
-    const nights = nightShade ? days.map((d) => [
-      { xAxis: tsOf(d.date, 0) - 2 * 36e5, itemStyle: { color: "rgba(0,0,0,0)", borderColor: C.grid, borderWidth: 1 } }, { xAxis: tsOf(d.date, 6) },
-    ]) : [];
-    const midnights = midnight ? days.map((d) => ({ xAxis: tsOf(d.date, 0) })) : [];
-    const sel = days.find((d) => d.date === selectedDay);
-    return {
-      animation: false,
-      grid: { left: 56, right: 12, top: 18, bottom: 28 },
-      tooltip: {
-        trigger: "axis",
-        formatter: (ps: { data: [number, number | null] }[]) => {
-          const p = ps[0];
-          if (!p || p.data[1] === null) return "no data";
-          const t = new Date(p.data[0] - 18e5);
-          return `${t.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "2-digit" })} ${String(t.getHours()).padStart(2, "0")}:00–${String(t.getHours() + 1).padStart(2, "0")}:00<br/>in use ${p.data[1]} min`;
-        },
-      },
-      xAxis: {
-        type: "time", min: days.length ? tsOf(days[0].date, 0) : undefined,
-        max: days.length ? tsOf(days[days.length - 1].date, 0) + 864e5 : undefined,
-        minInterval: 864e5,   // one date label per day (no repeated dates when few days are shown)
-        axisLabel: { ...AXIS_LABEL, formatter: "{dd}/{MM}" }, splitLine: { show: false },
-        axisLine: { lineStyle: { color: C.grid } },
-      },
-      yAxis: {
-        type: "value", min: 0, max: 60, interval: 30, ...axisName("minutes in use", "per hour"),
-        axisLabel: { ...AXIS_LABEL, formatter: "{value}′" }, splitLine: { lineStyle: { color: C.grid } },
-      },
-      series: [{
-        type: "line", data, step: "middle", symbol: "none", connectNulls: false,
-        lineStyle: { width: 1.2, color: C.ink }, areaStyle: { color: C.intensity[0] },
-        markArea: {
-          silent: true,
-          data: [...baselineTimeBand(days), ...nights, ...noData,
-            ...(sel ? [[{ xAxis: tsOf(sel.date, 0), itemStyle: { color: "rgba(0,0,0,0)", borderColor: C.ink, borderWidth: 1 } }, { xAxis: tsOf(sel.date, 0) + 864e5 }]] : [])],
-        },
-        markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: C.muted, type: "dashed", width: 1 }, data: midnights },
-      }],
-    };
-  }, [days, nightShade, midnight, selectedDay]);
-  return <Chart option={option} height={180} ariaLabel="Minutes in use per hour over the selected days"
-    scroll={{ visible: 3, total: days.length, hint: true }}
-    onClick={(p) => { const v = (p.data as [number, number])?.[0]; if (v) { const d = new Date(v - 18e5); onSelectDay(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`); } }} />;
+  return (
+    <div className="dh" aria-label="Minutes in use per hour, one row per day">
+      <div className="dh-row dh-head" aria-hidden="true">
+        <span className="dh-label" />
+        {HOURS.map((h) => <span key={h} className={`dh-h ${h < 6 || h >= 22 ? "dh-night" : ""} ${h === 6 || h === 22 ? "dh-edge" : ""}`}>{h % 3 === 0 ? hh(h) : ""}</span>)}
+        <span className="dh-total">in use</span>
+      </div>
+      {days.map((d) => {
+        const o = d.observed;
+        const a = o?.has_data ? o.active_hourly : null;
+        const monday = new Date(`${d.date}T12:00:00`).getDay() === 1;
+        const name = `${d.weekday} ${fmtDay(d.date)}`;
+        return (
+          <div key={d.date} className={`dh-row ${d.date === selectedDay ? "dh-selected" : ""} ${d.phase === "baseline" ? "dh-baseline" : ""} ${monday ? "dh-week" : ""}`}
+            onClick={() => onSelectDay(d.date)}>
+            <button className="dh-label" aria-pressed={d.date === selectedDay}
+              aria-label={`${name}: ${a ? `${fmtHours(o!.online_hours)} in use` : "no data"}${d.complete ? "" : ", still being recorded"}`}>
+              {name}{!d.complete && <span className="muted"> so far</span>}
+            </button>
+            {a ? a.map((m, h) => (
+              <span key={h} className={`dh-c ${h === 6 || h === 22 ? "dh-edge" : ""}`} style={{ background: hourColor(m, C.intensity) }}
+                title={`${name}, ${hh(h)}:00–${hh(h + 1)}:00: ${m} min in use`} />
+            )) : <span className="dh-nodata">no data</span>}
+            <span className="dh-total">{a ? fmtHours(o!.online_hours) : ""}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 /** Percentile line for tooltips (clinicians): "later than 85 % of reference nights". */
@@ -407,8 +387,8 @@ function pctLine(d: Day, key: string): string {
 }
 
 /** Sleep-diary style: one bar per night from going quiet to coming back, with the usual and typical times. */
-function QuietWindows({ tl, days, person, flagged, selectedDay, onSelectDay }: {
-  tl: Timeline; days: Day[]; person: boolean; flagged: Set<string>; selectedDay: string | null; onSelectDay: (d: string) => void;
+function QuietWindows({ tl, days, person, different, selectedDay, onSelectDay }: {
+  tl: Timeline; days: Day[]; person: boolean; different: Set<string>; selectedDay: string | null; onSelectDay: (d: string) => void;
 }) {
   const option = useMemo(() => {
     const obs = tl.observed;
@@ -434,7 +414,7 @@ function QuietWindows({ tl, days, person, flagged, selectedDay, onSelectDay }: {
           const d = days[p.data[0]];
           const o = d?.observed;
           if (!o) return "";
-          const head = `<b>${d.weekday} ${fmtDay(d.date)}</b>${flagged.has(d.date) ? ", in a flag" : ""}`;
+          const head = `<b>${d.weekday} ${fmtDay(d.date)}</b>${different.has(d.date) ? ", clearly different" : ""}`;
           if (o.quiet_start === null) return `${head}<br/>no quiet window found (no data, or no use at all)`;
           return `${head}<br/>went quiet ${fmtClock(o.quiet_start)}${person ? "" : pctLine(d, "quiet_start")}`
             + `<br/>back online ${fmtClock(o.quiet_end)}${person ? "" : pctLine(d, "quiet_end")}`
@@ -456,12 +436,12 @@ function QuietWindows({ tl, days, person, flagged, selectedDay, onSelectDay }: {
             const [x, y0] = api.coord([i, s]);
             const [, y1] = api.coord([i, e]);
             const w = api.size([1, 0])[0] * 0.56;
-            const isFlag = flagged.has(days[i].date);
+            const isDiff = different.has(days[i].date);
             return {
               type: "rect", shape: { x: x - w / 2, y: y0, width: w, height: y1 - y0, r: 4 },
               style: {
                 fill: i === sel ? C.intensity[3] : C.intensity[0],
-                stroke: isFlag ? C.ink : null, lineWidth: isFlag ? 2 : 0,
+                stroke: isDiff ? C.alert : null, lineWidth: isDiff ? 2 : 0,
               },
             };
           },
@@ -470,7 +450,7 @@ function QuietWindows({ tl, days, person, flagged, selectedDay, onSelectDay }: {
         { type: "scatter", data: dots, symbolSize: 5, itemStyle: { color: C.intensity[7] }, tooltip: { show: false }, silent: true },
       ],
     };
-  }, [tl, days, person, flagged, selectedDay]);
+  }, [tl, days, person, different, selectedDay]);
   return <Chart option={option} height={240} ariaLabel="Devices quiet at night, per night"
     scroll={{ visible: 7, total: days.length, hint: true }}
     onClick={(p) => { const i = (p.data as number[])?.[0]; if (days[i]) onSelectDay(days[i].date); }} />;
@@ -487,25 +467,16 @@ function TrackChart({ tl, days, track, person, group, selectedDay, onSelectDay }
     const z = obs?.params.deviation_z ?? 1.5;
     const meta = obs?.tracks.find((t) => t.key === track);
     const sensitive = !!meta?.sensitive;
-    const risk = meta?.risk ?? [];
     const vals = days.map((d) => (d.observed ? (d.observed as unknown as Record<string, number | null>)[track] ?? null : null));
     const sel = selectedIndex(days, selectedDay);
-    const beyond = (dev: number | null | undefined, dir?: number) =>
-      dev !== null && dev !== undefined && Math.abs(dev) >= z && (dir === undefined || Math.sign(dev) === dir);
-    // filled dark: clearly different in the risk direction; change colour: clearly different the other way
-    // (clinicians); ring: outside the typical range only; crisis/self-harm sites: alert
+    const beyond = (dev: number | null | undefined) => dev !== null && dev !== undefined && Math.abs(dev) >= z;
+    // red: clearly different from the usual or the typical range, higher or lower, and crisis/self-harm
+    // sites (clinicians, parents; rule 2). The person: dark dots against the own usual range, no red.
     const data = vals.map((v, i) => {
-      const o = days[i].observed;
-      const dev = o?.deviation?.[track];
-      const isRisk = risk.length ? risk.some((r) => beyond(dev, r)) : beyond(dev);
-      const isChange = !person && !isRisk && beyond(dev);
-      const refOnly = !isRisk && !isChange && risk.some((r) => beyond(o?.deviation_ref?.[track], r));
-      const strong = isRisk || isChange || refOnly || (person && beyond(dev));
+      const diff = clearlyDifferent(obs, days[i], track, !person);
       return {
-        value: v, symbolSize: strong ? 8 : 5,
-        itemStyle: sensitive ? { color: C.alert }
-          : refOnly ? { color: C.surface, borderColor: C.ink, borderWidth: 2 }
-            : { color: isRisk || (person && beyond(dev)) ? C.ink : isChange ? C.change : C.intensity[2] },
+        value: v, symbolSize: diff ? 8 : 5,
+        itemStyle: sensitive ? { color: C.alert } : { color: diff ? (person ? C.ink : C.alert) : C.intensity[2] },
       };
     });
     const [what, unit] = trackAxis(meta ?? { key: track, label: track, unit: "" });

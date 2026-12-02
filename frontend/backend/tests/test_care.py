@@ -252,3 +252,20 @@ def test_endpoint_check_never_sends_the_stored_key_elsewhere(portal, monkeypatch
     doc.post("/api/assistant/check", json={"base_url": "http://laptop:11434/v1", "model": "m", "api_key": "typed"})
     assert calls == [("https://attacker.example/v1", ""), ("http://127.0.0.1:11434/v1", "secret-key"),
                      ("http://laptop:11434/v1", "typed")]
+
+
+def test_routine_suggestions_endpoint(portal):
+    """Weekly-plan suggestions from use: the person and the care team read them, nothing is saved."""
+    from cmn_frontend import auth
+    auth.UserStore(portal.home_dir).add("other", "pw-other", "single", ["someone-else"])
+    pat, doc = _client(portal, "pat", "pw-pat"), _client(portal, "doc", "pw-doc")
+    before = doc.get("/api/profiles/pat").json()["care"]
+    r = pat.get("/api/profiles/pat/care/suggestions")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"suggestions", "notes", "window"} and body["window"]["days"] >= 0
+    for s in body["suggestions"]:
+        assert {"id", "field", "current", "proposed", "n", "text"} <= set(s)
+    assert doc.get("/api/profiles/pat/care/suggestions").status_code == 200
+    assert _client(portal, "other", "pw-other").get("/api/profiles/pat/care/suggestions").status_code in (403, 404)
+    assert doc.get("/api/profiles/pat").json()["care"] == before

@@ -7,6 +7,7 @@ import {
 import { fmtClock, fmtHours } from "../lib/observed";
 import { fmtNum } from "../lib/format";
 import { AwayEditor, defaultRoutine, RoutineForm } from "./RoutineForm";
+import { RoutineSuggestions } from "./RoutineSuggestions";
 import { appendText, Dictate } from "./Dictate";
 
 type Props = {
@@ -253,6 +254,7 @@ export function CarePlan({ tl, cfg, assistant, onSaved, onAsk }: Props) {
         <div className="card-head"><h2>Routine and devices</h2>
           <p className="sub">Filled in by the patient at first login; you can complete or correct it. Usual ranges are learned per day type (away, at home, free) once there are 5 baseline days of a type.</p></div>
         {msg?.where === "routine" && <p className={msg.kind === "error" ? "error" : "notice"}>{msg.text}</p>}
+        <RoutineSuggestions profileId={pid} value={routine} onChange={setRoutine} person={false} />
         <RoutineForm profileId={pid} value={routine} onChange={setRoutine} person={false} assistant={assistant} linkOptions={devices} />
         {linked.length > 0 && tl.profile.all_devices && (
           <p className="notice">This person is currently computed on all devices of <code>{tl.profile.source}</code>.{" "}

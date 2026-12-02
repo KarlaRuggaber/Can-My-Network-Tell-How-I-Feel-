@@ -427,9 +427,11 @@ def sources_record(hidden: str | None, ctx: dict[str, Any], person_view: bool, f
 
 
 def answer_stream(chunks: Iterable[str], ctx: dict[str, Any], person_view: bool, focus: str | None = None,
-                  labels: dict[str, str] | None = None, guard: Any = None) -> Iterator[str]:
+                  labels: dict[str, str] | None = None, guard: Any = None,
+                  sign: Any = None) -> Iterator[str]:
     """The text of the answer without the hidden block (through `guard`, e.g. assistant.guard_person,
-    when given), then one record: RECORD_SEP + JSON of sources_record()."""
+    when given), then one record: RECORD_SEP + JSON of sources_record(), with "sig" = sign(text shown)
+    when `sign` is given (the browser sends it back with the answer, assistant.clean_messages)."""
     sp = BasedOnSplitter()
 
     def visible() -> Iterator[str]:
@@ -441,9 +443,14 @@ def answer_stream(chunks: Iterable[str], ctx: dict[str, Any], person_view: bool,
         if t:
             yield t
 
-    yield from (guard(visible()) if guard else visible())
-    yield RECORD_SEP + json.dumps(sources_record(sp.hidden, ctx, person_view, focus, labels), ensure_ascii=False,
-                                  separators=(",", ":"))
+    shown = []
+    for t in (guard(visible()) if guard else visible()):
+        shown.append(t)
+        yield t
+    record = sources_record(sp.hidden, ctx, person_view, focus, labels)
+    if sign is not None:
+        record["sig"] = sign("".join(shown))
+    yield RECORD_SEP + json.dumps(record, ensure_ascii=False, separators=(",", ":"))
 
 
 def listed_unknown(hidden: str | None, ctx: dict[str, Any], person_view: bool) -> dict[str, Any]:

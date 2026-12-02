@@ -41,17 +41,16 @@ span.wt-day { cursor: default; }
 .key-usual { width: 16px; height: 10px; border-radius: 2px; background: var(--t1-usual, rgba(120,110,100,0.18)); }
 .key-typical { width: 16px; height: 10px; border-radius: 2px; border: 1px dashed var(--t1-typical, #6f6862); }
 .key-shade { width: 16px; height: 10px; background: var(--t1-baseline, rgba(120,110,100,0.08)); border: 1px solid var(--line); }
-.key-area { width: 16px; height: 10px; background: var(--t1-area, #bdb3a8); border-top: 1.5px solid var(--ink); }
 .key-nodata { width: 16px; height: 10px; border: 1px dotted var(--muted); }
-.key-line { width: 0; height: 12px; border-left: 1px dashed var(--muted); }
-.key-night { width: 16px; height: 10px; border: 1px solid var(--line); }
+.key-night-cols { width: 16px; height: 10px; border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); }
 .key-bar { width: 8px; height: 12px; border-radius: 3px; background: var(--t1-bar, #d3cbc2); }
-.key-bar-flag { box-shadow: inset 0 0 0 2px var(--ink); }
+.key-bar-diff { box-shadow: inset 0 0 0 2px var(--t1-alert, #b3243a); background: #fff; }
 .kdot { width: 8px; height: 8px; border-radius: 50%; background: var(--t1-dot, #262626); }
 .kdot-night { width: 5px; height: 5px; background: var(--t1-night-dot, #4d433b); }
-.kdot-change { background: var(--t1-change, #3d6f8f); }
-.kdot-ring { background: #fff; box-shadow: inset 0 0 0 2px var(--t1-dot, #262626); }
-.kdot-alert { background: var(--t1-alert, #b3243a); border-radius: 2px; }
+.kdot-alert { background: var(--t1-alert, #b3243a); }
+.diff-count { display: inline-flex; align-items: center; gap: 4px; color: var(--text2); }
+.diff-count-alert { color: var(--t1-alert, #b3243a); }
+.diff-count .kdot { margin: 0; }
 .typical-txt { cursor: help; }
 
 /* --- flag tiles (V6): icon first; alert only for crisis/self-harm sites --- */
@@ -74,10 +73,8 @@ span.wt-day { cursor: default; }
 
 /* --- timeline: legend dots and the person's one-line days (A6) --- */
 .tl-dot-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
-.tl-dot-key-risk { background: var(--ink); border: 2px solid var(--ink); }
-.tl-dot-key-diff { background: #fff; border: 2px solid var(--text2); }
-.timeline .tl-dot-risk { border-color: var(--ink); background: var(--ink); }
-.timeline .tl-dot-diff { border-color: var(--text2); background: #fff; }
+.tl-dot-key-diff { background: var(--t1-alert, #b3243a); border: 2px solid var(--t1-alert, #b3243a); }
+.timeline .tl-dot-diff { border-color: var(--alert); background: var(--alert); }
 .tl-values span { display: inline-flex; align-items: center; gap: 4px; }
 .tl-note { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
 .strip-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }
@@ -97,3 +94,32 @@ span.wt-day { cursor: default; }
 .tlp-facts > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .tlp-none { grid-column: span 2; }
 .hour-strip-compact { margin-top: 0; max-width: none; }
+
+/* --- click to expand (Collapsible): chart sections and the day-by-day rows --- */
+.ov .chart-section { margin-top: 10px; }
+.ov .chart-section .chart-title { margin: 0; }
+.ov .track-rows { gap: 6px; }
+.ov .track-row.collapsible { border: 1px solid var(--border); border-radius: 12px; padding: 0 10px; }
+.ov .track-row .collapsible-head { padding: 6px 0; }
+.ov .track-row .collapsible-head:hover { background: transparent; }
+.ov .track-row:hover { border-color: var(--text2); }
+.day-by-day-head { margin-top: 18px; display: flex; align-items: baseline; gap: 14px; }
+.day-by-day-head .chart-title { margin: 0; }
+
+/* --- day × hour grid (Day and night): one row per day, one cell per hour --- */
+.dh { display: flex; flex-direction: column; gap: 1px; max-width: 780px; margin: 8px 0 4px; }
+.dh-row { display: grid; grid-template-columns: 92px repeat(24, minmax(6px, 1fr)) 46px; gap: 1px; align-items: center; cursor: pointer; border-radius: 3px; }
+.dh-row:not(.dh-head):hover .dh-label { text-decoration: underline; }
+.dh-head { cursor: default; padding-bottom: 2px; }
+.dh-h { font-size: 10px; color: var(--text2); line-height: 1; padding-bottom: 3px; }
+.dh-label { font: inherit; font-size: 12px; text-align: left; background: none; border: none; padding: 0 6px 0 4px; cursor: pointer; color: var(--text); white-space: nowrap; border-radius: 3px; }
+.dh-baseline .dh-label { background: var(--t1-baseline, rgba(120,110,100,0.08)); }
+.dh-c { height: 14px; border-radius: 2px; }
+.dh-c.dh-edge { border-left: 2px solid var(--ink); border-radius: 0 2px 2px 0; }
+.dh-head .dh-edge { border-left: 2px solid var(--ink); padding-left: 2px; }
+.dh-nodata { grid-column: span 24; height: 14px; border: 1px dotted var(--muted); border-radius: 2px; font-size: 10px; color: var(--muted); line-height: 12px; padding-left: 6px; }
+.dh-total { font-size: 11px; color: var(--text2); text-align: right; white-space: nowrap; }
+.dh-week { margin-top: 4px; }
+.dh-selected { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+.dh-selected .dh-label { font-weight: 700; }
+@media (max-width: 560px) { .dh-row { grid-template-columns: 70px repeat(24, minmax(5px, 1fr)) 38px; } .dh-label { font-size: 11px; padding: 0 2px; } }

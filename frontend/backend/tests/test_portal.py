@@ -1,5 +1,6 @@
 """Login, roles, person profiles with their own devices, and the per-profile API."""
 
+import json
 from datetime import date
 
 import pytest
@@ -398,3 +399,37 @@ def test_dictation_reports_a_broken_whisper_answer():
     with pytest.raises(speech.SpeechError) as e:
         asyncio.run(s.transcribe(b"x", "audio/webm"))
     assert e.value.status == 502
+
+
+def test_person_day_view_names_no_device_also_not_over_the_vpn(portal):
+    """Review of PR 53 (02.12.): devices_vpn was the one per-device field not renamed for the person."""
+    from datetime import date
+    from cmn_frontend.store import DayStore
+    store = DayStore(portal.cache_dir)
+    rec = store.load(DS, date(2026, 11, 9))
+    rec["activity"]["devices_vpn"] = {"test_a_phone": [1] * len(rec["activity"]["total"])}
+    store.save(DS, date(2026, 11, 9), rec)
+    day = login(portal, "anna", "pw-anna").get("/api/profiles/tester/days/2026-11-09").json()["activity"]
+    assert list(day["devices_vpn"]) == list(day["devices"]) and "test_a_phone" not in str(day)
+    auth.UserStore(portal.home_dir).add("pro", "pw-pro", "multi", ["*"], professional=True)
+    pro = login(portal, "pro", "pw-pro").get("/api/profiles/tester/days/2026-11-09").json()["activity"]
+    assert list(pro["devices_vpn"]) == ["test_a_phone"]
+    # a parent (or any multi login without the professional switch) never sees when a device was away
+    doc = login(portal, "doc", "pw-doc").get("/api/profiles/tester/days/2026-11-09").json()["activity"]
+    assert "devices_vpn" not in doc and doc["devices"]
+
+
+def test_parents_get_no_away_suggestions(portal, monkeypatch):
+    from cmn_frontend import routine_suggest
+    every = {"suggestions": [{"id": f, "field": f, "current": None, "proposed": "x", "n": 5, "text": "t"}
+                             for f in ("bedtime", "wake", "week", "away_from", "away_to")],
+             "notes": ["Away or at home: too sparse.", "No complete days with data in the last four weeks yet."],
+             "window": {"from": "2026-11-01", "to": "2026-11-28", "days": 5}}
+    monkeypatch.setattr(routine_suggest, "suggest", lambda *a, **k: json.loads(json.dumps(every)))
+    auth.UserStore(portal.home_dir).add("pro", "pw-pro", "multi", ["*"], professional=True)
+    got = {u: login(portal, u, f"pw-{u}").get("/api/profiles/tester/care/suggestions").json()
+           for u in ("anna", "pro", "doc")}
+    assert [s["field"] for s in got["anna"]["suggestions"]] == [s["field"] for s in got["pro"]["suggestions"]] \
+        == ["bedtime", "wake", "week", "away_from", "away_to"]
+    assert [s["field"] for s in got["doc"]["suggestions"]] == ["bedtime", "wake"]
+    assert got["doc"]["notes"] == ["No complete days with data in the last four weeks yet."]

@@ -4,6 +4,7 @@ import { axisName, BAND_LABELS, baselineMarkArea, intensityColor, mergeMarkAreas
 import { fmtDay, fmtNum } from "../lib/format";
 import { C } from "../theme";
 import { Chart } from "./Chart";
+import { Collapsible } from "./Collapsible";
 import { Icon } from "./Icon";
 import { metricName } from "../lib/metrics";
 
@@ -277,6 +278,7 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
         ...(hasBaseline ? [{ swatch: sw.band(C.baselineShade), label: BAND_LABELS.baseline }] : []),
       ]} />
 
+      <Collapsible label="metric charts" head={<span className="muted small">The {metrics.length} metrics behind {crit}, day by day</span>}>
       <div className="metric-grid">
         {metrics.map(([key, m]) => (
           <MetricChart key={key} tl={tl} cfg={cfg} crit={crit} metric={key} w={m.w}
@@ -293,6 +295,7 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
           { swatch: <><i className="dot" style={{ background: C.intensity[0] }} /><i className="dot" style={{ background: C.intensity[C.intensity.length - 1], marginRight: 5 }} /></>, label: "dot shade = μ of the day (light 0 → dark 1)" },
         ] : []),
       ]} />
+      </Collapsible>
     </section>
   );
 }

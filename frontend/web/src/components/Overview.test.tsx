@@ -109,6 +109,56 @@ describe("Overview, clinician view", () => {
   });
 });
 
+describe("Overview charts: click to expand, red for clearly different", () => {
+  const withDiff = () => {
+    const tl = makeTl([]);
+    tl.days[1].observed!.deviation = { online_hours: -2, quiet_start: 1.7 };
+    tl.observed!.tracks.push({ key: "quiet_hours", label: "Quiet window", unit: "h", sensitive: false, risk: [] });
+    return tl;
+  };
+  it("keeps the day-by-day rows closed with a red count, and opens them on click", () => {
+    const { container } = render(<Overview tl={withDiff()} person={false} selectedDay={null} onSelectDay={noop} />);
+    expect(screen.queryByRole("img", { name: "Daily values: online_hours" })).toBeNull();
+    const counts = [...container.querySelectorAll(".diff-count-alert")].map((e) => e.textContent);
+    expect(counts).toContain(" 1 night clearly different");      // quiet window, later than usual
+    expect(counts).toContain(" 1 day clearly different");        // time in use, lower than usual
+    fireEvent.click(screen.getByRole("button", { name: "Open all" }));
+    expect(screen.getByRole("img", { name: "Daily values: online_hours" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide Time in use chart" }));
+    expect(screen.queryByRole("img", { name: "Daily values: online_hours" })).toBeNull();
+    expect(screen.queryByRole("img", { name: /Devices quiet at night/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show quiet window chart" }));
+    expect(screen.getByRole("img", { name: /Devices quiet at night/ })).toBeTruthy();
+  });
+  it("shows day and night as a day × hour grid, one row per day", () => {
+    const onSelectDay = vi.fn();
+    const { container } = render(<Overview tl={makeTl([])} person={false} selectedDay="2026-11-10" onSelectDay={onSelectDay} />);
+    expect(container.querySelectorAll(".dh-row:not(.dh-head)")).toHaveLength(2);
+    expect(container.querySelectorAll(".dh-c")).toHaveLength(48);
+    expect(container.querySelector(".dh-selected")?.textContent).toContain("10/11");
+    fireEvent.click(screen.getByRole("button", { name: /^Mon 09\/11/ }));
+    expect(onSelectDay).toHaveBeenCalledWith("2026-11-09");
+  });
+  it("gives the person no red: a dark dot and a neutral count", () => {
+    const { container } = render(<Overview tl={withDiff()} person selectedDay={null} onSelectDay={noop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show charts" }));
+    expect(container.querySelector(".diff-count-alert")).toBeNull();
+    expect(container.querySelector(".diff-count")?.textContent).toContain("clearly different");
+    expect(container.querySelector(".kdot-alert")).toBeNull();
+  });
+});
+
+describe("Timeline, clinician view", () => {
+  it("marks every clearly different day red, higher or lower, with one legend key", () => {
+    const tl = makeTl([]);
+    tl.days[1].observed!.deviation = { online_hours: -2 };
+    const { container } = render(<TimelineView tl={tl} person={false} notes={[]} onNotes={noop} selectedDay={null} onSelectDay={noop} />);
+    expect(container.querySelectorAll(".tl-dot-diff")).toHaveLength(1);
+    expect(container.querySelector(".tl-diff .pill-risk")?.textContent).toContain("Less time in use");
+    expect(container.querySelectorAll(".tl-dot-key")).toHaveLength(1);
+  });
+});
+
 describe("Timeline, person view", () => {
   it("shows one line per day with the three facts and a labelled strip", () => {
     const { container } = render(<TimelineView tl={makeTl([flag({})])} person notes={[]} onNotes={noop} selectedDay={null} onSelectDay={noop} />);
