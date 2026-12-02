@@ -381,11 +381,13 @@ def _complete_spans(v: dict[str, Any] | None) -> list[list[int]] | None:
 HELP_GROUPS = {"crisis": "CRISIS_SLDS", "therapy": "THERAPY_SLDS", "mental_health": "MENTAL_HEALTH_SLDS"}
 
 
-def help_groups(common: Any) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+def help_groups(common: Any, professional: bool = True) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
     """(help domains per site group: the thesis lists and help_sites.py; the thesis lists alone, as
-    daily.load_metric_code counts them). Without the sites for any doctor or illness (CORRECTIONS)."""
+    daily.load_metric_code counts them). Without the sites for any doctor or illness (CORRECTIONS), and for parents
+    (`professional` False) without help_sites.PROFESSIONALS_ONLY."""
     thesis = {g: frozenset(getattr(common, name, ())) - set(CORRECTIONS) for g, name in HELP_GROUPS.items()}
-    return {g: thesis[g] | help_sites.HELP_SITES[g] for g in HELP_GROUPS}, thesis
+    hidden = frozenset() if professional else help_sites.PROFESSIONALS_ONLY
+    return {g: thesis[g] | (help_sites.HELP_SITES[g] - hidden) for g in HELP_GROUPS}, thesis
 
 
 def _suffixes(host: str) -> list[str]:
@@ -399,24 +401,29 @@ def _thesis_sld(host: str) -> str:
     return ".".join(host.split(".")[-2:])
 
 
-def extra_help(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]],
-               thesis: dict[str, frozenset[str]], cats: Categories | None = None) -> dict[str, list[dict[str, Any]]]:
-    """The day's visits per site group that daily.site_visits has not counted: sites on the help lists that the
-    thesis domain rule misses (help_sites.py, and thesis entries such as mind.org.uk), matched by the host or any
-    domain it lies under; with `cats` (professionals) also the help sites on no list (stored answers, public lists) under
-    "mental_health". Read when a page is shown, from the sites of the day record: a change to help_sites.py needs
-    no recomputing."""
+def extra_help(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]], thesis: dict[str, frozenset[str]],
+               cats: Categories | None = None, counted: dict[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """The day's visits to help sites per site group, to be joined with `counted` (the day's daily.site_visits):
+    sites on the help lists (help_sites.py and the thesis lists), matched by the host or any domain it lies under;
+    with `cats` (professionals) also the help sites on no list (stored answers, public lists) under "mental_health".
+    Read when a page is shown, from the sites of the day record: a change to help_sites.py needs no recomputing.
+
+    Sites on the thesis lists are here too: daily.site_visits matches the domain of the resolved host, which for a
+    site served through a CNAME is the CDN's, while the sites are named as looked up; join_visits removes the overlap.
+    Only where the times of a group's visits are not all known (more than MAX_STARTS visits of a site) is a thesis
+    site taken as counted already, so that nothing counts twice."""
     out: dict[str, list[dict[str, Any]]] = {}
     for h, v in (sites or {}).items():
-        if any(_thesis_sld(h) in t for t in thesis.values()):
-            continue                                    # counted by daily.site_visits already
         under = {h, *_suffixes(h)}
-        g = next((g for g in HELP_GROUPS if under & groups[g]), None)
-        if g is None and cats is not None and list_category(h, cats.lists)[0] != "help" \
-                and cats.info(h)["category"] == "help":
-            g = "mental_health"
-        if g is not None:
+        found = [g for g in HELP_GROUPS if under & groups[g]]
+        for g in found:
+            listed = (counted or {}).get(g)
+            if listed and _thesis_sld(h) in thesis[g] and (_complete_spans(v) is None or _complete_spans(listed) is None):
+                continue                                # counted by daily.site_visits, cannot be joined
             out.setdefault(g, []).append(v)
+        if not found and cats is not None and list_category(h, cats.lists)[0] != "help" \
+                and cats.info(h)["category"] == "help":
+            out.setdefault("mental_health", []).append(v)
     return out
 
 

@@ -17,6 +17,11 @@ Rules for an entry:
 
 Groups as daily.site_visits: "crisis" (helplines and crisis chats), "therapy" (finding or getting therapy,
 psychiatric clinics), "mental_health" (information, counselling, self-help, prevention).
+
+Who sees the visits (team, 02.12.2026): clinicians see every site here. Parents do not see the sites in
+PROFESSIONALS_ONLY: helplines and counselling for children and young people, and counselling on sexual or gender
+identity. A child may contact them because of the parents, and a visit could tell a parent of a coming-out. A new
+entry of either kind goes into PROFESSIONALS_ONLY as well. The thesis lists (147.ch, 143.ch, ...) stay as they were.
 """
 
 from __future__ import annotations
@@ -63,3 +68,10 @@ HELP_SITES: dict[str, frozenset[str]] = {
 }
 
 ALL: frozenset[str] = frozenset().union(*HELP_SITES.values())
+
+# Shown to clinicians only, never to parents (see above).
+PROFESSIONALS_ONLY: frozenset[str] = frozenset({
+    "nummergegenkummer.de", "rataufdraht.at", "krisenchat.de", "jugendnotmail.de",   # helplines for young people
+    "projuventute.ch", "ciao.ch",                                                     # counselling for young people
+    "du-bist-du.ch",                                                                  # sexual and gender identity
+})

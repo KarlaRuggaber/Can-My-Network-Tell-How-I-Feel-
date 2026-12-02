@@ -143,7 +143,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                    help_sites: sites.Categories | None = None) -> dict[str, Any]:
     """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
     Visits to sites on the help lists are always added (add_help_visits); with `help_sites` (professionals
-    only) also those to help sites on no list."""
+    only) also those to help sites on no list and to help_sites.PROFESSIONALS_ONLY."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
@@ -203,7 +203,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          device_cutoffs=rule["device_cutoffs"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
-    add_help_visits(days, records, settings, help_sites)
+    add_help_visits(days, records, settings, help_sites, profile.cache_name)
     return {
         "profile": {**profile.to_json(), "has_plan": has_plan,
                     "phase_labels": {"baseline": "Baseline", "current": "Clinical" if has_plan else "Recent"}},
@@ -398,24 +398,41 @@ def site_categories(settings: Settings) -> sites.Categories:
     key = (str(home), app, _mtime_ns(home / sites.SiteStore.FILE), _mtime_ns(home / site_lists.FILE))
     if key not in _CATS_CACHE:
         _CATS_CACHE.clear()               # one entry: the old lookup's connection closes with it
-        _CATS_CACHE[key] = sites.Categories.load(home, _thesis_lists(settings))
+        cats = sites.Categories.load(home, _thesis_lists(settings))
+        cats.cache_key = key              # add_help_visits keeps its counts per answers and list file
+        _CATS_CACHE[key] = cats
     return _CATS_CACHE[key]
 
 
+_HELP_CACHE: dict[tuple, dict[str, Any]] = {}
+
+
 def add_help_visits(days: list[dict[str, Any]], records: Any, settings: Settings,
-                    cats: sites.Categories | None = None) -> None:
-    """Add the visits that daily.site_visits has not counted to the site groups of each day, joined with the
-    counted ones (sites.extra_help): sites on the help lists (help_sites.py, and thesis entries the thesis domain
-    rule misses), and with `cats` (professionals only) help sites on no list. Only shown: the flags and scores are
-    computed before and do not read them."""
-    groups, thesis = sites.help_groups(_thesis_lists(settings))
+                    cats: sites.Categories | None = None, who: str = "") -> None:
+    """Add the visits to help sites to the site groups of each day, joined with the ones daily.site_visits counted
+    (sites.extra_help): sites on the help lists (help_sites.py and the thesis lists), and with `cats` (professionals
+    only) help sites on no list. Parents (no `cats`) never get help_sites.PROFESSIONALS_ONLY. Only shown: the flags
+    and scores are computed before and do not read them.
+
+    Kept per person, day and record (`who`: the person's cache name), so a page shown again does not walk the
+    day's sites again; a new export of the day, a new help list or new model answers count afresh."""
+    groups, thesis = sites.help_groups(_thesis_lists(settings), professional=cats is not None)
+    keep = bool(who) and (cats is None or hasattr(cats, "cache_key"))
+    lists_key = (hash(tuple(sorted(groups.items()))), getattr(cats, "cache_key", None))
+    if len(_HELP_CACHE) > 20000:
+        _HELP_CACHE.clear()
     extra: dict[str, dict[str, Any]] = {}
     for d, rec in records:
-        act = rec.get("activity") or {}
-        counted = act.get("site_visits") or {}
-        found = sites.extra_help(act.get("sites"), groups, thesis, cats)
-        if found:
-            extra[d.isoformat()] = {g: sites.join_visits(vs, counted.get(g)) for g, vs in found.items()}
+        key = (who, d.isoformat(), rec.get("computed_at"), rec.get("last_packet"), lists_key)
+        joined = _HELP_CACHE.get(key) if keep else None
+        if joined is None:
+            act = rec.get("activity") or {}
+            counted = act.get("site_visits") or {}
+            found = sites.extra_help(act.get("sites"), groups, thesis, cats, counted)
+            joined = {g: sites.join_visits(vs, counted.get(g)) for g, vs in found.items()}
+            if keep:
+                _HELP_CACHE[key] = joined
+        extra[d.isoformat()] = joined
     for day in days:
         joined, obs = extra.get(day["date"]), day.get("observed")
         if not joined or not obs:

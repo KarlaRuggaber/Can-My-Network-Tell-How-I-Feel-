@@ -339,6 +339,10 @@ def test_export_then_classify_then_stored_once(run, capsys):
     assert stored["category"] == "news" and stored["prompt"] == sc.PROMPT_VERSION and stored["provider"] == "anthropic"
     assert sc.main(["run", "tester", "--send"], client) == 0 and len(client.calls) == 2      # never asked twice
     assert sc.main(["run", "nobody", "--send"], client) == 1
+    capsys.readouterr()
+    assert sc.main(["show", "nobody", "tester"], client) == 0                  # one wrong name does not stop the others
+    out = capsys.readouterr()
+    assert "no profile nobody: skipped" in out.err and "nzz.ch" not in out.out   # nzz.ch is decided already
 
 
 def test_an_unreadable_store_stops_the_run(run):
@@ -708,32 +712,78 @@ def test_the_portal_help_sites_count_like_the_thesis_lists():
     day = {"projuventute.ch": v([[600, 603]]), "elternnotruf.ch": v([[700, 701]]), "143.ch": v([[702, 702]]),
            "www.mind.org.uk": v([[800, 802]]), "headtohealth.gov.au": v([[900, 900]]), "nzz.ch": v([[600, 601]])}
     found = sites.extra_help(day, groups, thesis)
-    # 143.ch is counted by daily.site_visits already; mind.org.uk is on a thesis list that its domain rule misses
-    assert {g: len(x) for g, x in found.items()} == {"mental_health": 3, "crisis": 1}
+    # mind.org.uk is on a thesis list that its domain rule misses; 143.ch is on one too (joined with the counted visits)
+    assert {g: len(x) for g, x in found.items()} == {"mental_health": 3, "crisis": 2}
     assert model_said_other.of("www.mind.org.uk") == "help" and model_said_other.of("headtohealth.gov.au") == "help"
     assert sites.help_visits(day, model_said_other) is None                      # not a second time as "on no list"
 
 
-def test_the_help_list_reaches_clinicians_and_parents_without_recomputing(run):
-    """No recompute: the day records stay as they are; parents see the listed help visits, the person does not."""
+def test_the_help_list_reaches_clinicians_and_parents_without_recomputing(run, monkeypatch):
+    """No recompute: the day records stay as they are; parents see the listed help visits but not the sites for
+    young people (PROFESSIONALS_ONLY), clinicians see both, the person neither."""
     rec = DayStore(run.cache_dir).load(DS, date(2026, 11, 8))
     sites_before = json.dumps(rec["activity"]["sites"])
     users = auth.UserStore(run.home_dir)
+    users.add("doc", "pw-doc", "multi", ["*"], professional=True)
     users.add("parent", "pw-parent", "multi", ["tester"])
     users.add("anna", "pw-anna", "single", ["tester"])
     from cmn_frontend import help_sites
-    some = next(iter(rec["activity"]["sites"]))                                 # pretend one of the day's sites is listed
-    org = orgs.organisation(some)
-    old = help_sites.HELP_SITES["mental_health"]
-    help_sites.HELP_SITES["mental_health"] = old | {org}
-    try:
+    org = orgs.organisation(next(iter(rec["activity"]["sites"])))       # pretend one of the day's sites is listed
+    monkeypatch.setitem(help_sites.HELP_SITES, "mental_health", help_sites.HELP_SITES["mental_health"] | {org})
+    monkeypatch.setattr(help_sites, "ALL", help_sites.ALL | {org})
+
+    def seen() -> dict:
         got = {}
-        for u in ("parent", "anna"):
+        for u in ("doc", "parent", "anna"):
             c = TestClient(create_app(run))
             c.post("/api/login", json={"username": u, "password": f"pw-{u}"})
             day = next(d for d in c.get("/api/profiles/tester").json()["days"] if d["date"] == "2026-11-08")
             got[u] = (day["observed"].get("site_visits") or {}).get("mental_health")
-        assert got["parent"]["visits"] >= 1 and not got["anna"]
-    finally:
-        help_sites.HELP_SITES["mental_health"] = old
+        return got
+
+    got = seen()
+    assert got["doc"]["visits"] >= 1 and got["parent"] == got["doc"] and not got["anna"]
+    monkeypatch.setattr(help_sites, "PROFESSIONALS_ONLY", help_sites.PROFESSIONALS_ONLY | {org})
+    got = seen()
+    assert got["doc"]["visits"] >= 1 and not got["parent"] and not got["anna"]
     assert json.dumps(DayStore(run.cache_dir).load(DS, date(2026, 11, 8))["activity"]["sites"]) == sites_before
+
+
+def test_youth_and_identity_sites_are_for_clinicians_only():
+    from cmn_frontend import help_sites
+    assert help_sites.PROFESSIONALS_ONLY <= help_sites.ALL and "projuventute.ch" in help_sites.PROFESSIONALS_ONLY
+    pro, _ = sites.help_groups(COMMON)
+    parent, _ = sites.help_groups(COMMON, professional=False)
+    assert all(help_sites.PROFESSIONALS_ONLY & g == frozenset() for g in parent.values())
+    assert "projuventute.ch" in pro["mental_health"] and "elternnotruf.ch" in parent["crisis"] and "147.ch" in parent["crisis"]
+
+
+def test_thesis_sites_behind_a_cname_are_counted_once():
+    """daily.site_visits matches the resolved host's domain: a site served through a CNAME is not counted there."""
+    groups, thesis = sites.help_groups(COMMON)
+    v = lambda spans, n=None: {"visits": n or len(spans), "minutes": 1, "packets": 1, "starts": [], "spans": spans}  # noqa: E731
+    day = {"www.147.ch": v([[600, 604]])}
+    found = sites.extra_help(day, groups, thesis, counted={})                     # export counted nothing: added
+    assert sites.join_visits(found["crisis"]) == {"visits": 1, "minutes": 4, "starts": ["10:00"]}
+    counted = {"crisis": {"visits": 1, "minutes": 4, "starts": ["10:00"], "spans": [[600, 604]]}}
+    found = sites.extra_help(day, groups, thesis, counted=counted)                # counted too: joined, once
+    assert sites.join_visits(found["crisis"], counted["crisis"]) == {"visits": 1, "minutes": 4, "starts": ["10:00"]}
+    many = {"www.147.ch": v([[i * 20, i * 20] for i in range(10)], n=12)}          # times of 2 visits unknown
+    assert sites.extra_help(many, groups, thesis, counted=counted) == {}          # taken as counted, not twice
+    assert len(sites.extra_help(many, groups, thesis, counted={})["crisis"]) == 1
+
+
+def test_help_visits_are_kept_per_day_and_record(monkeypatch):
+    calls = []
+    real = sites.extra_help
+    monkeypatch.setattr(sites, "extra_help", lambda *a, **k: calls.append(1) or real(*a, **k))
+    record = {"computed_at": "t1", "activity": {"sites": {"www.147.ch": {"visits": 1, "minutes": 1, "packets": 1,
+                                                                         "starts": ["10:00"], "spans": [[600, 600]]}}}}
+    days = lambda: [{"date": DAY.isoformat(), "observed": {"site_visits": {}}}]          # noqa: E731
+    for _ in range(2):
+        d = days()
+        add_help_visits(d, [(DAY, record)], SimpleNamespace(app_dir=APP), None, "kept-test")
+        assert d[0]["observed"]["site_visits"]["crisis"]["visits"] == 1
+    assert len(calls) == 1
+    add_help_visits(days(), [(DAY, {**record, "computed_at": "t2"})], SimpleNamespace(app_dir=APP), None, "kept-test")
+    assert len(calls) == 2                                                          # a new export counts afresh

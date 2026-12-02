@@ -253,8 +253,12 @@ hostnames where the model named no service.
   a model said. The thesis lists and metrics do not change. They are counted when a page is shown, from the sites
   of the day records, so a change to the list needs no recomputing and any domain form works (`mind.org.uk`). That
   also counts the thesis entries its two-label domain rule never matched (`mind.org.uk`, `headtohealth.gov.au`).
+- After Karla's review: parents do not see helplines and counselling for young people and counselling on sexual or
+  gender identity (`help_sites.PROFESSIONALS_ONLY`: a child may contact them because of the parents); clinicians see
+  all. Sites on the thesis lists are counted here as well, joined with the export's visits, since a site served
+  through a CNAME has the CDN's domain in the export. The counts are kept per person and day.
 - On the HP the classifier runs every hour after the export (`frontend/deploy/portal-site-classifier`), for the
-  people who agreed only, at most 300 hostnames per run. First run on 02.12. (five people, Haiku 5.5, with the
+  people who agreed only, with Anthropic's Haiku 5.5 whatever the assistant uses, at most 300 hostnames per run. First run on 02.12. (five people, Haiku 5.5, with the
   public lists): 1,680 hostnames, $0.19; 87 to 92 % of each person's hostnames then have a category.
 
 ## Next
