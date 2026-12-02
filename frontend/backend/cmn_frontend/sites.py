@@ -381,13 +381,12 @@ def _complete_spans(v: dict[str, Any] | None) -> list[list[int]] | None:
 HELP_GROUPS = {"crisis": "CRISIS_SLDS", "therapy": "THERAPY_SLDS", "mental_health": "MENTAL_HEALTH_SLDS"}
 
 
-def help_groups(common: Any, professional: bool = True) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
-    """(help domains per site group: the thesis lists and help_sites.py; the thesis lists alone, as
-    daily.load_metric_code counts them). Without the sites for any doctor or illness (CORRECTIONS), and for parents
-    (`professional` False) without help_sites.PROFESSIONALS_ONLY."""
-    thesis = {g: frozenset(getattr(common, name, ())) - set(CORRECTIONS) for g, name in HELP_GROUPS.items()}
+def help_groups(common: Any, professional: bool = True) -> dict[str, frozenset[str]]:
+    """Help domains per site group: the thesis lists and help_sites.py, without the sites for any doctor or
+    illness (CORRECTIONS), and for parents (`professional` False) without help_sites.PROFESSIONALS_ONLY."""
     hidden = frozenset() if professional else help_sites.PROFESSIONALS_ONLY
-    return {g: thesis[g] | (help_sites.HELP_SITES[g] - hidden) for g in HELP_GROUPS}, thesis
+    return {g: (frozenset(getattr(common, name, ())) | help_sites.HELP_SITES[g]) - set(CORRECTIONS) - hidden
+            for g, name in HELP_GROUPS.items()}
 
 
 def _suffixes(host: str) -> list[str]:
@@ -396,35 +395,26 @@ def _suffixes(host: str) -> list[str]:
     return [".".join(parts[i:]) for i in range(1, len(parts) - 1)]
 
 
-def _thesis_sld(host: str) -> str:
-    """The domain as the thesis computes it (metrics.common._sld: the last two labels, so mind.org.uk is org.uk)."""
-    return ".".join(host.split(".")[-2:])
+def group_visits(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]],
+                 cats: Categories | None = None) -> dict[str, dict[str, Any]]:
+    """The day's visits per site group, counted from the sites of the day record (day_sites), in place of the
+    export's daily.site_visits: sites in `groups` (help_groups), matched by the host or any domain it lies under,
+    and with `cats` (professionals) also the help sites on no list (stored answers, public lists) under
+    "mental_health". Groups without a visit are left out.
 
-
-def extra_help(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]], thesis: dict[str, frozenset[str]],
-               cats: Categories | None = None, counted: dict[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
-    """The day's visits to help sites per site group, to be joined with `counted` (the day's daily.site_visits):
-    sites on the help lists (help_sites.py and the thesis lists), matched by the host or any domain it lies under;
-    with `cats` (professionals) also the help sites on no list (stored answers, public lists) under "mental_health".
-    Read when a page is shown, from the sites of the day record: a change to help_sites.py needs no recomputing.
-
-    Sites on the thesis lists are here too: daily.site_visits matches the domain of the resolved host, which for a
-    site served through a CNAME is the CDN's, while the sites are named as looked up; join_visits removes the overlap.
-    Only where the times of a group's visits are not all known (more than MAX_STARTS visits of a site) is a thesis
-    site taken as counted already, so that nothing counts twice."""
-    out: dict[str, list[dict[str, Any]]] = {}
+    Not the export's counts, because those match the thesis lists as they are: the domain of the resolved host (a
+    site served through a CNAME has the CDN's, mind.org.uk becomes org.uk), the doctor sites of CORRECTIONS, and the
+    sites parents must not see (147.ch). Read when a page is shown: a change to help_sites.py needs no recomputing."""
+    found: dict[str, list[dict[str, Any]]] = {}
     for h, v in (sites or {}).items():
         under = {h, *_suffixes(h)}
-        found = [g for g in HELP_GROUPS if under & groups[g]]
-        for g in found:
-            listed = (counted or {}).get(g)
-            if listed and _thesis_sld(h) in thesis[g] and (_complete_spans(v) is None or _complete_spans(listed) is None):
-                continue                                # counted by daily.site_visits, cannot be joined
-            out.setdefault(g, []).append(v)
-        if not found and cats is not None and list_category(h, cats.lists)[0] != "help" \
+        in_groups = [g for g in HELP_GROUPS if under & groups[g]]
+        for g in in_groups:
+            found.setdefault(g, []).append(v)
+        if not in_groups and cats is not None and list_category(h, cats.lists)[0] != "help" \
                 and cats.info(h)["category"] == "help":
-            out.setdefault("mental_health", []).append(v)
-    return out
+            found.setdefault("mental_health", []).append(v)
+    return {g: join_visits(vs) for g, vs in found.items()}
 
 
 def help_visits(sites: dict[str, Any] | None, cats: Categories,

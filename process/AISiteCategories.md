@@ -257,6 +257,12 @@ hostnames where the model named no service.
   gender identity (`help_sites.PROFESSIONALS_ONLY`: a child may contact them because of the parents); clinicians see
   all. Sites on the thesis lists are counted here as well, joined with the export's visits, since a site served
   through a CNAME has the CDN's domain in the export. The counts are kept per person and day.
+- Second review: the visits per site group are now counted from the day's sites alone, no longer joined with the
+  export's, because those also hold 147.ch (Pro Juventute's helpline, on the thesis crisis list) and the doctor sites
+  of `CORRECTIONS`. 147.ch is in `PROFESSIONALS_ONLY` too. These visits are counted before the signals of a day are
+  built, so for parents a crisis or therapy value without a visible visit is no signal and no flag; the criterion
+  values stay as the thesis computes them. The person list counts the flags per viewer (clinician or parent), and the
+  classifier unit stops after 30 minutes.
 - On the HP the classifier runs every hour after the export (`frontend/deploy/portal-site-classifier`), for the
   people who agreed only, with Anthropic's Haiku 5.5 whatever the assistant uses, at most 300 hostnames per run. First run on 02.12. (five people, Haiku 5.5, with the
   public lists): 1,680 hostnames, $0.19; 87 to 92 % of each person's hostnames then have a category.

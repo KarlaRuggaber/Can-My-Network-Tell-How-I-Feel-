@@ -7,3 +7,4 @@ Requires=docker.service
 Type=oneshot
 ExecStart=/usr/local/bin/portal-site-classifier
 Nice=10
+TimeoutStartSec=30min

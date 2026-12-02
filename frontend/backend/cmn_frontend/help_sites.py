@@ -6,7 +6,7 @@ projuventute.ch as "other" (two of three answers). A site listed here counts lik
 in the visits per site group (shown to clinicians and parents) and as category "help", whatever a model said
 (sites.fixed_lists). The thesis metrics and their lists do not change.
 
-The visits are counted when a page is shown, from the sites of the day records (sites.extra_help), not in the
+The visits are counted when a page is shown, from the sites of the day records (sites.group_visits), not in the
 export: a change here needs a portal deploy, no recomputing, and applies to past days as well.
 
 Rules for an entry:
@@ -21,7 +21,9 @@ psychiatric clinics), "mental_health" (information, counselling, self-help, prev
 Who sees the visits (team, 02.12.2026): clinicians see every site here. Parents do not see the sites in
 PROFESSIONALS_ONLY: helplines and counselling for children and young people, and counselling on sexual or gender
 identity. A child may contact them because of the parents, and a visit could tell a parent of a coming-out. A new
-entry of either kind goes into PROFESSIONALS_ONLY as well. The thesis lists (147.ch, 143.ch, ...) stay as they were.
+entry of either kind goes into PROFESSIONALS_ONLY as well, also one from the thesis lists (147.ch, Pro Juventute's
+helpline). For parents these sites are left out of the visits per site group, of the crisis and therapy signals of
+a day and of their flag (api.shown_site_visits); the criterion values themselves stay as the thesis computes them.
 """
 
 from __future__ import annotations
@@ -74,4 +76,5 @@ PROFESSIONALS_ONLY: frozenset[str] = frozenset({
     "nummergegenkummer.de", "rataufdraht.at", "krisenchat.de", "jugendnotmail.de",   # helplines for young people
     "projuventute.ch", "ciao.ch",                                                     # counselling for young people
     "du-bist-du.ch",                                                                  # sexual and gender identity
+    "147.ch",                                                                         # on the thesis crisis list
 })

@@ -539,7 +539,11 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
         sens = sensitive_metrics(m, metric_baseline)
         visits = {g: {k: x for k, x in v.items() if k != "spans"}          # spans: for sites.help_visits only
                   for g, v in ((activity[i] or {}).get("site_visits") or {}).items()}
-        obs["site_visits"] = visits          # per site group: visits, start times, minutes (clinicians)
+        if (activity[i] or {}).get("site_visits_from_sites"):
+            # visits counted from the sites this viewer may see (api.shown_site_visits): a crisis or therapy value
+            # without such a visit (147.ch for parents, a doctor's site, a lookup only) is no signal of the day
+            sens = [k for k in sens if k not in metric_names.SITE_GROUP_OF or visits.get(metric_names.SITE_GROUP_OF[k])]
+        obs["site_visits"] = visits          # per site group: visits, start times, minutes (clinicians and parents)
         obs["sensitive"] = [_sensitive_item(k, labels(k) if labels else metric_names.plain(k), _num(m[k]), visits)
                             for k in sens]
         obs["sensitive_days"] = 1.0 if sens else 0.0
