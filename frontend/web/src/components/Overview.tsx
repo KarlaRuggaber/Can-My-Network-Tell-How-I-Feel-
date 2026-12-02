@@ -404,6 +404,11 @@ function QuietWindows({ tl, days, person, different, selectedDay, onSelectDay }:
     });
     const u = (k: string) => { const r = usualRange(obs, k); return r ? usualBand({ mean: (r.lo + r.hi) / 2, sd: (r.hi - r.lo) / 2 }) : null; };
     const ty = (k: string) => { const r = typicalRange(obs, k); return r ? typicalBand({ p16: r.lo, p50: r.mid, p84: r.hi }) : null; };
+    // the person's usual range next to each value, as in the other charts' tooltips: "went quiet 03:20 (usual 23:12 – 01:44)"
+    const usualTxt = (k: string, f: (v: number) => string) => {
+      const r = usualRange(obs, k);
+      return r ? ` <span style="color:${C.text2};margin-left:4px">(usual ${f(r.lo)} – ${f(r.hi)})</span>` : "";
+    };
     const sel = selectedIndex(days, selectedDay);
     return {
       animation: false,
@@ -416,9 +421,9 @@ function QuietWindows({ tl, days, person, different, selectedDay, onSelectDay }:
           if (!o) return "";
           const head = `<b>${d.weekday} ${fmtDay(d.date)}</b>${different.has(d.date) ? ", clearly different" : ""}`;
           if (o.quiet_start === null) return `${head}<br/>no quiet window found (no data, or no use at all)`;
-          return `${head}<br/>went quiet ${fmtClock(o.quiet_start)}${person ? "" : pctLine(d, "quiet_start")}`
-            + `<br/>back online ${fmtClock(o.quiet_end)}${person ? "" : pctLine(d, "quiet_end")}`
-            + `<br/>quiet for ${fmtHours(o.quiet_hours)}${person ? "" : pctLine(d, "quiet_hours")}`
+          return `${head}<br/>went quiet ${fmtClock(o.quiet_start)}${usualTxt("quiet_start", fmtClock)}${person ? "" : pctLine(d, "quiet_start")}`
+            + `<br/>back online ${fmtClock(o.quiet_end)}${usualTxt("quiet_end", fmtClock)}${person ? "" : pctLine(d, "quiet_end")}`
+            + `<br/>quiet for ${fmtHours(o.quiet_hours)}${usualTxt("quiet_hours", fmtHours)}${person ? "" : pctLine(d, "quiet_hours")}`
             + `<br/>use at night (00–06): ${fmtNum(o.night_minutes, 0)} min`;
         },
       },
