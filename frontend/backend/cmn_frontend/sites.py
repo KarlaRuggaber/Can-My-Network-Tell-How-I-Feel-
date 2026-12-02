@@ -27,7 +27,7 @@ from typing import Any, Iterable
 import numpy as np
 import pandas as pd
 
-from . import orgs
+from . import help_sites, orgs
 
 # category -> what it means (also the model's instruction, so a change here is a new prompt version)
 CATEGORIES: dict[str, str] = {
@@ -129,10 +129,11 @@ LIST_CATEGORY: dict[str, str] = {
 
 
 def fixed_lists(common: Any) -> dict[str, str]:
-    """Domain -> category from the thesis lists (metrics.common). Help lists win over the others; the
-    large shared domains (google.com, microsoft.com, ...) say nothing about one of their hosts."""
+    """Domain -> category from the thesis lists (metrics.common) and the portal's own help sites
+    (help_sites.py). Help lists win over the others; the large shared domains (google.com, microsoft.com, ...)
+    say nothing about one of their hosts."""
     shared = set(getattr(common, "PRODUCTIVITY_SHARED_HOSTS", {}))
-    out: dict[str, str] = {}
+    out: dict[str, str] = {dom: "help" for dom in sorted(help_sites.ALL)}
     for name in sorted(LIST_CATEGORY, key=lambda n: n not in HELP_LISTS):
         for dom in getattr(common, name, ()):
             if dom not in shared and dom not in orgs.INFRA_ORGS:

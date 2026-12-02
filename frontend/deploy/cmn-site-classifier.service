@@ -1,0 +1,9 @@
+[Unit]
+Description=Portal: categories of new hostnames from the model (frontend/deploy/portal-site-classifier)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/portal-site-classifier
+Nice=10

@@ -383,10 +383,10 @@ def test_only_professionals_get_the_sites(run, monkeypatch):
 def test_help_visits_are_added_to_a_copy():
     listed = {"visits": 1, "starts": ["08:00"], "minutes": 2}
     record = {"activity": {"site_visits": {"mental_health": listed},
-                           "sites": {"selbsthilfeschweiz.ch": {"visits": 2, "minutes": 7, "packets": 6, "starts": ["20:00", "21:00"]},
+                           "sites": {"beratung-beispiel.ch": {"visits": 2, "minutes": 7, "packets": 6, "starts": ["20:00", "21:00"]},
                                      "depression.ch": {"visits": 1, "minutes": 2, "packets": 9, "starts": ["08:00"]}}}}
     days = [{"date": "2026-12-01", "observed": {"site_visits": record["activity"]["site_visits"]}}, {"date": "2026-12-02"}]
-    cats = sites.Categories(LISTS, {"selbsthilfeschweiz.ch": {"category": "help"}})
+    cats = sites.Categories(LISTS, {"beratung-beispiel.ch": {"category": "help"}})
     add_help_visits(days, [(DAY, record)], cats)
     assert days[0]["observed"]["site_visits"]["mental_health"] == {"visits": 3, "starts": ["08:00", "20:00", "21:00"], "minutes": 9}
     assert record["activity"]["site_visits"]["mental_health"] == listed     # depression.ch is listed: counted once
@@ -693,3 +693,23 @@ def test_the_assistant_gets_the_sites_of_the_day_on_screen_and_no_services_text_
     assert old in with_focus and len(with_focus) == assistant.SERVICES_DAYS + 1
     text = "".join(b["text"] for b in assistant.system_blocks({"services": {"sites": with_focus}}, False))
     assert assistant.SYSTEM_SITES in text and assistant.SYSTEM_SERVICES not in text
+
+
+def test_the_portal_help_sites_count_like_the_thesis_lists():
+    """help_sites.py: help whatever a model said, in the site groups of the visits, and not added twice."""
+    from cmn_frontend import help_sites
+    assert len(help_sites.ALL) == 34 and all(d.count(".") == 1 for d in help_sites.ALL)    # as metrics.common._sld
+    assert not set(help_sites.ALL) & set(sites.CORRECTIONS)
+    model_said_other = sites.Categories(LISTS, {"projuventute.ch": {"category": "other"}})
+    assert model_said_other.of("projuventute.ch") == "help" and model_said_other.of("www.projuventute.ch") == "help"
+    groups = daily.load_metric_code(APP).site_groups
+    assert "projuventute.ch" in groups["mental_health"] and "elternnotruf.ch" in groups["crisis"]
+    assert "143.ch" in groups["crisis"] and "doktor.ch" not in groups["therapy"]          # the thesis lists stay
+    v = {"visits": 1, "minutes": 3, "packets": 1, "starts": ["10:00"], "spans": [[600, 603]]}
+    assert sites.help_visits({"projuventute.ch": v}, model_said_other) is None             # in site_visits already
+
+
+def test_a_change_to_the_help_sites_recomputes_the_days():
+    from cmn_frontend import help_sites, store
+    import inspect
+    assert "help_sites" in inspect.getsource(store.code_version) and help_sites.__file__.endswith("help_sites.py")

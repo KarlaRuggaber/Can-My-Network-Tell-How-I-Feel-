@@ -245,6 +245,16 @@ hostnames where the model named no service.
 - **Found on the way:** the day view (`/api/profiles/<id>/days/<day>`) sends `orgs_top` (PR 51) to every login, also
   parents and the person. Fixed on this branch and, on its own, on `fix-day-view-services`.
 
+## Help sites by hand and new hostnames every hour (02.12.)
+
+- Haiku filed `projuventute.ch` as "other" with the flag (two of three answers), although Pro Juventute runs 147.
+  So the portal has its own list of help sites (`help_sites.py`, 34 sites, each checked by hand: the domain exists
+  and is that organisation). They count like the thesis lists: in the visits per site group and as "help", whatever
+  a model said. The thesis lists and metrics do not change. A change to the list recomputes every day record.
+- On the HP the classifier runs every hour after the export (`frontend/deploy/portal-site-classifier`), for the
+  people who agreed only, at most 300 hostnames per run. First run on 02.12. (five people, Haiku 5.5, with the
+  public lists): 1,680 hostnames, $0.19; 87 to 92 % of each person's hostnames then have a category.
+
 ## Next
 
 1. For what no list and no name decides: perhaps the title of the homepage (one more request to the site, only with consent).
