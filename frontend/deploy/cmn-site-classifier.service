@@ -7,4 +7,6 @@ Requires=docker.service
 Type=oneshot
 ExecStart=/usr/local/bin/portal-site-classifier
 Nice=10
+# One hanging request must not stop the hourly runs (the timer starts no unit that is still running). systemd stops
+# only the docker exec client; the script ends the run inside the container after 25 minutes.
 TimeoutStartSec=30min
