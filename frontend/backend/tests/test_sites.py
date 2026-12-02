@@ -3,6 +3,7 @@
 import importlib
 import json
 import stat
+from types import SimpleNamespace
 from datetime import date, timedelta
 
 import pandas as pd
@@ -387,7 +388,7 @@ def test_help_visits_are_added_to_a_copy():
                                      "depression.ch": {"visits": 1, "minutes": 2, "packets": 9, "starts": ["08:00"]}}}}
     days = [{"date": "2026-12-01", "observed": {"site_visits": record["activity"]["site_visits"]}}, {"date": "2026-12-02"}]
     cats = sites.Categories(LISTS, {"beratung-beispiel.ch": {"category": "help"}})
-    add_help_visits(days, [(DAY, record)], cats)
+    add_help_visits(days, [(DAY, record)], SimpleNamespace(app_dir=APP), cats)
     assert days[0]["observed"]["site_visits"]["mental_health"] == {"visits": 3, "starts": ["08:00", "20:00", "21:00"], "minutes": 9}
     assert record["activity"]["site_visits"]["mental_health"] == listed     # depression.ch is listed: counted once
 
@@ -696,20 +697,43 @@ def test_the_assistant_gets_the_sites_of_the_day_on_screen_and_no_services_text_
 
 
 def test_the_portal_help_sites_count_like_the_thesis_lists():
-    """help_sites.py: help whatever a model said, in the site groups of the visits, and not added twice."""
+    """help_sites.py: help whatever a model said, and in the site groups, read when the page is shown."""
     from cmn_frontend import help_sites
-    assert len(help_sites.ALL) == 34 and all(d.count(".") == 1 for d in help_sites.ALL)    # as metrics.common._sld
-    assert not set(help_sites.ALL) & set(sites.CORRECTIONS)
+    assert len(help_sites.ALL) == 34 and not set(help_sites.ALL) & set(sites.CORRECTIONS)
+    groups, thesis = sites.help_groups(COMMON)
+    assert not any(help_sites.ALL & t for t in thesis.values())                  # not on the thesis lists as well
     model_said_other = sites.Categories(LISTS, {"projuventute.ch": {"category": "other"}})
     assert model_said_other.of("projuventute.ch") == "help" and model_said_other.of("www.projuventute.ch") == "help"
-    groups = daily.load_metric_code(APP).site_groups
-    assert "projuventute.ch" in groups["mental_health"] and "elternnotruf.ch" in groups["crisis"]
-    assert "143.ch" in groups["crisis"] and "doktor.ch" not in groups["therapy"]          # the thesis lists stay
-    v = {"visits": 1, "minutes": 3, "packets": 1, "starts": ["10:00"], "spans": [[600, 603]]}
-    assert sites.help_visits({"projuventute.ch": v}, model_said_other) is None             # in site_visits already
+    v = lambda spans: {"visits": len(spans), "minutes": 1, "packets": 1, "starts": [], "spans": spans}   # noqa: E731
+    day = {"projuventute.ch": v([[600, 603]]), "elternnotruf.ch": v([[700, 701]]), "143.ch": v([[702, 702]]),
+           "www.mind.org.uk": v([[800, 802]]), "headtohealth.gov.au": v([[900, 900]]), "nzz.ch": v([[600, 601]])}
+    found = sites.extra_help(day, groups, thesis)
+    # 143.ch is counted by daily.site_visits already; mind.org.uk is on a thesis list that its domain rule misses
+    assert {g: len(x) for g, x in found.items()} == {"mental_health": 3, "crisis": 1}
+    assert model_said_other.of("www.mind.org.uk") == "help" and model_said_other.of("headtohealth.gov.au") == "help"
+    assert sites.help_visits(day, model_said_other) is None                      # not a second time as "on no list"
 
 
-def test_a_change_to_the_help_sites_recomputes_the_days():
-    from cmn_frontend import help_sites, store
-    import inspect
-    assert "help_sites" in inspect.getsource(store.code_version) and help_sites.__file__.endswith("help_sites.py")
+def test_the_help_list_reaches_clinicians_and_parents_without_recomputing(run):
+    """No recompute: the day records stay as they are; parents see the listed help visits, the person does not."""
+    rec = DayStore(run.cache_dir).load(DS, date(2026, 11, 8))
+    sites_before = json.dumps(rec["activity"]["sites"])
+    users = auth.UserStore(run.home_dir)
+    users.add("parent", "pw-parent", "multi", ["tester"])
+    users.add("anna", "pw-anna", "single", ["tester"])
+    from cmn_frontend import help_sites
+    some = next(iter(rec["activity"]["sites"]))                                 # pretend one of the day's sites is listed
+    org = orgs.organisation(some)
+    old = help_sites.HELP_SITES["mental_health"]
+    help_sites.HELP_SITES["mental_health"] = old | {org}
+    try:
+        got = {}
+        for u in ("parent", "anna"):
+            c = TestClient(create_app(run))
+            c.post("/api/login", json={"username": u, "password": f"pw-{u}"})
+            day = next(d for d in c.get("/api/profiles/tester").json()["days"] if d["date"] == "2026-11-08")
+            got[u] = (day["observed"].get("site_visits") or {}).get("mental_health")
+        assert got["parent"]["visits"] >= 1 and not got["anna"]
+    finally:
+        help_sites.HELP_SITES["mental_health"] = old
+    assert json.dumps(DayStore(run.cache_dir).load(DS, date(2026, 11, 8))["activity"]["sites"]) == sites_before

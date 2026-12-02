@@ -150,6 +150,8 @@ def list_category(host: str, lists: dict[str, str]) -> tuple[str | None, bool]:
         return "infrastructure", True          # sync, operating system, CDN: the lists of orgs.py
     if host in lists:
         return lists[host], True
+    if any(lists.get(d) == "help" for d in _suffixes(host)):
+        return "help", True                    # every host of a help site, whatever its domain form (mind.org.uk)
     cat = lists.get(orgs.organisation(host))
     return cat, cat == "help"
 
@@ -375,18 +377,63 @@ def _complete_spans(v: dict[str, Any] | None) -> list[list[int]] | None:
     return spans if isinstance(spans, list) and len(spans) == v.get("visits") else None
 
 
+# The site groups of daily.site_visits and the thesis lists they come from.
+HELP_GROUPS = {"crisis": "CRISIS_SLDS", "therapy": "THERAPY_SLDS", "mental_health": "MENTAL_HEALTH_SLDS"}
+
+
+def help_groups(common: Any) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+    """(help domains per site group: the thesis lists and help_sites.py; the thesis lists alone, as
+    daily.load_metric_code counts them). Without the sites for any doctor or illness (CORRECTIONS)."""
+    thesis = {g: frozenset(getattr(common, name, ())) - set(CORRECTIONS) for g, name in HELP_GROUPS.items()}
+    return {g: thesis[g] | help_sites.HELP_SITES[g] for g in HELP_GROUPS}, thesis
+
+
+def _suffixes(host: str) -> list[str]:
+    """www.mind.org.uk -> [mind.org.uk, org.uk]: the domains a host lies under (not the top-level one)."""
+    parts = host.split(".")
+    return [".".join(parts[i:]) for i in range(1, len(parts) - 1)]
+
+
+def _thesis_sld(host: str) -> str:
+    """The domain as the thesis computes it (metrics.common._sld: the last two labels, so mind.org.uk is org.uk)."""
+    return ".".join(host.split(".")[-2:])
+
+
+def extra_help(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]],
+               thesis: dict[str, frozenset[str]], cats: Categories | None = None) -> dict[str, list[dict[str, Any]]]:
+    """The day's visits per site group that daily.site_visits has not counted: sites on the help lists that the
+    thesis domain rule misses (help_sites.py, and thesis entries such as mind.org.uk), matched by the host or any
+    domain it lies under; with `cats` (professionals) also the help sites on no list (stored answers, public lists) under
+    "mental_health". Read when a page is shown, from the sites of the day record: a change to help_sites.py needs
+    no recomputing."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for h, v in (sites or {}).items():
+        if any(_thesis_sld(h) in t for t in thesis.values()):
+            continue                                    # counted by daily.site_visits already
+        under = {h, *_suffixes(h)}
+        g = next((g for g in HELP_GROUPS if under & groups[g]), None)
+        if g is None and cats is not None and list_category(h, cats.lists)[0] != "help" \
+                and cats.info(h)["category"] == "help":
+            g = "mental_health"
+        if g is not None:
+            out.setdefault(g, []).append(v)
+    return out
+
+
 def help_visits(sites: dict[str, Any] | None, cats: Categories,
                 listed: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Visits to help sites that no fixed list has, joined with `listed` (daily.site_visits of the listed
-    mental-health sites, which counts those already), or None when there are no such sites.
-
-    Counted as daily.site_visits counts: a visit ends after VISIT_GAP_MIN minutes without traffic to any of these
-    sites (reading two help sites at once is one visit), and lasts from its first to its last minute (at least 1).
-    Where a record does not hold the times of every visit, that site's visits and minutes are added as they are."""
+    mental-health sites, which counts those already), or None when there are no such sites (join_visits)."""
     found = [v for h, v in (sites or {}).items()
              if list_category(h, cats.lists)[0] != "help" and cats.info(h)["category"] == "help"]
-    if not found:
-        return None
+    return join_visits(found, listed) if found else None
+
+
+def join_visits(found: list[dict[str, Any]], listed: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Visits of several sites joined with `listed` (a group of daily.site_visits), counted as daily.site_visits
+    counts: a visit ends after VISIT_GAP_MIN minutes without traffic to any of these sites (reading two help sites at
+    once is one visit), and lasts from its first to its last minute (at least 1). Where a record does not hold the
+    times of every visit, that site's visits and minutes are added as they are."""
     spans: list[list[int]] = []
     visits = minutes = 0
     starts: set[str] = set()

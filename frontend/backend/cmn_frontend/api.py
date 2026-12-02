@@ -142,7 +142,8 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                    can_see: Callable[[str], bool] | None = None,
                    help_sites: sites.Categories | None = None) -> dict[str, Any]:
     """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
-    `help_sites` (professionals only): also the visits to help sites on no fixed list (add_help_visits)."""
+    Visits to sites on the help lists are always added (add_help_visits); with `help_sites` (professionals
+    only) also those to help sites on no list."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
@@ -202,8 +203,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          device_cutoffs=rule["device_cutoffs"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
-    if help_sites is not None:
-        add_help_visits(days, records, help_sites)
+    add_help_visits(days, records, settings, help_sites)
     return {
         "profile": {**profile.to_json(), "has_plan": has_plan,
                     "phase_labels": {"baseline": "Baseline", "current": "Clinical" if has_plan else "Recent"}},
@@ -383,32 +383,44 @@ def _mtime_ns(path: Path) -> int | None:
         return None
 
 
+def _thesis_lists(settings: Settings) -> Any:
+    """metrics.common of the thesis app, for its lists only: no need to load the metric code."""
+    app = str(Path(settings.app_dir).resolve())
+    if app not in sys.path:
+        sys.path.insert(0, app)
+    return importlib.import_module("metrics.common")
+
+
 def site_categories(settings: Settings) -> sites.Categories:
     """What is known about hostnames: the thesis lists, the public lists and the stored answers. Loaded
     again when the answers or the list file change, so new answers show without a restart."""
     home, app = Path(settings.home_dir), str(Path(settings.app_dir).resolve())
     key = (str(home), app, _mtime_ns(home / sites.SiteStore.FILE), _mtime_ns(home / site_lists.FILE))
     if key not in _CATS_CACHE:
-        if app not in sys.path:           # the thesis lists only: no need to load the metric code
-            sys.path.insert(0, app)
         _CATS_CACHE.clear()               # one entry: the old lookup's connection closes with it
-        _CATS_CACHE[key] = sites.Categories.load(home, importlib.import_module("metrics.common"))
+        _CATS_CACHE[key] = sites.Categories.load(home, _thesis_lists(settings))
     return _CATS_CACHE[key]
 
 
-def add_help_visits(days: list[dict[str, Any]], records: Any, cats: sites.Categories) -> None:
-    """Add visits to help sites that are on no fixed list to the mental-health visits of each day, joined with
-    the listed ones (sites.help_visits). Only shown: the flags and scores are computed before and do not read them."""
-    extra = {}
+def add_help_visits(days: list[dict[str, Any]], records: Any, settings: Settings,
+                    cats: sites.Categories | None = None) -> None:
+    """Add the visits that daily.site_visits has not counted to the site groups of each day, joined with the
+    counted ones (sites.extra_help): sites on the help lists (help_sites.py, and thesis entries the thesis domain
+    rule misses), and with `cats` (professionals only) help sites on no list. Only shown: the flags and scores are
+    computed before and do not read them."""
+    groups, thesis = sites.help_groups(_thesis_lists(settings))
+    extra: dict[str, dict[str, Any]] = {}
     for d, rec in records:
         act = rec.get("activity") or {}
-        extra[d.isoformat()] = sites.help_visits(act.get("sites"), cats,
-                                                 (act.get("site_visits") or {}).get("mental_health"))
+        counted = act.get("site_visits") or {}
+        found = sites.extra_help(act.get("sites"), groups, thesis, cats)
+        if found:
+            extra[d.isoformat()] = {g: sites.join_visits(vs, counted.get(g)) for g, vs in found.items()}
     for day in days:
         joined, obs = extra.get(day["date"]), day.get("observed")
         if not joined or not obs:
             continue
-        day["observed"] = {**obs, "site_visits": {**(obs.get("site_visits") or {}), "mental_health": joined}}
+        day["observed"] = {**obs, "site_visits": {**(obs.get("site_visits") or {}), **joined}}
 
 
 def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,

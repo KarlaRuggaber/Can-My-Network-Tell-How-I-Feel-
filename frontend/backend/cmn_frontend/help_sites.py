@@ -3,15 +3,17 @@
 The thesis lists (metrics.common CRISIS_SLDS, THERAPY_SLDS, MENTAL_HEALTH_SLDS) know few Swiss sites, and a
 model asked about the hostname alone misses help sites whose name does not say it: Claude Haiku filed
 projuventute.ch as "other" (two of three answers). A site listed here counts like a site on the thesis lists:
-in the visits per site group (daily.site_visits, shown to clinicians and parents) and as category "help",
-whatever a model said (sites.fixed_lists). The thesis metrics and their lists do not change.
+in the visits per site group (shown to clinicians and parents) and as category "help", whatever a model said
+(sites.fixed_lists). The thesis metrics and their lists do not change.
+
+The visits are counted when a page is shown, from the sites of the day records (sites.extra_help), not in the
+export: a change here needs a portal deploy, no recomputing, and applies to past days as well.
 
 Rules for an entry:
-- the registered domain as the thesis computes it from the last two labels (metrics.common._sld), so no
-  .org.uk or .com.au domains: they would never match;
+- the registered domain, in any form (projuventute.ch, mind.org.uk); every host below it counts;
 - the organisation's own site, checked by hand (the domain exists and is that organisation); no general
   health portal, no site for any doctor (those are "health", sites.CORRECTIONS);
-- a change here recomputes every day record (store.code_version), so the counts stay comparable.
+- not on a thesis list already.
 
 Groups as daily.site_visits: "crisis" (helplines and crisis chats), "therapy" (finding or getting therapy,
 psychiatric clinics), "mental_health" (information, counselling, self-help, prevention).

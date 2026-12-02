@@ -24,7 +24,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from . import help_sites, orgs, sites
+from . import orgs, sites
 
 # Columns the metric code reads; the rest of a partition (e.g. Capture File) is not loaded.
 _ACTIVITY_BIN_MIN = 5
@@ -99,11 +99,10 @@ def load_metric_code(app_dir: Path, ip_cache: bool | None = None) -> MetricCode:
         criteria=tuple(criteria),
         labels=labels,
         criterion_of=criterion_of,
-        # the thesis lists and the portal's own help sites (help_sites.py), without the sites that are for
-        # any doctor or illness (sites.CORRECTIONS)
-        site_groups={g: (frozenset(getattr(common, name, ())) | help_sites.HELP_SITES[g]) - set(sites.CORRECTIONS)
-                     for g, name in (("crisis", "CRISIS_SLDS"), ("therapy", "THERAPY_SLDS"),
-                                     ("mental_health", "MENTAL_HEALTH_SLDS"))},
+        site_groups={"crisis": frozenset(getattr(common, "CRISIS_SLDS", ())),
+                     # without the sites that are for any doctor or illness (sites.CORRECTIONS)
+                     "therapy": frozenset(getattr(common, "THERAPY_SLDS", ())) - set(sites.CORRECTIONS),
+                     "mental_health": frozenset(getattr(common, "MENTAL_HEALTH_SLDS", ())) - set(sites.CORRECTIONS)},
     )
 
 

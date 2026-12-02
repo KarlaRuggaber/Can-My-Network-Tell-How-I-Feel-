@@ -250,7 +250,9 @@ hostnames where the model named no service.
 - Haiku filed `projuventute.ch` as "other" with the flag (two of three answers), although Pro Juventute runs 147.
   So the portal has its own list of help sites (`help_sites.py`, 34 sites, each checked by hand: the domain exists
   and is that organisation). They count like the thesis lists: in the visits per site group and as "help", whatever
-  a model said. The thesis lists and metrics do not change. A change to the list recomputes every day record.
+  a model said. The thesis lists and metrics do not change. They are counted when a page is shown, from the sites
+  of the day records, so a change to the list needs no recomputing and any domain form works (`mind.org.uk`). That
+  also counts the thesis entries its two-label domain rule never matched (`mind.org.uk`, `headtohealth.gov.au`).
 - On the HP the classifier runs every hour after the export (`frontend/deploy/portal-site-classifier`), for the
   people who agreed only, at most 300 hostnames per run. First run on 02.12. (five people, Haiku 5.5, with the
   public lists): 1,680 hostnames, $0.19; 87 to 92 % of each person's hostnames then have a category.
