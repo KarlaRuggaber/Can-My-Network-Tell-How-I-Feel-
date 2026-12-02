@@ -7,13 +7,19 @@ settings, login and assistant. The tools are `web/src/theme.ts`, `web/src/styles
 ## The eight rules
 
 1. **Every element answers a question.** Each chart, tile, chip, colour and line answers one
-   question for one reader. If nobody can say it in one sentence, remove it or move it behind "Show more".
-2. **Red means alert, nothing else.** Red (`C.alert`, `C.alertSoft`, `--alert`, `.pill-alert`, the
-   `alert` icon) is only for: a flag that needs attention, crisis/self-harm sites, "present" in the
-   gate, the C9 signal, and recording dictation. Intensity, likelihood ramps, periods, buttons, the
-   assistant tab and the brand subtitle are neutral. Buttons and accents use ink (`--accent`).
+   question for one reader. If nobody can say it in one sentence, remove it or move it behind "Show".
+   Detailed charts start closed (`Collapsible`, the `show` / `hide` eye): the head says what is
+   inside and how many days are clearly different, the chart opens on click. Open at first: the
+   flags, the day × hour grid ("Day and night") and the likelihood grid.
+2. **Red means "look here".** Red (`C.alert`, `C.alertSoft`, `--alert`, `.pill-alert`, `.pill-risk`,
+   the `alert` icon) marks, for clinicians and parents: a value clearly different (|z| ≥ 1.5) from the
+   usual range or the typical range, higher or lower (one legend key, `clearlyDifferent()`), crisis or
+   self-harm sites, a flag that needs attention, "present" in the gate, the C9 signal, and recording
+   dictation. The person's own view has no red: a clearly different day is a dark dot. Intensity,
+   likelihood ramps, periods, buttons, the assistant tab and the brand subtitle are neutral. Buttons
+   and accents use ink (`--accent`).
 3. **One neutral intensity scale.** `C.intensity` (8 steps, light warm grey to dark brown-grey,
-   lightness only) for "more / less use": heatmaps, the 24-hour strip, the μ dots and the likelihood
+   lightness only) for "more / less use": heatmaps, the day × hour grid, the 24-hour strip, the μ dots and the likelihood
    grid. Use `intensityColor(t)`. Cell text is white from `C.intensityWhiteFrom` on, ink before it.
 4. **Only the baseline period is shaded, in a neutral colour.** Use `baselineMarkArea(days)`
    (`C.baselineShade`, labelled "Baseline (usual weeks)"). The recent / clinical period gets no

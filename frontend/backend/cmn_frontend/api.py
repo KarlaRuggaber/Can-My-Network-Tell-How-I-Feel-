@@ -9,6 +9,7 @@ choose between their profiles and edit them (name, source, devices, baseline per
 
 from __future__ import annotations
 
+import hmac
 import importlib
 import math
 import os
@@ -25,7 +26,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, setup_assist, site_lists, sites, speech as speech_mod
+from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, routine_suggest, setup_assist, site_lists, sites, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -140,13 +141,14 @@ def profile_meta(p: Profile) -> dict[str, Any]:
 def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                    reference_source: str | None = None, age_band: str | None = None,
                    can_see: Callable[[str], bool] | None = None,
-                   help_sites: sites.Categories | None = None) -> dict[str, Any]:
+                   help_sites: sites.Categories | None = None,
+                   records: list[tuple[date, dict[str, Any]]] | None = None) -> dict[str, Any]:
     """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
     `help_sites` (professionals only): also the visits to help sites on no fixed list (add_help_visits)."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
-    records = list(store.days(profile.cache_name))
+    records = list(store.days(profile.cache_name)) if records is None else records
     blocks = load_plan(settings.run_dir, profile.source)
     has_plan = bool(blocks)
     phase_of, spans = _periods(profile, [d for d, _ in records], phase_by_day(blocks))
@@ -371,6 +373,17 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
 # Day record fields that name sites or services (orgs.top_per_slot, sites.day_sites): never in the day
 # view of any login; professionals get them through the assistant only.
 SITE_FIELDS = frozenset({"orgs_top", "sites"})
+# When a device was away from home (on mobile data): the person and professionals only, never parents
+# (review of PR 53, 02.12.). The same for the suggestions drawn from it (routine_suggest: half days, leaving and
+# coming back); parents keep the bedtime and waking suggestions.
+AWAY_FIELDS = frozenset({"devices_vpn"})
+AWAY_SUGGESTIONS = frozenset({"week", "away_from", "away_to"})
+
+
+def sees_away(user: auth.User) -> bool:
+    return user.role == "single" or user.professional
+# Day record fields keyed by device: the person sees "Device 1", ... instead of the network's labels.
+PER_DEVICE_FIELDS = ("devices", "devices_vpn", "orgs_devices", "orgs_hostless_devices")
 
 
 _CATS_CACHE: dict[tuple, sites.Categories] = {}
@@ -470,6 +483,7 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
 class ChatMessage(BaseModel):
     role: str
     content: str
+    sig: str | None = None          # assistant turns: the signature this server sent with the answer
 
 
 class NoteBody(BaseModel):
@@ -550,6 +564,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
     notes = NoteStore(settings.home_dir)
     carestore = care_mod.CareStore(settings.home_dir)
     speech = speech_mod.Speech(transport=speech_transport)
+    keys: dict[str, bytes] = {}
+
+    def answer_key() -> bytes:     # created on the first answer, not at import (tests, tools)
+        if "k" not in keys:
+            keys["k"] = assistant.secret_key(settings.home_dir)
+        return keys["k"]
 
     def config() -> fasl.FaslConfig:
         return fasl.load_config(settings.fasl_config)  # re-read: edits apply without restart
@@ -684,6 +704,23 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             raise HTTPException(422, str(e))
         return _care_out(user, pid)
 
+    @app.get("/api/profiles/{pid}/care/suggestions")
+    def routine_suggestions(pid: str, user: auth.User = Depends(current_user)) -> dict[str, Any]:
+        """Suggested changes to the weekly plan from the last four weeks of the person's days
+        (routine_suggest.py). Nothing is changed here: the form applies a suggestion, Save stores it."""
+        p = profile_for(user, pid)
+        c = carestore.get(pid)
+        records = list(DayStore(settings.cache_dir).days(p.cache_name))      # read once, for both
+        tl = build_timeline(p, settings, config(), records=records)
+        activity = {d.isoformat(): rec.get("activity") or {} for d, rec in records}
+        days = [{**d, "activity": activity.get(d["date"], {})} for d in tl["days"]]
+        out = routine_suggest.suggest(days, c.get("routine"), c.get("away_periods") or [],
+                                      [{"ip": d.ip, "label": d.label} for d in p.devices])
+        if not sees_away(user):
+            out["suggestions"] = [s for s in out["suggestions"] if s["field"] not in AWAY_SUGGESTIONS]
+            out["notes"] = [n for n in out["notes"] if not n.startswith("Away or at home")]
+        return out
+
     @app.put("/api/profiles/{pid}/care/clinical")
     def put_clinical(pid: str, body: ClinicalBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:
         profile_for(user, pid)
@@ -772,15 +809,15 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         blocks = [] if user.role == "single" else blocks_on_day(load_plan(settings.run_dir, p.source), d)
         activity = rec.get("activity")
         if activity:        # which sites and services: only for professionals, through the assistant
-            activity = {k: v for k, v in activity.items() if k not in SITE_FIELDS}
+            hidden = SITE_FIELDS if sees_away(user) else SITE_FIELDS | AWAY_FIELDS
+            activity = {k: v for k, v in activity.items() if k not in hidden}
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
-                                        list(activity.get("devices", {})) + list(activity.get("orgs_devices", {}))
-                                        + list(activity.get("orgs_hostless_devices", {})),
+                                        [k for key in PER_DEVICE_FIELDS for k in activity.get(key) or {}],
                                         cutoff_keys=in_use_rule(p)["device_cutoffs"] or ())
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
-            for key in ("orgs_devices", "orgs_hostless_devices"):
+            for key in PER_DEVICE_FIELDS[1:]:
                 if key in activity:
                     activity[key] = {names.get(d, d): v for d, v in activity[key].items()}
         return {"profile": pid, "date": day, "activity": activity,
@@ -884,16 +921,23 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if not st["enabled"]:
             raise HTTPException(503, "The assistant is turned off (Settings → Assistant).")
         ctx, person, labels = _assistant_context(pid, user, body.focus)
-        try:
-            msgs = assistant.clean_messages([m.model_dump() for m in body.messages], body.focus)
+        scope = f"{user.username}|{pid}"
+        try:     # only answers this server signed count as earlier answers (no forged history)
+            msgs = assistant.clean_messages(
+                [m.model_dump() for m in body.messages], body.focus,
+                verify=lambda text, sig: bool(sig) and hmac.compare_digest(
+                    sig, assistant.answer_signature(answer_key(), scope, text)))
         except ValueError as e:
             raise HTTPException(422, str(e))
         chunks = assistant.stream_answer(st, assistant.system_blocks(ctx, person), msgs,
                                          client=llm_client)
         # The hidden <based_on> block never reaches the text; one record follows it (sources.py).
-        # Safety net: no clinical terms reach the person, whatever the model writes (visible text only).
-        chunks = based_on.answer_stream(chunks, ctx, person, body.focus, labels,
-                                       guard=assistant.guard_person if person else None)
+        # Safety net: no clinical terms reach the person, whatever the model writes (visible text only),
+        # and the emergency numbers when the person asks about hurting themself.
+        question = body.messages[-1].content if body.messages else ""
+        guard = (lambda c: assistant.with_crisis_help(assistant.guard_person(c), question)) if person else None
+        chunks = based_on.answer_stream(chunks, ctx, person, body.focus, labels, guard=guard,
+                                       sign=lambda text: assistant.answer_signature(answer_key(), scope, text))
         return StreamingResponse(chunks, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 

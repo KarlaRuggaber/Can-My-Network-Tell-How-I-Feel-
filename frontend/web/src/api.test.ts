@@ -54,5 +54,9 @@ describe("api.ask", () => {
     expect(text).toBe("Quiet on Friday.");
     expect(got).toHaveLength(1);
     expect(sent.messages).toEqual([{ role: "user", content: "Q1" }, { role: "assistant", content: "A1" }, { role: "user", content: "Q2" }]);
+    // a signed answer goes back with its signature (the server leaves out answers it did not give)
+    history[1].sources = { items: [], fallback: true, no_data: false, sig: "abc" };
+    await api.ask("p1", history, null, () => undefined);
+    expect(sent.messages[1]).toEqual({ role: "assistant", content: "A1", sig: "abc" });
   });
 });

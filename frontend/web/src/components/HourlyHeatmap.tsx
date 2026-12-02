@@ -4,6 +4,7 @@ import { fmtDay, fmtNum } from "../lib/format";
 import { axisName } from "../lib/chart";
 import { C } from "../theme";
 import { Chart } from "./Chart";
+import { Collapsible } from "./Collapsible";
 
 type Props = { tl: Timeline; selectedDay: string | null; onSelectDay: (d: string) => void; step: number };
 
@@ -71,6 +72,8 @@ export function HourlyHeatmap({ tl, selectedDay, onSelectDay, step }: Props) {
         <h2><span className="step">{step}</span>When the devices were online</h2>
         <p className="sub">Packets per hour and day (log scale, relative to this person's own hours). Late nights, early waking and
           quiet days show up as patterns. Click a day to open it below.</p>
+      </div>
+      <Collapsible label="packets per hour chart" head={<span className="muted small">Packets per hour, {days.length} days</span>}>
         <div className="small muted" style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", marginTop: 6 }}>
           <span className="key" title="Neutral scale, lightness only">
             fewer packets {C.intensity.map((c) => <i key={c} style={{ display: "inline-block", width: 10, height: 10, background: c }} />)} more
@@ -78,9 +81,9 @@ export function HourlyHeatmap({ tl, selectedDay, onSelectDay, step }: Props) {
           <span className="key"><i style={{ display: "inline-block", width: 14, height: 10, background: "#f6f3ef", border: "1px solid var(--border)", marginRight: 4 }} /> no packets</span>
           <span className="key"><i style={{ display: "inline-block", width: 14, height: 10, background: C.baselineShade, marginRight: 4 }} /> {labels.baseline} (usual weeks)</span>
         </div>
-      </div>
-      <Chart option={option} height={46 + days.length * 20} ariaLabel="Packets per hour of each day"
-        onClick={(p) => { const y = (p.data as number[])[1]; if (days[y]) onSelectDay(days[y].date); }} />
+        <Chart option={option} height={46 + days.length * 20} ariaLabel="Packets per hour of each day"
+          onClick={(p) => { const y = (p.data as number[])[1]; if (days[y]) onSelectDay(days[y].date); }} />
+      </Collapsible>
     </section>
   );
 }

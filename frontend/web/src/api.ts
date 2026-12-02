@@ -198,6 +198,16 @@ export interface Routine {
   devices: NamedDevice[]; note: string;
 }
 export interface AwayPeriod { id?: string; from: string; to: string; reason: string }
+/** A suggested change to the routine from the last four weeks of use (backend routine_suggest.py). */
+export interface RoutineSuggestion {
+  id: string;
+  field: "week" | "away_from" | "away_to" | "bedtime" | "wake" | "bedtime_free" | "wake_free";
+  day?: Weekday; half?: Half;            // field "week"
+  current: string | null; proposed: string;
+  n: number;                             // days behind it
+  text: string;                          // the evidence, in plain words
+}
+export interface RoutineSuggestions { suggestions: RoutineSuggestion[]; notes: string[]; window: { from: string; to: string; days: number } }
 export type Sensitivity = "strict" | "standard" | "relaxed";
 /** The clinician's setup (clinicians and parents only). */
 export interface Clinical {
@@ -318,7 +328,7 @@ export interface SourceItem {
   code: string | null;           // clinician only: criterion code, or the metric code of a scored metric
   days: string[];                // days to jump to
 }
-export interface AnswerSources { items: SourceItem[]; fallback: boolean; no_data: boolean }
+export interface AnswerSources { items: SourceItem[]; fallback: boolean; no_data: boolean; sig?: string }   // sig: the server signs the answer shown
 export interface ChatTurn { role: "user" | "assistant"; content: string; sources?: AnswerSources }
 
 /** ASCII record separator: after the answer text, the stream carries one record, this character and JSON. */
@@ -354,8 +364,13 @@ async function ask(id: string, messages: ChatTurn[], focus: string | null, onTex
   onSources?: (s: AnswerSources) => void): Promise<void> {
   const r = await fetch(`/api/profiles/${encodeURIComponent(id)}/assistant`, {
     method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-    // the sources of earlier answers stay in the browser; the model gets the conversation text only
-    body: JSON.stringify({ messages: messages.map(({ role, content }) => ({ role, content })), focus }),
+    // the sources of earlier answers stay in the browser; the model gets the conversation text only, and
+    // each earlier answer goes back with the server's signature (a changed or made-up answer is left out)
+    body: JSON.stringify({
+      messages: messages.map(({ role, content, sources }) => (role === "assistant" && sources?.sig
+        ? { role, content, sig: sources.sig } : { role, content })),
+      focus,
+    }),
   });
   if (!r.ok || !r.body) {
     let msg = `${r.status} ${r.statusText}`;
@@ -413,6 +428,7 @@ export const api = {
   sources: () => get<Source[]>("/api/sources"),
   sourceDevices: (source: string) => get<SourceDevice[]>(`/api/sources/${enc(source)}/devices`),
   putRoutine: (id: string, routine: Routine) => call<Care>("PUT", `/api/profiles/${enc(id)}/care/routine`, { routine }),
+  routineSuggestions: (id: string) => get<RoutineSuggestions>(`/api/profiles/${enc(id)}/care/suggestions`),
   putAway: (id: string, away_periods: AwayPeriod[]) => call<Care>("PUT", `/api/profiles/${enc(id)}/care/away`, { away_periods }),
   putClinical: (id: string, clinical: Clinical) => call<Care>("PUT", `/api/profiles/${enc(id)}/care/clinical`, { clinical }),
   suggestRoutine: (id: string, text: string) => call<{ routine: Routine }>("POST", `/api/profiles/${enc(id)}/setup-suggestion`, { kind: "routine", text }),
