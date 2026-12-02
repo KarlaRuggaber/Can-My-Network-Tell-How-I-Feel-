@@ -141,13 +141,14 @@ def profile_meta(p: Profile) -> dict[str, Any]:
 def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                    reference_source: str | None = None, age_band: str | None = None,
                    can_see: Callable[[str], bool] | None = None,
-                   help_sites: sites.Categories | None = None) -> dict[str, Any]:
+                   help_sites: sites.Categories | None = None,
+                   records: list[tuple[date, dict[str, Any]]] | None = None) -> dict[str, Any]:
     """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
     `help_sites` (professionals only): also the visits to help sites on no fixed list (add_help_visits)."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
-    records = list(store.days(profile.cache_name))
+    records = list(store.days(profile.cache_name)) if records is None else records
     blocks = load_plan(settings.run_dir, profile.source)
     has_plan = bool(blocks)
     phase_of, spans = _periods(profile, [d for d, _ in records], phase_by_day(blocks))
@@ -372,6 +373,8 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
 # Day record fields that name sites or services (orgs.top_per_slot, sites.day_sites): never in the day
 # view of any login; professionals get them through the assistant only.
 SITE_FIELDS = frozenset({"orgs_top", "sites"})
+# Day record fields keyed by device: the person sees "Device 1", ... instead of the network's labels.
+PER_DEVICE_FIELDS = ("devices", "devices_vpn", "orgs_devices", "orgs_hostless_devices")
 
 
 _CATS_CACHE: dict[tuple, sites.Categories] = {}
@@ -698,8 +701,9 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         (routine_suggest.py). Nothing is changed here: the form applies a suggestion, Save stores it."""
         p = profile_for(user, pid)
         c = carestore.get(pid)
-        tl = build_timeline(p, settings, config())
-        activity = {d.isoformat(): rec.get("activity") or {} for d, rec in DayStore(settings.cache_dir).days(p.cache_name)}
+        records = list(DayStore(settings.cache_dir).days(p.cache_name))      # read once, for both
+        tl = build_timeline(p, settings, config(), records=records)
+        activity = {d.isoformat(): rec.get("activity") or {} for d, rec in records}
         days = [{**d, "activity": activity.get(d["date"], {})} for d in tl["days"]]
         return routine_suggest.suggest(days, c.get("routine"), c.get("away_periods") or [],
                                        [{"ip": d.ip, "label": d.label} for d in p.devices])
@@ -796,11 +800,10 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         if user.role == "single" and activity:
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
-                                        list(activity.get("devices", {})) + list(activity.get("orgs_devices", {}))
-                                        + list(activity.get("orgs_hostless_devices", {})),
+                                        [k for key in PER_DEVICE_FIELDS for k in activity.get(key) or {}],
                                         cutoff_keys=in_use_rule(p)["device_cutoffs"] or ())
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
-            for key in ("orgs_devices", "orgs_hostless_devices"):
+            for key in PER_DEVICE_FIELDS[1:]:
                 if key in activity:
                     activity[key] = {names.get(d, d): v for d, v in activity[key].items()}
         return {"profile": pid, "date": day, "activity": activity,

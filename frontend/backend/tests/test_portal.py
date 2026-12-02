@@ -398,3 +398,17 @@ def test_dictation_reports_a_broken_whisper_answer():
     with pytest.raises(speech.SpeechError) as e:
         asyncio.run(s.transcribe(b"x", "audio/webm"))
     assert e.value.status == 502
+
+
+def test_person_day_view_names_no_device_also_not_over_the_vpn(portal):
+    """Review of PR 53 (02.12.): devices_vpn was the one per-device field not renamed for the person."""
+    from datetime import date
+    from cmn_frontend.store import DayStore
+    store = DayStore(portal.cache_dir)
+    rec = store.load(DS, date(2026, 11, 9))
+    rec["activity"]["devices_vpn"] = {"test_a_phone": [1] * len(rec["activity"]["total"])}
+    store.save(DS, date(2026, 11, 9), rec)
+    day = login(portal, "anna", "pw-anna").get("/api/profiles/tester/days/2026-11-09").json()["activity"]
+    assert list(day["devices_vpn"]) == list(day["devices"]) and "test_a_phone" not in str(day)
+    doc = login(portal, "doc", "pw-doc").get("/api/profiles/tester/days/2026-11-09").json()["activity"]
+    assert list(doc["devices_vpn"]) == ["test_a_phone"]

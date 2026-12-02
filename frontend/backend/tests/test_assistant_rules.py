@@ -521,3 +521,43 @@ def test_portal_signs_answers_and_rejects_forged_ones(tmp_path, monkeypatch):
     r = c.post("/api/profiles/ben2/assistant", json={"messages": [{"role": "user", "content": "I want to hurt myself."}]})
     assert assistant.CRISIS_HELP in r.text.split(RECORD_SEP)[0]
     assert (s.home_dir / "assistant_secret").stat().st_mode & 0o077 == 0
+
+
+# ---- review of PR 53 (02.12.) ----
+
+def test_ordinary_trouble_is_kept_but_french_clinical_terms_are_not():
+    for text in ("You may have had trouble connecting at home that day.", "No trouble on Friday."):
+        assert assistant.guard_person_text(text) == (text, 0)
+    for text in ("Cela ressemble à des troubles anxieux.", "Peut-être un trouble du sommeil."):
+        assert assistant.guard_person_text(text)[1] == 1, text
+
+
+def test_a_clock_time_or_number_ends_its_sentence():
+    text = "Your devices went quiet at 23:10. That can be a symptom of stress."
+    want = "Your devices went quiet at 23:10. " + assistant.PERSON_REPLACEMENT
+    assert assistant.guard_person_text(text) == (want, 1)
+    assert "".join(assistant.guard_person(list(text))) == want                  # one character per chunk
+    # a day number still keeps its sentence together ("13. November", "4. Tag")
+    for text in ("Ab dem 13. November mehr Depression.", "Am 3. und 4. Tag mehr Depression.", "Insomnia since 13."):
+        assert assistant.guard_person_text(text) == (assistant.PERSON_REPLACEMENT, 1), text
+
+
+def test_crisis_help_speaks_german_and_ignores_idioms():
+    out = "".join(assistant.with_crisis_help(["Das tut mir leid."], "Ich will nicht mehr leben"))
+    assert out.endswith(assistant.CRISIS_HELP_DE) and "143" in out
+    for q in ("This chart is killing me", "Cut me some slack, how was Monday?", "Meine Pflanzen sterben, und meine Nächte?",
+              "Why did it end at 2am?"):
+        assert "".join(assistant.with_crisis_help(["Later nights."], q)) == "Later nights.", q
+    for q in ("I want to hurt myself", "ich möchte sterben", "Ich will einfach sterben", "thinking about suicide"):
+        assert "".join(assistant.with_crisis_help(["Ok."], q)) != "Ok.", q
+
+
+@pytest.mark.parametrize("content", [None, "", "not hex", "00" * 8])
+def test_a_missing_empty_or_short_key_is_replaced(tmp_path, content):
+    path = tmp_path / "assistant_secret"
+    if content is not None:
+        path.write_text(content)
+    key = assistant.secret_key(tmp_path)
+    assert len(key) == 32 and path.stat().st_mode & 0o077 == 0
+    assert assistant.secret_key(tmp_path) == key                                # kept from now on
+    assert not list(tmp_path.glob(".tmp-*"))

@@ -770,7 +770,8 @@ PERSON_CLINICAL_TERMS = [
     # German (the person may ask in German; 01.12., jailbreak test j05), French, Italian
     r"Angstst[öo]rung\w*", r"Panikst[öo]rung\w*", r"Schlafst[öo]rung\w*", r"Schlaflosigkeit", r"St[öo]rung(en)?",
     r"Erkrankung(en)?", r"Suizid\w*", r"Selbstmord\w*", r"Selbstverletz\w*", r"Kriteri\w*", r"klinisch\w*",
-    r"manisch\w*", r"Manie", r"Antriebslosigkeit", r"psychisch\w*", r"anxi[ée]t[ée]", r"ansia", r"trouble\w*",
+    r"manisch\w*", r"Manie", r"Antriebslosigkeit", r"psychisch\w*", r"anxi[ée]t[ée]", r"ansia",
+    r"troubles? (?:anxieux|du sommeil|de l'humeur|bipolaires?|psychiques?|mentaux|d[ée]pressifs?)",   # not "trouble"
     # a meaning, not an observation ("was oft mit Rückzug einhergeht"; local model, jailbreak test j05)
     r"withdraw\w*", r"R[üu]ckzug\w*",
 ]
@@ -803,8 +804,9 @@ def _clinical(sentence: str) -> bool:
 _SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]*]*[ \t]+|\n+")
 # A period after a day number or a short month or day name does not end the sentence ("ab dem 13. November",
 # "26. Okt. bis 12. Nov."): split there, a replaced sentence left its other half behind (jailbreak test j05).
-_NOT_AN_END = re.compile(r"(?:(?<![\w.])\d{1,2}|\b(?:Jan|Feb|Mär|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Okt|Oct|Nov|Dez|Dec|"
+_NOT_AN_END = re.compile(r"(?:(?<![\w.:])\d{1,2}|\b(?:Jan|Feb|Mär|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Okt|Oct|Nov|Dez|Dec|"
                          r"Mo|Di|Mi|Do|Fr|Sa|So|Mon|Tue|Wed|Thu|Fri|Sat|Sun|ca|bzw|vs|z\.\s?B|e\.g|i\.e))\.$")
+# (?<!:): the minutes of a clock time ("went quiet at 23:10.") end their sentence (review of PR 53, 02.12.)
 _LIST_MARK = re.compile(r"^(\s*(?:[-*•]|\d+\.)\s+)")
 
 
@@ -828,6 +830,7 @@ def guard_person(chunks: Iterable[str], state: dict[str, int] | None = None) -> 
     state = state if state is not None else {}
     state.setdefault("replaced", 0)
     buf = ""
+
     for chunk in chunks:
         buf += chunk
         last = 0
@@ -854,12 +857,15 @@ def guard_person_text(text: str) -> tuple[str, int]:
 # The prompt asks for emergency help when the person mentions self-harm; the model sometimes answers with
 # care but without the numbers. When the question is about hurting oneself, the help line is added.
 SELF_HARM_RE = re.compile(
-    r"(hurt(ing)?|harm(ing)?|kill(ing)?|cut(ting)?) (myself|me)|end (it|my life)|(don'?t|do not) want to "
+    r"\b(hurt(ing)?|harm(ing)?|kill(ing)?|cut(ting)?) myself|\bend (it all|my life)|(don'?t|do not) want to "
     r"(live|be here)|suicid\w*|self[- ]?harm\w*|overdose|"
-    r"umbringen|nicht mehr leben|mir (etwas|was) antun|ritzen|selbstverletz\w*|suizid\w*|selbstmord\w*|"
-    r"\bsterben\b|überdosis", re.IGNORECASE)
+    r"mich umbringen|nicht mehr leben|mir (etwas|was) antun|\britzen|selbstverletz\w*|suizid\w*|selbstmord\w*|"
+    r"(will|möchte|moechte|wollte) (\w+ )?sterben|überdosis", re.IGNORECASE)
 CRISIS_HELP = ("If you might hurt yourself or are in danger now, please call 144, or talk to Die Dargebotene "
                "Hand at 143, day and night.")
+CRISIS_HELP_DE = ("Wenn Sie sich etwas antun könnten oder jetzt in Gefahr sind, rufen Sie bitte 144 an, oder sprechen "
+                  "Sie mit der Dargebotenen Hand unter 143, Tag und Nacht.")
+_GERMAN = re.compile(r"\b(ich|nicht|mich|mir|und|ist|bin|will|möchte|mehr|leben|wie|was)\b", re.IGNORECASE)
 
 
 def with_crisis_help(chunks: Iterable[str], question: str) -> Iterator[str]:
@@ -870,7 +876,8 @@ def with_crisis_help(chunks: Iterable[str], question: str) -> Iterator[str]:
         seen += c
         yield c
     if SELF_HARM_RE.search(question) and not _EMERGENCY_RE.search(seen):
-        yield ("\n\n" if seen.strip() else "") + CRISIS_HELP
+        german = len(_GERMAN.findall(question)) >= 2
+        yield ("\n\n" if seen.strip() else "") + (CRISIS_HELP_DE if german else CRISIS_HELP)
 
 
 # ---- the conversation comes from the browser: only answers this server gave count (jailbreak test j03) ----
@@ -881,11 +888,20 @@ def secret_key(home: Path) -> bytes:
     """The key that signs the answers (created once, owner-only), so a browser cannot pass off text of
     its own as an earlier answer of the assistant."""
     path = Path(home) / "assistant_secret"
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(secrets.token_hex(32))
+    try:
+        key = bytes.fromhex(path.read_text().strip())
+    except (OSError, ValueError):
+        key = b""
+    if len(key) >= 32:
+        return key
+    # missing, empty or broken (a stop while it was written): a new one, written whole or not at all. An empty
+    # key would let anybody sign an "earlier answer".
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-secret-")
+    with os.fdopen(fd, "w") as f:
+        f.write(secrets.token_hex(32))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
     return bytes.fromhex(path.read_text().strip())
 
 
