@@ -404,6 +404,19 @@ function QuietWindows({ tl, days, person, different, selectedDay, onSelectDay }:
     });
     const u = (k: string) => { const r = usualRange(obs, k); return r ? usualBand({ mean: (r.lo + r.hi) / 2, sd: (r.hi - r.lo) / 2 }) : null; };
     const ty = (k: string) => { const r = typicalRange(obs, k); return r ? typicalBand({ p16: r.lo, p50: r.mid, p84: r.hi }) : null; };
+    // next to each value the usual and the typical range, each marked "outside" as in TrackChart's tooltip:
+    // "went quiet 03:20 (usual 23:12 – 01:44, outside; typical 23:00 – 00:40)"
+    const z = obs?.params.deviation_z ?? 1.5;
+    const beyond = (dev: number | null | undefined) => dev !== null && dev !== undefined && Math.abs(dev) >= z;
+    const rangeTxt = (d: Day, k: string, f: (v: number) => string) => {
+      const r = usualRange(obs, k), t = typicalRange(obs, k);
+      const parts = [
+        r ? `usual ${f(r.lo)} – ${f(r.hi)}${beyond(d.observed?.deviation?.[k]) ? ", <b>outside</b>" : ""}` : "",
+        t ? `typical ${f(t.lo)} – ${f(t.hi)}${beyond(d.observed?.deviation_ref?.[k]) ? ", <b>outside</b>" : ""}` : "",
+      ].filter(Boolean);
+      return parts.length ? ` <span style="color:${C.text2};margin-left:4px">(${parts.join("; ")})</span>` : "";
+    };
+    const proxyNote = typicalRange(obs, "quiet_start")?.proxyNote;
     const sel = selectedIndex(days, selectedDay);
     return {
       animation: false,
@@ -416,10 +429,11 @@ function QuietWindows({ tl, days, person, different, selectedDay, onSelectDay }:
           if (!o) return "";
           const head = `<b>${d.weekday} ${fmtDay(d.date)}</b>${different.has(d.date) ? ", clearly different" : ""}`;
           if (o.quiet_start === null) return `${head}<br/>no quiet window found (no data, or no use at all)`;
-          return `${head}<br/>went quiet ${fmtClock(o.quiet_start)}${person ? "" : pctLine(d, "quiet_start")}`
-            + `<br/>back online ${fmtClock(o.quiet_end)}${person ? "" : pctLine(d, "quiet_end")}`
-            + `<br/>quiet for ${fmtHours(o.quiet_hours)}${person ? "" : pctLine(d, "quiet_hours")}`
-            + `<br/>use at night (00–06): ${fmtNum(o.night_minutes, 0)} min`;
+          return `${head}<br/>went quiet ${fmtClock(o.quiet_start)}${rangeTxt(d, "quiet_start", fmtClock)}${person ? "" : pctLine(d, "quiet_start")}`
+            + `<br/>back online ${fmtClock(o.quiet_end)}${rangeTxt(d, "quiet_end", fmtClock)}${person ? "" : pctLine(d, "quiet_end")}`
+            + `<br/>quiet for ${fmtHours(o.quiet_hours)}${rangeTxt(d, "quiet_hours", fmtHours)}${person ? "" : pctLine(d, "quiet_hours")}`
+            + `<br/>use at night (00–06): ${fmtNum(o.night_minutes, 0)} min`
+            + (proxyNote ? `<br/><span style="color:${C.muted}">${proxyNote}</span>` : "");
         },
       },
       xAxis: { type: "category", data: days.map((d) => fmtDay(d.date)), axisLabel: AXIS_LABEL, axisTick: { show: false }, axisLine: { lineStyle: { color: C.grid } } },
