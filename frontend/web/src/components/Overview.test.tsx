@@ -15,6 +15,8 @@ vi.mock("./Chart", () => ({
   },
 }));
 
+beforeEach(() => chartOptions.clear());     // a test reads only the charts it rendered itself
+
 const obsDay = (date: string, phase: string, quiet_start: number, online_hours: number): Day => ({
   date, weekday: "Mon", phase, complete: true, n_partitions: 288, packets_kept: 1,
   first_packet: null, last_packet: null, computed_at: "", ground_truth: null, metrics: {}, hourly: null,
@@ -157,10 +159,24 @@ describe("Overview charts: click to expand, red for clearly different", () => {
   it("shows the usual range next to the night values in the quiet chart's tooltip", () => {
     render(<Overview tl={makeTl([])} person selectedDay={null} onSelectDay={noop} />);
     fireEvent.click(screen.getByRole("button", { name: "Show charts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show quiet window chart" }));
     const tip = chartOptions.get("Devices quiet at night, per night")?.tooltip?.formatter?.({ data: [1] }) ?? "";
     const text = tip.replace(/<br\/>/g, "\n").replace(/<[^>]+>/g, "");
     expect(text).toContain("went quiet 01:30 (usual 22:30 – 23:30)");   // usual quiet_start: mean 23:00, sd 30 min
     expect(text).toMatch(/back online 07:00$/m);                         // no usual range for quiet_end: nothing added
+  });
+  it("gives clinicians the usual and typical range, each marked outside, before the percentile line", () => {
+    const tl = makeTl([]);
+    tl.observed!.reference = { source: "pooled", n_days: 10, n_people: 3, people: [], tracks: {
+      quiet_start: { p16: -30, p50: 0, p84: 30 } } } as unknown as NonNullable<Timeline["observed"]>["reference"];
+    Object.assign(tl.days[1].observed!, { deviation: { quiet_start: 3 }, deviation_ref: { quiet_start: 2 },
+      percentile_ref: { quiet_start: 95 } });
+    render(<Overview tl={tl} person={false} selectedDay={null} onSelectDay={noop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show quiet window chart" }));
+    const tip = chartOptions.get("Devices quiet at night, per night")?.tooltip?.formatter?.({ data: [1] }) ?? "";
+    const text = tip.replace(/<br\/>/g, "\n").replace(/<[^>]+>/g, "");
+    expect(text).toContain("went quiet 01:30 (usual 22:30 – 23:30, outside; typical 23:30 – 00:30, outside)\n"
+      + "later than 95 % of reference nights");
   });
 });
 
