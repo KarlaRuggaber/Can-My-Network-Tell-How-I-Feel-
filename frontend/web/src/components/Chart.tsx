@@ -25,6 +25,17 @@ export function scrollZoom(visible: number, total: number) {
     zoomOnMouseWheel: false, moveOnMouseWheel: false, moveOnMouseMove: true, preventDefaultMouseMove: false }];
 }
 
+/**
+ * The tooltip goes on the page (document.body), not into the chart's box: `.chart` clips what sticks out of it (so the
+ * chart stays inside its card while the assistant panel is dragged), and a tooltip inside it was cut off at the edges.
+ */
+export function withTooltipOnPage(option: echarts.EChartsCoreOption): echarts.EChartsCoreOption {
+  const t = option.tooltip;
+  if (!t) return option;
+  const onPage = (x: object) => ({ ...x, appendTo: "body" });
+  return { ...option, tooltip: Array.isArray(t) ? t.map(onPage) : onPage(t as object) };
+}
+
 /** Thin ECharts wrapper: one instance per mount, resized with its container. */
 export function Chart({ option, height, onClick, ariaLabel, group, scroll }: Props) {
   const el = useRef<HTMLDivElement>(null);
@@ -64,7 +75,7 @@ export function Chart({ option, height, onClick, ariaLabel, group, scroll }: Pro
 
   const scrolls = !!scroll && narrow && scroll.total > scroll.visible;
   useEffect(() => {
-    inst.current?.setOption({ textStyle: { fontFamily: FONT.sans }, ...option,
+    inst.current?.setOption({ textStyle: { fontFamily: FONT.sans }, ...withTooltipOnPage(option),
       ...(scrolls ? { dataZoom: scrollZoom(scroll!.visible, scroll!.total) } : {}) }, { notMerge: true });
   }, [option, scrolls, scroll?.visible, scroll?.total]); // eslint-disable-line react-hooks/exhaustive-deps
 
