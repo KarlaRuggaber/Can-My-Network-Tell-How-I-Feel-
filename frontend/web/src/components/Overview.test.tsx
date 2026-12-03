@@ -140,6 +140,22 @@ describe("Overview charts: click to expand, red for clearly different", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show quiet window chart" }));
     expect(screen.getByRole("img", { name: /Devices quiet at night/ })).toBeTruthy();
   });
+  it("says Open all or Close all for the rows as they are, also after opening or closing them one by one", () => {
+    const tl = withDiff();
+    tl.observed!.tracks.push({ key: "night_minutes", label: "Use at night", unit: "min", sensitive: false, risk: [] });
+    const { container } = render(<Overview tl={tl} person={false} selectedDay={null} onSelectDay={noop} />);
+    const rowToggles = () => [...container.querySelectorAll<HTMLButtonElement>(".track-row .collapsible-toggle")];
+    expect(rowToggles()).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Open all" }));
+    rowToggles().forEach((b) => fireEvent.click(b));                    // all closed again, by hand
+    expect(screen.queryByRole("button", { name: "Close all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open all" }));   // one click opens them
+    expect(screen.getByRole("img", { name: "Daily values: online_hours" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close all" }));
+    rowToggles().forEach((b) => fireEvent.click(b));                    // all opened by hand
+    expect(screen.getByRole("button", { name: "Close all" })).toBeTruthy();
+    expect(rowToggles().every((b) => b.classList.contains("chip-on"))).toBe(true);
+  });
   it("shows day and night as a day × hour grid, one row per day", () => {
     const onSelectDay = vi.fn();
     const { container } = render(<Overview tl={makeTl([])} person={false} selectedDay="2026-11-10" onSelectDay={onSelectDay} />);

@@ -332,8 +332,8 @@ details.script p { max-width: none; }
 .calm { color: var(--good); font-weight: 700; margin: 0; }
 
 .chip { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--border); background: #fff; cursor: pointer; color: var(--text2); }
-.chip:hover { border-color: var(--ink); color: var(--ink); }
-.chip-on { background: var(--ink); border-color: var(--ink); color: #fff; }
+@media (hover: hover) { .chip:hover { border-color: var(--ink); color: var(--ink); } }   /* a mouse only: after a tap it would stay */
+.chip.chip-on { background: var(--ink); border-color: var(--ink); color: #fff; }           /* also when hovered */
 .chip-off { text-decoration: line-through; color: var(--muted); background: #fff; }
 .chip-flag { box-shadow: inset 0 0 0 1px var(--alert); }
 
@@ -537,10 +537,16 @@ button.pill-btn:hover { box-shadow: 0 0 0 1px var(--ink); }
 .collapsible { border-top: 1px solid var(--line); }
 .collapsible:last-child { border-bottom: 1px solid var(--line); }
 .collapsible-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; cursor: pointer; user-select: none; }
-.collapsible-head:hover { background: rgba(0, 0, 0, 0.025); }
+@media (hover: hover) { .collapsible-head:hover { background: rgba(0, 0, 0, 0.025); } }
 .collapsible-head:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .collapsible-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
-.collapsible-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--text2); flex: none; }
+/* The "Show" / "Hide" pill: a .chip with a chevron, .chip-on when open. Hovering the row marks it too (with a mouse). */
+.collapsible-toggle { display: inline-flex; align-items: center; gap: 4px; flex: none; line-height: 1.4; white-space: nowrap; padding: 3px 9px 3px 11px; }
+@media (hover: hover) { .collapsible-head:hover .collapsible-toggle:not(.chip-on) { border-color: var(--ink); color: var(--ink); } }
+.collapsible-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.collapsible-chevron { transition: transform .15s ease; }
+.collapsible.is-open > .collapsible-head .collapsible-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .collapsible-chevron { transition: none; } }
 .collapsible-body { padding: 0 0 10px; }
 .collapsible-group-actions { display: flex; justify-content: flex-end; margin: 4px 0; }
 
