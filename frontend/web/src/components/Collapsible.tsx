@@ -14,7 +14,7 @@ type Props = {
 };
 
 /** Click to expand: the detailed charts stay closed until asked for. The whole head toggles; the
- * button at its end is the keyboard and screen-reader control. */
+ * pill at its end ("Show" / "Hide" with a chevron, ink when open) is the keyboard and screen-reader control. */
 export function Collapsible({ head, children, defaultOpen = false, force, label, className = "" }: Props) {
   const [isOpen, setOpen] = useState(force?.open ?? defaultOpen);
   useEffect(() => { if (force) setOpen(force.open); }, [force?.at]);   // only when "Open all" is clicked
@@ -24,8 +24,8 @@ export function Collapsible({ head, children, defaultOpen = false, force, label,
         <div className="collapsible-title">{head}</div>
         <button type="button" className="collapsible-toggle" aria-expanded={isOpen}
           aria-label={`${isOpen ? "Hide" : "Show"} ${label}`} title={`${isOpen ? "Hide" : "Show"} ${label}`}>
-          <Icon name={isOpen ? "hide" : "show"} size={18} />
-          <span className="small">{isOpen ? "Hide" : "Show"}</span>
+          <span>{isOpen ? "Hide" : "Show"}</span>
+          <Icon name="chevron" size={14} className="collapsible-chevron" />
         </button>
       </div>
       {isOpen && <div className="collapsible-body">{children}</div>}

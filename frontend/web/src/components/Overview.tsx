@@ -279,7 +279,7 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
 
       <div className="day-by-day-head">
         <h3 className="chart-title">Day by day</h3>
-        <button className="link small" onClick={() => setRowsOpen((o) => ({ open: !o?.open, at: Date.now() }))}>
+        <button className="pill-toggle" onClick={() => setRowsOpen((o) => ({ open: !o?.open, at: Date.now() }))}>
           {rowsOpen?.open ? "Close all" : "Open all"}
         </button>
       </div>

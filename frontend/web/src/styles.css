@@ -540,7 +540,15 @@ button.pill-btn:hover { box-shadow: 0 0 0 1px var(--ink); }
 .collapsible-head:hover { background: rgba(0, 0, 0, 0.025); }
 .collapsible-head:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .collapsible-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
-.collapsible-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--text2); flex: none; }
+.collapsible-toggle, .pill-toggle { display: inline-flex; align-items: center; gap: 4px; flex: none; font: inherit; font-size: 12px; line-height: 1.4;
+  padding: 3px 9px 3px 11px; border-radius: 99px; border: 1px solid var(--border); background: #fff; color: var(--text2); cursor: pointer; white-space: nowrap; }
+.pill-toggle { padding: 3px 11px; }
+.collapsible-head:hover .collapsible-toggle, .collapsible-toggle:hover, .pill-toggle:hover { border-color: var(--ink); color: var(--ink); }
+.collapsible.is-open > .collapsible-head .collapsible-toggle { background: var(--ink); border-color: var(--ink); color: #fff; }
+.collapsible-toggle:focus-visible, .pill-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.collapsible-chevron { transition: transform .15s ease; }
+.collapsible.is-open > .collapsible-head .collapsible-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .collapsible-chevron { transition: none; } }
 .collapsible-body { padding: 0 0 10px; }
 .collapsible-group-actions { display: flex; justify-content: flex-end; margin: 4px 0; }
 
