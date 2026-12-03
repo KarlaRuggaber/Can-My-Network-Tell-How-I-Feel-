@@ -1,0 +1,443 @@
+how are you
+yes one thing that i checked i was scared to be sharing the session there but i might not be able to
+oh there you you admit them i am yes it's loading okay hello hi see you hi hi how are you good how are you
+very good i guess everyone yeah i feel everyone healthy because i feel like everyone's sick around
+me keep your distance yeah um so lucas do you know have you heard of him um i know that he said he
+would also join but i haven't um seen him today because i was at my other job this morning so okay
+i mean i guess yeah the question would we wait a bit or um i mean what we also can do right so
+the idea for today is mainly to show you our front end and pretty much first just on a yes or no basis
+also get your input if kind of the mental cognitive load is too much if you would like more explanations
+just to get a feel if you as the experts in the field would be comfortable working with the layout
+as it is yeah yeah yeah absolutely i have it open so um i'm not quite sure what the last time you
+saw this how it how it looked exactly uh we did some things so um it does look quite a bit it does
+look quite a bit different um i would have a suggestion if possible considering that you recorded the demo
+if you could play it it'd be amazing because yeah of course i i also i i wanted to propose it um
+how should i do it should i just is there this sharing that with the sound option that plays
+whatever it's playing on your side that's a good question yeah i think it works let me let me fire up
+the video then yeah so see that for your context we had to submit the project video uh due yesterday
+evening so quite fresh um yeah we just just kind of like a 90 second wrap-up yeah exactly what this project
+is about yeah yeah the idea is to have like a um a project video that works independently from
+from like a presentation and it's for non-technical people but i have
+now you should see it yep perfect timing hi lucas hello how are you doing sorry for the delay yeah no
+worries no worries how are you doing good what about you perfect perfect so i also to give you a quick
+intro right of what we kind of want with you today right so the idea for us would be to show
+you the front end that we have built and to get your input if you as experts would be comfortable
+using it with how things are portrayed with how much information there is on all kinds of that exactly
+what we also have done as for this project is a 90 seconds video which is self-contained about our
+project so we are first quickly going to show you this just to kind of get started and then we will
+switch over to a different end to set the mood right uh i hope this works with sharing audio as well just
+let me know if you don't hear anything this is alex back home after staying in a clinic alex sees a
+therapist once a week for one hour in between is alex sleeping and going out again or at risk of self-harm
+watches and apps only see what alex wears or opens meanwhile works from the home network with every
+device and nothing to wear a small box at the router reads only packet metadata timestamps sizes and domain
+names the content stays encrypted per device this becomes daily signals compared with alex's usual weeks
+before the next session the therapist opens meanwhile on six of the last seven nights alex's devices went
+quite around three not half past 12 and one flag is red crisis helpline sites three times late at night
+the therapist calls alex that same day or take noah 15 his mother worries he isn't sleeping with noah's
+consent she checks meanwhile up to 90 minutes online after midnight instead of 15 and quiet windows of
+barely five hours at the doctor's she can finally show what she had only sensed meanwhile doesn't diagnose
+it shows what has changed so the people who help can act sooner can a network tell how someone feels
+no but it can notice when routines drift
+all right
+yeah so it's just a branding on top actually uh because uh the the other one was was like the
+project name right with can my network tell how i feel and uh we thought it's it's gonna be a bit
+misleading as everything is is branded with this question um exactly so it's just kind of it's the rapper you
+can invest in yeah like that uh so to to to jump right in uh as carl already introduced so our plan
+today is kind of get some validation from your end to know if we should adapt some things still we have
+we have some time until we finally have to submit it and also the presentation is due end of the week so
+we can still implement some things if you think uh yeah that it's too much on on one end or also if you
+think um there's not the right prioritization in terms of what you see or also what you don't see
+and what you would be interested in in in terms of yeah treating the patient or having an
+yeah a holistic picture using meanwhile or the tool to also know what's going on when he's not
+under your care immediately um oh and yet yeah of course the biggest update functionality price that
+we have been able yeah that's that's a cool one yeah we have we're able to set up a vpn so now we're
+actually also able to monitor mobile data so i'm being monitored since saturday and carla can see what i'm
+doing yeah i have to be careful exactly so now on top of the activity that occurs whenever you're at
+home connected with the wi-fi whenever you set up the vpn and connect to that it will also keep on
+monitoring with your mobile use so that's just a very full enhancement since we also discussed about
+that right whenever you're not at home yeah so this is what may change functionality wise otherwise exactly
+i said now it would be about validating the front end exactly so maybe let us let us start with uh with
+like the whole idea and and the onboarding again to to i mean you you heard the context right now uh again
+to to yeah and the idea is that of course for you as a clinician this acts as a supplementary tool
+and also now with with the new features we we we managed to build into it as a tool that can be there
+when you're not and we when you don't have the patient under a stationary um yeah supervision but
+he is at home maybe or he's also just yeah not really monitored otherwise and the the first thing
+that we also talked about in the first few talks with you is is the onboarding right so um this is
+what we call care plan right now so this just means that you as a clinician can configure the patient
+and what you see and what the goal is for you as a clinician to see for for one specific patient
+um and this has just some impacts especially on like how things are prioritized in the dashboard so what
+views are on top what views are disabled by default and what is just in the focus of what you see
+and for example here um i think this we already showed you so you can and also the patient can from
+the other side this works bi-directionally kind of gives us some context on how his week looks how when
+he's abroad when does he work when he's at home and so on when are usual usual times to wake up and
+everything like that and then for you more interest more interesting here is kind of everything that is
+the context right i think we already touched upon this the last time so you can kind of say okay there's
+a criteria i haven't focused maybe as in the video there's there's a patient where you think okay maybe
+there's some some some some suicidality risk that they would like to monitor because this is something
+that is quite nicely observable from a network perspective and then you can just configure this
+here um exactly and also what we implemented is that there is a suggestion to adapt routines based on
+what was recorded so for example for me i haven't set my care plan yet and i also have two little data
+so this doesn't work yet but if you configure something and then you just use everything uh at
+another time then you have the possibility to see an automatic kind of recommendation of what your schedule
+or what your routine looks like um yeah this regarding the onboarding um i'm not sure if you have already some
+some comments or suggestions here did i understand this correctly the therapist has access to this but
+also the patient so the patient the patient has access to this to the part on top so um if the patient
+by first logs in he will go through this onboarding where he will describe exactly his normal routines when
+he's working when he's working when not this is done once but then of course he can also adapt this whenever
+work schedule changes or something like that yeah so this is like the same they're linked together so okay
+exactly so the patient can just input his routines here and everything that is in terms of configuration
+everything that has to do with psychological stuff is is only for the for the clinician so
+you see the same um you see the same um you see the same um view for the routines here
+as as you've just seen before but then everything that is about history and focus
+is only visible uh for the for the clinician okay exactly
+all right then maybe let's first go um go on the more interesting views so having configured a patient
+you will get an overview and what the overview does is what we've um gathered as information from you is
+what you would like to have is sort of something that what is standing out right what is something you
+would like to uh to act upon essentially and here um in this case we have a we have like two different
+configurations and this is the the care plan that is for assessment and this means that ben is maybe a
+new patient you do not know yet really and now he is he's being monitored kind of from from the network
+perspective and you see a comparison with the typical range and the typical range is the range for a healthy
+typical person outside of of um yeah medical studies so really just a regular a regular person how
+these people use um their devices usually this just comes from data sets that we have incorporated yes
+so just some norm norm ranges yeah and if you would have configured it the other way around so for maria
+for example she is someone that you have treated before so for her the comparison is much more about her
+usual routines so how does her her routines now differ from her behavior a few weeks ago instead of comparing
+it first to the typical range because you already know her a bit you know what is like yeah that she's
+essentially well enough that she's not under stationary um supervision but you would like to know if
+something changes and her like her routines change and her mood changes from what you have seen before so for
+her the comparison with her benchmark is in focus that may be regarding the overview and also if you if you
+look let's maybe stay with maria you can always act upon this so you can always say okay now i have this
+red flag um maybe a quick side note regarding coloring we only use red now for things that really stand out
+and everything else is kept in this beige color just from a new user experience perspective and then you
+can always um we already have there but you can always let you explain why this is the case and we try to
+also boil down here a bit the the depth and also the technical complexity of the answers so for for this
+case you can see okay this this crisis uh flag was raised on four days uh you can see the days and why this
+was was was caused is uh because of these um these hits i think that's just something you can you can then
+know why this flag was raised and you can also comment yeah on this feature you probably saw there that's
+that's one of the things i think you can see what's written by cloud um of course that's in an ideal
+scenario everything is is local yes um for the demo here of course we use uh um external provider
+to look nice but ideally it's everything to state we have also the local model option and it is working
+yes it's just of course slower yes which is why now for demo purposes we are using clock but as already
+from now you can in the settings switch over to the local model if that is more comfortable for you
+exactly a little um side note and then essentially how we imagine your workflow to be is you see them
+something that interests you for example i don't know maybe let's go with with the later nights and
+you think okay let's maybe look at at one of these days and then you can scroll down and you you see
+the view that we already had before so you see day by day how is the usage so um this is essentially
+just you see it here below on the legend so the darker the more usage and the more packets per hour
+so the more intensive was the usage in that specific hour or time frame and and you kind of see an overview
+okay how did the patient behave from a network perspective as sort of a first baseline
+and then what you did is now all of the other charts that go more into detail are not displayed by
+default but you can show them individually so that you're not really overloaded but in this case you
+would see okay now right now i would like to take a look at later nights so you can see okay let's look
+at use at night and then you can show the chart and in this chart you you see why this flag was raised this
+is because here when you look at the the gray shading which is her typical range all of these points are
+outside of her typical range so over the past few what is this about a week she had way more usage
+at night um so you can also see the details here for example here she was uh she was using her devices for
+100 minutes at night and then you also see her usual range so usual always says this is compared to her
+benchmark which is 10 to 50 minutes and the typical range of a typical healthy person which is 0 to 30 minutes
+so you see how much this differs to to her benchmark and also the the overall yeah um population benchmark in a sense
+yeah exactly exactly that may be as a first um
+a first view what do you think
+and uh uh this population bench benchmark yes uh what do you mean by this uh can you repeat again
+yes so um essentially this is just based on uh norm ranges from from the population so um i
+would have to look up exactly like where like this exact number comes from but essentially what we
+did is we searched up all of like the like typical norm ranges for people when when does a typical person
+kind of sleep what is the range how much usage of of devices and that and so on
+you can also see this here i think um yeah we haven't we haven't linked somewhere but uh this is just based
+on some on some public benchmarks that we found yeah yeah yeah yeah yeah yeah yeah no i like it very much
+uh so yeah do you have comments i uh i mean this is uh this looks so good i mean um also the switch between
+like uh when you want to have more details you go to that place and then you can get more information
+and you can go even more later i mean this is uh this is fantastic i think this is uh very practical
+yeah i agree i think the the thing at the top where it's just the overview is very um very nice
+um also because i thought um i don't know if you how familiar you are with the insurance situation um
+for outpatient treatment because typically there's always like the issue that you cannot um
+um how do you say like charge that many hours without patient presence so that's always a bit of a
+thing if all the things you do or write while the patient is not there it's limited and that's always
+an issue so i feel like the really compact um presentation here is really that's nice to know
+yeah yeah and i i think my impulse would be that i would look at this with the patient and not um in their
+absence i think because it's but i think it's also like the it's suitable for that because it's i think
+you could um go through those things with them and look at the the things together but i feel like it's
+also there the the needs of therapists are quite different yes but i feel like i always like working
+together and looking at the things together and i feel like that it could be very helpful
+um yeah it's really cool yeah yeah i mean this is this trend of digital psychiatry i'm also very
+curious how it uh how it's going to evolve right i mean the psychiatry also will will will definitely
+experience the transformation as a as soon as many other domains and what cia proposed right for for
+example yeah you've got the the digital data and then you have uh of course it's not to replace the
+clinical interview right i think i'm uh visits but then you after a certain period of time for example
+data collection you sit together with a patient and you analyze the data that we gather and look at
+data and some signal and so yeah i'm very interested i mean also i love the title what stands out this is
+actually what we are looking for it's like that we write these deviations from either from the population
+benchmark norm or from the normal behavior within that person i mean this is perfect yeah really really
+good yeah right of course the assistant is really meant for you just to kind of dig deeper into things
+that you i don't want to know why something can measure that way or explain it but there is a heart
+break as to when it comes to symptoms it will not start to derive symptoms from behavior or explain it
+just as for example on the user side the assistant is even more restricted it will only explain
+highlight what you see so okay if you can see a spike here you were less online during the night but it
+will not even mention symptoms it will not it will break before that and will allow uh users to get
+into a sort of a spiral where they start to second guess the result and so on there's also a difference in
+that yeah yeah do you have a specific questions for the one we could say uh yes or no or maybe this would
+i mean this is uh i mean the overall comment uh from my side is uh is it's really uh it's really so
+pleasant uh to see this but do you have specific details uh for example questions when you could say
+judge a bit something but i don't know whether you have such questions because it looks so good
+so one question for us or i think that we kind of get to balance right was how much information
+plain information do we show you and how much of the explanation behind it do we also showed you as
+to how we retrieve this right because there are formulas and everything running in the back
+yeah and our question of course is are you interested in seeing those i think on one slide there even is
+a a yeah it's in the details exactly where we can actually with a drop down you can see kind of the
+mathematics also kind of a bit behind it that was basically the status where we started and then we
+had this it was very complicated and then this overload of information yeah exactly and so for us the question
+is aren't even interested in those for example those values here which we are deliberately keeping as an
+option for you to see to also kind of show some transparency and some trust in the numbers and the
+results would you like to see more of that or are you happy to keep kind of hidden until you very actively
+look for them what is your take on that so my take on this is that uh i would i mean but i'm very research
+oriented also uh see you see i saw uh uh uh strong picture words i'm also um so i want to know a lot i
+would i'm interested also in the models behind you know for this transparency okay uh even if you i mean i can
+imagine scenario you are you are using these tools and so on you go to the conference and somewhere else
+yeah okay but what is the model behind it i mean i would like to have this information even hidden at
+the you know the most uh the most obscure uh uh angle of that of that software uh but to have this team
+uh i can imagine there are people that are pragmatic they don't have time they're clinicians they have the
+routines they have a lot of patients they want to stay up there at the superficial level and i believe
+it's not but i would open this i would keep this possibility to to search for for the exact uh
+even algorithm you know i mean for those that are that that curious uh of course but maybe again with
+this layer construction and layer structures that you can for those that are curious they can go deeper
+deeper deeper deeper but the main i mean the main function i would keep it as simple as
+as possible yeah yeah i think uh i agree from the research side i
+found it super interesting and i can imagine that with like some patients it would be actually quite
+interesting to look at those um things because i feel like sometimes with the younger patients like sleep is
+sometimes a really difficult thing to assess like even how long they sleep if they wake up during the night
+how long it takes them to fall asleep and i feel like for my first impulse is that it's helpful to
+have this very specific criteria so you could also talk about those things like if you're interested in
+um yeah um like the the quiet window that you could actually see where where you get to the the summary
+that's shown at the top but i think in general the how i imagine seeing myself use it i would probably
+because time is like an issue i would look at the very top and then if there is like an alert or or
+something different then um i would more like take this and say like oh i thought that this was different
+than the last week um what's going on yeah use this more as like a as a not a conversation starter but
+more like oh there's something different here and i was also wondering if you go back to the top the
+with the crisis or cell phone sites you can see which one it was or or not
+yes because to me okay yes so um that's a very good point difference we um we have actually updated our
+approach there uh recently so um firstly how this works is when you um when you go on the website you
+is essentially your router will look up what stands behind this name of the website and this name that
+you plug in just so just the domain name of the website this is what we can store and this is what we know
+and what we then do is we have a categorization of uh what is a crisis or cell farm sites where i i think
+they're like i don't know carl correct me there's some 20 30 websites in there that are just linked to
+kind of this category of cell farm sites and then what you can do is um that you can ask exactly what was
+the most prominent visitors site so what we do not display is every single entry so you cannot say tell
+me every site that the patient has visited just because we thought this is a bit too much privacy
+given away however what you can ask is what was like the main driver of this flag and then
+the exact site name will will get displayed to you so for example uh to make as an illustration
+um i can now ask for for my data so uh what is theory done uh from uh 12 to 1 this night so what was the
+uh dominant site he visited and then the background is why we made this change because earlier on when
+this implemented also from the master thesis you would just have a hard-coded list with the main names
+and if one of those got hit then it would be detected as crisis cell farm sites and of course whenever
+you visit a new site something that is not on there it will go undetected which is why we have now
+come up with this classifier which also takes into consideration new sites that haven't been
+stored onto this list before
+and how sensitive this classifier is so you think you might good detection also for very new sites
+if it's within the category i mean um yes you will have to test over yes period of course
+i mean what we tried to to counteract with having the possibility to show the address is to kind of
+counter false positive or negative results so if you if you see a flag so right now i think we are more on the
+on the on the recall sites of things so i think we tend to classify a bit too much as a help site or crisis
+site but that is actually what our approach was in in a sense that you can now check what site exactly it
+was and then still say okay this is maybe not really relevant because it's just a more i don't know mental
+health-health related site and the patient was just looking at i don't know how to sleep better or i don't know so
+and so now if you look at the chat now right you can see that it's classified
+serious behavior into uh into blocks and actually funny enough uh 20 past midnight what's up was a call
+that i did to theory oh yeah that's a good one actually that's funny so there we talk together on
+what's up so you can you can see this exactly yeah another question uh maybe i'm maybe i'm going to stop
+something um uh you know that the the prompts you put into i mean everyone is using chat gpt cloud and
+so the prompts you put there uh is it is it this is this isn't considered right i mean when you're
+using uh chat gpt and asking for suicide advice or something like around this this topic so you mean
+that that is you you only can ask questions that are related to the data nothing else or
+or you mean about the like the how sensitive information is
+and maybe from the if the patient is using chat gpt if he has a support line
+this is encrypted no not something that we can observe from from the network
+only chat gpt or entropic they would have access and i think they also have policies when to access
+and to see this but it's everything encrypted yeah so again content wise we do not see it yeah so we
+would see that someone if he is on chat gpt for a long time we will see that
+as the website name but of course we will have no idea as to what he is asking the chat about
+yeah it's possible to do a differential analysis if someone is using chat to pick a lot and then
+accessing websites that are if you have problems like that you can enter and then that's um more
+extensive board detail than i would be a follow-up but not
+i'm amazed by this tool i mean this is uh i mean this looks like almost a phd project
+thank you thanks obviously there's also a more passive sources i mean this is only the network you take sleep
+for instance and it could be that someone simply not using anything digital and then still have issues
+to sleep so it's important also to take a grain of salt um what what we see but if it's there it's
+definitely uh something to be flagged yeah and hopefully yeah yeah go go go cover so like if we
+might we have other tabs and we have yeah i'm purposely now kind of splits data into separate
+tabs although to make it again easier for you to see we can actually make the first start with the
+about the data tab quickly yeah absolutely we have just added this to kind of explain what data you are
+actually seeing and what you are not seeing yeah yeah and so for the this is again the clinician view so
+you will at the top see about data and then you will see how each criterion also behaves inside
+this data and what you can see and whatnot and for the user view you will only see the top part and
+then the symptoms again are not addressed at all yeah just to kind of foster for you to get a sense of
+what you can actually see and what you cannot see yeah and then maybe and then yeah that's maybe
+like let us show like the other tabs and then we can think about you you already touched upon like
+what is your usage behavior going like how can you imagine this to use this tool and i think like one
+way is just looking at the overview right and then the other more detailed things is firstly what we did
+is we really narrowed down this timeline feature because essentially you now have the timeline here
+in one overview um and here you can only see things that stand out so on a per day basis so here this
+is really aggregated over the whole period you can see if only on one day there was a hit this will be
+flagged here and here you can see it more on a yeah on a timeline perspective and you can go into more detail
+and ask the assistant directly um what was flagged so and you can also add notes for every um for every um
+day so for example if if you see here that okay this like she she went to sleep at 3 a.m and only um
+yeah stood up at half past uh noon you can maybe know that a here she she was very busy i don't know she
+she she was coming home from holidays so just for you to have sort of as sort of tracking feature for
+you to have or a logging feature to to know what was going on there and then what you can do is you
+can jump into the details and here is essentially the first time where you see the inferences being made
+apart from flagging unusual behavior so here the step is being made from just looking at the different
+kind of categories that we define so usage at night um self self-help um side visits and so on
+and here it goes into the direction of depressive symptoms so what you have here is because this is
+a scripted profile you you show it you you know what is present what is not present and you see exactly
+the likelihoods that the model in the background predicts um so you this is like the view we we already had but
+it's a bit more boiled down now so you define like what is your number one criterion in this case
+defined for maria is depressed mood and you see how the likelihood changed over the the the last weeks
+and then you can see okay there are some other criteria that you can look at and essentially in
+this case suicidality is something that was flagged however if you want to look at this in detail you
+have to open this for yourself so you see the rest because in this case depressed mood is in focus and
+the rest is hidden by default and then in the most detailed view essentially you see exactly which device
+was online when so maybe let's jump to mine it's a bit more um yeah not not scripted so you see for me
+you can see yeah for you you have phone and laptop that's a bit nicer so you see exactly
+when did carly use her devices in minutes and not in packets that is also something we change because for
+you as a clinician what is a packet you cannot imagine what this means but now you see a minute usage
+and here you can jump into the details so you see exactly the the raw traffic and you can show exactly
+the what you've seen before you have the depression symptoms and per symptom you have the different
+criterions and for each criterion you have a likelihood value and or like here in the in the end
+how much this is weighted for for the result um and this is like the most detailed and most sophisticated
+view you can go to and this is also kind of the the end of the how you imagine you would would use a tool
+yeah
+i would just compliment and say that it's really nice to see it really working with real traffic
+data sets that we had um in the past so so this is a nice it's one step closer to something that can
+be
+i noticed i'm not able to connect to my sonos box anymore because i'm not in the same wi-fi now
+and what are the next steps you are going to freeze this version because
+when would you when do you have your uh master defense i mean what what happens with the project
+afterwards uh so the presentation is next week the final presentation and then wrap up and the final
+let's say submission deadline is mid of january so gary will also focus on the report to really report
+everything yeah um so far the idea would definitely be to make this site available
+so that with the that also you because as of now because you don't have to write connections you would
+not be able to call this site yourselves and look at it but with the scripted data we would of course you want
+to make this available to you and of course with a guide on how you would actually need to set up
+everything yourself and then whatever comes next i guess is up to
+whoever wants to pursue this so i mean if you are showing interest in this we are of course happy to
+help you if you want to i don't know i mean again how this of course would apply in real
+use cases with patients would of course need another loop
+but i mean if you are interested in exploring this we are of course very interested in helping you
+setting this up yourselves even if you just want to try it on your phones as well
+yeah yeah interesting yeah so we stay there we stay we stay in touch uh uh i mean i will uh because i
+like the truth so much i mean this would be a pity not to not to not follow on this and there are
+to my perspective um many possibilities to go further on the research or like ability side of the research
+there are other sources as well that all the passive sources beyond the network that could for instance
+be incorporated to make it uh better on the applicability side of course um how can this be
+integrated for instance with an apple ecosystem with android ecosystem to gather more information to make
+it more usable for a usable fast deploy in a way that's less cumbersome and even if you think in terms of
+how can you develop a small language model that would take things lightweight so you don't need a special
+super expensive box there are things to to test is from the computer science perspective research and
+applicability yeah and that that we could potentially see um how to explore order yeah
+yeah i have a quick question if that's interesting for you
+um is it possible that you like get a notification or something if one of those alerts pops up
+because like outpatient clinicians they usually have like 30 40 patients at a time and i don't think it's
+realistic that you check those things so this is a very good input yeah i mean currently it is not
+doing that but it would be no issue at all to implement absolutely of course you will quickly have to define
+whatever what exactly we want updates on but just implementing itself is not not hard at all i mean
+we can we can even implement the mail service essentially if you would like to get into the
+mtp yeah you could have an mtp put one email there and then it just sends because now i'm just imagining
+if i would log in and i've seen it for the last five days the cell phone forum like there was an alert for
+that and i would yeah yeah that makes sense what's up telegram integrations are not difficult as well
+whatever you like yeah i've seen other open source projects uh doing this so even the code is open
+source so it's not difficult to integrate this is a very valid input we will of course look into this
+yeah yeah that's a good one thank you and another also very concern from the um or what i hear from
+parents and families is that like the in those either forums or also like these online games like i think
+the worst one is like roblox um the issue that uh of like cyber grooming that's like something that
+um we've had yeah every now and then we have cases with this where the children and adolescents are
+contacted online and the parents they don't really know that it's possible or they like they can't really
+check and i i mean i'm not sure if it's um makes sense to be able to check that but i feel like that's
+something that really worries parents like who are they talking to online is there something you
+you can know from the network side you can know from the network side i would guess it's possible to
+know um the activity but it's very hard because it's everything it's encrypted yeah so content wise again
+we will not we will see if you spend a lot of time and i mean this again itself can be an indicator
+yeah but we will not be able to see i mean what we what we could do as a tool here is we could just
+enhance the tab about the data and put disclaimers and stuff like that that we are not able to see
+this and that more more specifically for example also if a parent is using it that we can do to raise
+awareness but otherwise i don't think that with the network monitoring itself there is much add-on
+so again i guess if you see that someone is spending a lot of time
+and if you see some i guess i'm right on the psychiatrist perspective if you can see a parallel
+between a child spending more time with roadblocks and his mood going down trending you might see a
+connection and then you can you just might want to look into his actual activity by yourself then yeah
+probably in this sense the professionals not replaceable yeah and also going further on the
+analysis it gets really strange because we are kind of borderline on privacy here we see metadata but
+going more than that is start to be on an area that it's not nice yeah this is also why we refuse to
+use the word tracking but only monitoring because it is a little bit more subtle and of course only
+with consent it is only if a user himself wants to share and wants to learn about his behavior right
+so also as a parent of course you would not you couldn't you cannot just track your child
+without your child knowing yeah i think that was also kind of or is it maybe a question for the
+application or implementation how you can um use it as a like a collaborative tool and not as a
+it's another interesting point how i'm because um i don't know in like the application in therapy i think
+in research it's quite a bit different but it's um i think as much as possible you try to do it together
+with the patient um but if i we do a lot of sleep protocols on pen and paper to track their sleep but
+if like i could also use this and it would probably be simpler and maybe probably more accurate and but
+how we could use it in the same way that it's not um i'm judging how you're sleeping but rather over
+together we're looking at the parents so i think i guess this at the end is also just about
+you as a clinician then explaining to your patient how this works what it is about this act this is
+also why we on the platform we are showing to the user what he can see such that in some form he feels
+like he remains in control because he doesn't know what data is being captured and of course i guess
+that the approach of going through these tabs these tabs with the patient will also make him more
+trustworthy in it yeah and i like that you're saying it's a monitoring and not a tracking because
+um yeah it should be or it should be helpful to the patient and their families and not be like um
+yeah not not tracking but rather like as a support and to you know see how they're doing and and what's
+changing i think that's very helpful i think i think that yeah i would say it's a type of tool that
+should be used with the doctor i mean that makes a lot of sense not something that someone can just
+take it deploy and use it sporadically yeah
+yeah that's also the question terminology right uh like um i think uh part of the process would be to
+raise the motivation for for this tool right and then to see the tool i mean that when we look
+at the ultimate goal this is well-being and the suicide prevention and helping people today
+healthy right so this is the ultimate goal it's not i mean this is the tool and and i think
+if you are the i mean at the the the onboarding session or or clarification session i think this
+could be well explained that what is the main goal and that is this is just a tool and this as you see
+i mentioned that's a uh so this would be a collaborative purpose right so as a support so we are both
+together like i mean the patient and clinician also patient also parents with this also third party which is
+actually important we are all are going in the same direction of of mental health suicide prevention and
+um social well-being i mean the goals are clear right yeah understanding of this ultimate goal is uh
+would be probably a good motivation process yeah yeah clarification and also now uh yeah so the last
+sentences yeah i mean uh you know from your practice yeah that i mean the adolescence is a kind of um
+um there are tendencies against their control and tracking and right maybe then it it becomes
+probably softer than when you are other than someone you understand much more but yeah especially
+that population adolescent population they are just against uh uh certain this uh this this types of of
+control yeah maybe this is even more needed at that at that age yeah yeah i was just gonna add that i feel
+like just even seeing the data and seeing that it fluctuates even the mood or sleep i think just that
+itself and having those like acts could be just in itself already be very helpful because i feel like
+especially among depressed patients they often they say like i'm always in a bad mood it never changes
+um it's just i'm always sad and i feel like if you even if it's not like the truth or the true mood or
+something but you could just use it and um see oh but here this data says oh then i don't know saturday evening you were in a better mood
+like what was going on there and then something you could realize oh yeah then i was with friends or
+something so it helps to like a bit um give another perspective that yeah it's otherwise not really
+possible so i think just that itself is already a great tool and all the other functionalities are
+like a bonus that that's also an interesting perspective we have focused so much right now
+on the analysis on checking whether someone is not feeling well but the other way around
+whether someone is feeling well identifying well-being somehow i think it's also a nice um thing to add
+yeah i mean what you also could enhance it with is this one again become an active monitoring part but
+if you somehow enhance it with a journal with a few simple questions if you kind of get users to answer
+those i don't know on a daily basis or morning lunch evening if it gets to that and of course you could
+also incorporate that and then of course you get more connections there's also a possibility to enhance
+this workflow yeah great um yeah many thanks for for the feedback i have now plenty of nice ideas to
+to go in many directions and it's it's nice to hear that it could be helpful i think that's um
+i mean what we definitely can do for the scripted uh profiles that we have right this data is stored
+um and it's already computed what we can do is we can just kind of build a mock-up of the site
+and send it to you but you can also have a look at it yourself
+if you are interested in that yeah yeah cool we keep it confidential of course i mean there we are we
+we are we stay in touch regarding this also with bruno uh i would be interested uh in looking at this
+and we can also maybe test ourselves i mean this is um also for further ideas absolutely uh but yeah
+yeah and again thank you for showing us this this is very impressive and then and and cara theory i mean
+uh there's there's a lot of time investment and intellectual investment into this i mean i mean great job uh
+bruno you know more than the the computer the computer part right how much work it was but uh
+on the on the exterior external part it's very impressive what you what you
+very happy as i mentioned to evolve from a data set and formulas to devote to something that
+explore many many different areas and takes real world traffic so it's kind of becoming that idea that
+handed game okay it's something closer that we can show to people working on it and maybe think already
+can we test and that's um i'm happy to see also the outcome yeah yeah it was super cool uh very um
+very interesting and i'm really curious to see how um where you go where you're going with this and
+lovely i have a few ideas that i will write twitch for the view later that we can potentially um try to
+explore later well then i guess thank you very much yeah of course as said we will now in the next few
+days make sure that we can send you with the pre-computer data the website and then if you have anything
+else coming up that you find interesting or that you might want to be able to change let us know when
+we can if we have time also in corporate stuff everything is possible
+Have a nice afternoon. Bye-bye.
