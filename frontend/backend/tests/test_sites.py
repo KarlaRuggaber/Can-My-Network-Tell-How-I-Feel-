@@ -3,6 +3,7 @@
 import importlib
 import json
 import stat
+from types import SimpleNamespace
 from datetime import date, timedelta
 
 import pandas as pd
@@ -10,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cmn_frontend import assistant, auth, daily, llm, orgs, site_classifier as sc, site_eval as ev, site_lists as sl, site_testset as ts, sites
-from cmn_frontend.api import add_help_visits, create_app
+from cmn_frontend.api import create_app, shown_site_visits
 from cmn_frontend.export import export_dataset
 from cmn_frontend.profiles import Profile, ProfileStore
 from cmn_frontend.settings import REPO_ROOT
@@ -338,6 +339,10 @@ def test_export_then_classify_then_stored_once(run, capsys):
     assert stored["category"] == "news" and stored["prompt"] == sc.PROMPT_VERSION and stored["provider"] == "anthropic"
     assert sc.main(["run", "tester", "--send"], client) == 0 and len(client.calls) == 2      # never asked twice
     assert sc.main(["run", "nobody", "--send"], client) == 1
+    capsys.readouterr()
+    assert sc.main(["show", "nobody", "tester"], client) == 0                  # one wrong name does not stop the others
+    out = capsys.readouterr()
+    assert "no profile nobody: skipped" in out.err and "nzz.ch" not in out.out   # nzz.ch is decided already
 
 
 def test_an_unreadable_store_stops_the_run(run):
@@ -380,16 +385,17 @@ def test_only_professionals_get_the_sites(run, monkeypatch):
         assert "nzz" not in json.dumps(day[u]) and "orgs_top" not in day[u]["activity"] and "total" in day[u]["activity"]
 
 
-def test_help_visits_are_added_to_a_copy():
+def test_help_visits_are_counted_on_a_copy():
     listed = {"visits": 1, "starts": ["08:00"], "minutes": 2}
     record = {"activity": {"site_visits": {"mental_health": listed},
-                           "sites": {"selbsthilfeschweiz.ch": {"visits": 2, "minutes": 7, "packets": 6, "starts": ["20:00", "21:00"]},
+                           "sites": {"beratung-beispiel.ch": {"visits": 2, "minutes": 7, "packets": 6, "starts": ["20:00", "21:00"]},
                                      "depression.ch": {"visits": 1, "minutes": 2, "packets": 9, "starts": ["08:00"]}}}}
-    days = [{"date": "2026-12-01", "observed": {"site_visits": record["activity"]["site_visits"]}}, {"date": "2026-12-02"}]
-    cats = sites.Categories(LISTS, {"selbsthilfeschweiz.ch": {"category": "help"}})
-    add_help_visits(days, [(DAY, record)], cats)
-    assert days[0]["observed"]["site_visits"]["mental_health"] == {"visits": 3, "starts": ["08:00", "20:00", "21:00"], "minutes": 9}
+    old = {"activity": {"site_visits": {"mental_health": listed}}}                  # computed before the sites were kept
+    cats = sites.Categories(LISTS, {"beratung-beispiel.ch": {"category": "help"}})
+    shown, kept = shown_site_visits([(DAY, record), (DAY, old)], SimpleNamespace(app_dir=APP), cats)
+    assert shown["site_visits"]["mental_health"] == {"visits": 3, "starts": ["08:00", "20:00", "21:00"], "minutes": 9}
     assert record["activity"]["site_visits"]["mental_health"] == listed     # depression.ch is listed: counted once
+    assert kept is old["activity"]                                          # no sites: the export's visits
 
 
 def test_sites_context_never_lists_ads_or_unknown_names():
@@ -693,3 +699,119 @@ def test_the_assistant_gets_the_sites_of_the_day_on_screen_and_no_services_text_
     assert old in with_focus and len(with_focus) == assistant.SERVICES_DAYS + 1
     text = "".join(b["text"] for b in assistant.system_blocks({"services": {"sites": with_focus}}, False))
     assert assistant.SYSTEM_SITES in text and assistant.SYSTEM_SERVICES not in text
+
+
+def test_the_portal_help_sites_count_like_the_thesis_lists():
+    """help_sites.py: help whatever a model said, and in the site groups, read when the page is shown."""
+    from cmn_frontend import help_sites
+    assert not help_sites.ALL & set(sites.CORRECTIONS)
+    assert not any(help_sites.ALL & set(getattr(COMMON, n)) for n in sites.HELP_GROUPS.values())   # not twice
+    groups = sites.help_groups(COMMON)
+    model_said_other = sites.Categories(LISTS, {"projuventute.ch": {"category": "other"}})
+    assert model_said_other.of("projuventute.ch") == "help" and model_said_other.of("www.projuventute.ch") == "help"
+    v = lambda spans: {"visits": len(spans), "minutes": 1, "packets": 1, "starts": [], "spans": spans}   # noqa: E731
+    day = {"projuventute.ch": v([[600, 603]]), "elternnotruf.ch": v([[700, 701]]), "143.ch": v([[702, 702]]),
+           "www.mind.org.uk": v([[800, 802]]), "headtohealth.gov.au": v([[900, 900]]), "nzz.ch": v([[600, 601]])}
+    found = sites.group_visits(day, groups)
+    # mind.org.uk is on a thesis list that its domain rule misses; elternnotruf.ch and 143.ch two minutes apart: one visit
+    assert {g: x["visits"] for g, x in found.items()} == {"mental_health": 3, "crisis": 1}
+    assert model_said_other.of("www.mind.org.uk") == "help" and model_said_other.of("headtohealth.gov.au") == "help"
+    assert sites.help_visits(day, model_said_other) is None                      # not a second time as "on no list"
+
+
+def test_the_help_list_reaches_clinicians_and_parents_without_recomputing(run, monkeypatch):
+    """No recompute: the day records stay as they are; parents see the listed help visits but not the sites for
+    young people (PROFESSIONALS_ONLY), clinicians see both, the person neither."""
+    rec = DayStore(run.cache_dir).load(DS, date(2026, 11, 8))
+    sites_before = json.dumps(rec["activity"]["sites"])
+    users = auth.UserStore(run.home_dir)
+    users.add("doc", "pw-doc", "multi", ["*"], professional=True)
+    users.add("parent", "pw-parent", "multi", ["tester"])
+    users.add("anna", "pw-anna", "single", ["tester"])
+    from cmn_frontend import help_sites
+    org = orgs.organisation(next(iter(rec["activity"]["sites"])))       # pretend one of the day's sites is listed
+    monkeypatch.setitem(help_sites.HELP_SITES, "mental_health", help_sites.HELP_SITES["mental_health"] | {org})
+    monkeypatch.setattr(help_sites, "ALL", help_sites.ALL | {org})
+
+    def seen() -> dict:
+        got = {}
+        for u in ("doc", "parent", "anna"):
+            c = TestClient(create_app(run))
+            c.post("/api/login", json={"username": u, "password": f"pw-{u}"})
+            day = next(d for d in c.get("/api/profiles/tester").json()["days"] if d["date"] == "2026-11-08")
+            got[u] = (day["observed"].get("site_visits") or {}).get("mental_health")
+        return got
+
+    got = seen()
+    assert got["doc"]["visits"] >= 1 and got["parent"] == got["doc"] and not got["anna"]
+    monkeypatch.setattr(help_sites, "PROFESSIONALS_ONLY", help_sites.PROFESSIONALS_ONLY | {org})
+    got = seen()
+    assert got["doc"]["visits"] >= 1 and not got["parent"] and not got["anna"]
+    assert json.dumps(DayStore(run.cache_dir).load(DS, date(2026, 11, 8))["activity"]["sites"]) == sites_before
+
+
+def test_youth_and_identity_sites_are_for_clinicians_only():
+    from cmn_frontend import help_sites
+    assert help_sites.PROFESSIONALS_ONLY - help_sites.ALL == {"147.ch"} and "147.ch" in COMMON.CRISIS_SLDS
+    pro = sites.help_groups(COMMON)
+    parent = sites.help_groups(COMMON, professional=False)
+    assert all(help_sites.PROFESSIONALS_ONLY & g == frozenset() for g in parent.values())
+    assert "projuventute.ch" in pro["mental_health"] and "147.ch" in pro["crisis"]
+    assert "elternnotruf.ch" in parent["crisis"] and "143.ch" in parent["crisis"]
+
+
+def test_doctor_sites_are_no_therapy_visits():
+    """CORRECTIONS: the thesis lists have them as therapy, the export counts them; the site groups do not."""
+    v = {"visits": 1, "minutes": 3, "packets": 1, "starts": [], "spans": [[600, 603]]}
+    for g in (sites.help_groups(COMMON), sites.help_groups(COMMON, professional=False)):
+        assert not {"doctolib.de", "zocdoc.com", "doktor.ch", "healthline.com"} & (g["therapy"] | g["mental_health"])
+        assert sites.group_visits({"www.doctolib.de": v, "healthline.com": v}, g, sites.Categories(LISTS, {})) == {}
+
+
+def test_thesis_sites_behind_a_cname_and_147_for_clinicians_only():
+    """daily.site_visits matches the resolved host's domain: a site served through a CNAME is not counted there.
+    The site groups count the sites as looked up; 147.ch (Pro Juventute's helpline) for clinicians only."""
+    v = {"visits": 1, "minutes": 4, "packets": 1, "starts": [], "spans": [[600, 604]]}
+    assert sites.group_visits({"www.147.ch": v}, sites.help_groups(COMMON)) == \
+        {"crisis": {"visits": 1, "minutes": 4, "starts": ["10:00"]}}
+    assert sites.group_visits({"www.147.ch": v}, sites.help_groups(COMMON, professional=False)) == {}
+
+
+def test_parents_get_no_crisis_signal_or_flag_from_147():
+    """A crisis-line value above usual with a visit to 147.ch only: a signal and flag (with the time) for clinicians,
+    none for parents. The criterion value itself stays as the thesis computes it."""
+    from test_observed import _days
+    import cmn_frontend.observed as ob
+    days, acts = _days(10, 7, late_cur=0)
+    i = 11                                                       # C9_F1_CrisisLineHits 500 on this day
+    v = {"visits": 1, "minutes": 4, "packets": 30, "starts": ["10:00"], "spans": [[600, 604]]}
+    records = [(date.fromisoformat(d["date"]), {"activity": {**a, "sites": {"www.147.ch": v} if n == i else {},
+                                                             "site_visits": {"crisis": {**v}} if n == i else {}}})
+               for n, (d, a) in enumerate(zip(days, acts))]
+    base = {"C9_F1_CrisisLineHits": {"mean": 0.0, "sd": 0.0, "n": 10}}
+    settings = SimpleNamespace(app_dir=APP)
+
+    def flags(cats):
+        out = ob.build([dict(d) for d in days], shown_site_visits(records, settings, cats), base)
+        return {f["id"]: f for f in out["flags"]}, out
+
+    doc, _ = flags(sites.Categories(LISTS, {}))
+    assert "sensitive_sites" in doc and "10:00" in doc["sensitive_sites"]["text"]
+    parent, _ = flags(None)
+    assert "sensitive_sites" not in parent
+    assert days[i]["metrics"]["C9_F1_CrisisLineHits"] == 500
+
+
+def test_help_visits_are_kept_per_day_and_record(monkeypatch):
+    calls = []
+    real = sites.group_visits
+    monkeypatch.setattr(sites, "group_visits", lambda *a, **k: calls.append(1) or real(*a, **k))
+    record = {"computed_at": "t1", "activity": {"sites": {"www.143.ch": {"visits": 1, "minutes": 1, "packets": 1,
+                                                                         "starts": ["10:00"], "spans": [[600, 600]]}}}}
+    settings = SimpleNamespace(app_dir=APP)
+    for _ in range(2):
+        shown, = shown_site_visits([(DAY, record)], settings, None, "kept-test")
+        assert shown["site_visits"]["crisis"]["visits"] == 1
+    assert len(calls) == 1
+    shown_site_visits([(DAY, {**record, "computed_at": "t2"})], settings, None, "kept-test")
+    assert len(calls) == 2                                                          # a new export counts afresh

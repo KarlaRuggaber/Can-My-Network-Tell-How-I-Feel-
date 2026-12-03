@@ -228,10 +228,13 @@ def pending_hosts(profile_ids: list[str], settings: Any, skip: Iterable[str] = (
                             sites.SiteStore(settings.home_dir).load(),     # unreadable: stop, do not ask again
                             site_lists.Lookup(settings.home_dir / site_lists.FILE))
     store, people, hosts = DayStore(settings.cache_dir), ProfileStore(settings), set()
+    found = [p for p in map(people.get, profile_ids) if p is not None]
+    if not found:
+        raise ValueError(f"no profile {', '.join(profile_ids)}")
     for pid in profile_ids:
-        p = people.get(pid)
-        if p is None:
-            raise ValueError(f"no profile {pid}")
+        if people.get(pid) is None:      # one wrong name must not stop the hourly run for the others
+            print(f"no profile {pid}: skipped", file=sys.stderr)
+    for p in found:
         for _, rec in store.days(p.cache_name):
             hosts.update((rec.get("activity") or {}).get("sites") or {})
     skip = [s.lower().strip(".") for s in skip if s.strip(".")]

@@ -144,7 +144,8 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                    help_sites: sites.Categories | None = None,
                    records: list[tuple[date, dict[str, Any]]] | None = None) -> dict[str, Any]:
     """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
-    `help_sites` (professionals only): also the visits to help sites on no fixed list (add_help_visits)."""
+    The visits per site group are counted from the day's sites (shown_site_visits): without `help_sites` as parents
+    may see them, with it (professionals only) also help sites on no list and help_sites.PROFESSIONALS_ONLY."""
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
@@ -192,7 +193,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
     day_types = {d["date"]: care_mod.day_type(care.get("routine"), care.get("away_periods") or [], d["date"])
                  for d in days}
     rule = in_use_rule(profile)
-    activity = [rec.get("activity") for _, rec in records]
+    activity = shown_site_visits(records, settings, help_sites, profile.cache_name)
     obs = observed.build(days, activity, baseline_stats,
                          lambda k: labels.get(k, k),
                          reference=typical_reference(settings, profile, reference_source, age_band, can_see,
@@ -204,8 +205,6 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          device_cutoffs=rule["device_cutoffs"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
-    if help_sites is not None:
-        add_help_visits(days, records, help_sites)
     return {
         "profile": {**profile.to_json(), "has_plan": has_plan,
                     "phase_labels": {"baseline": "Baseline", "current": "Clinical" if has_plan else "Recent"}},
@@ -332,7 +331,7 @@ def typical_reference(settings: Settings, viewed: Profile, source: str | None = 
     return {**ref, "n_people": pooled["n_people"]} if ref else None
 
 
-_ATTENTION_CACHE: dict[str, tuple[tuple, dict[str, Any]]] = {}
+_ATTENTION_CACHE: dict[tuple[str, bool], tuple[tuple, dict[str, Any]]] = {}
 
 
 def _mtime(path: Any) -> float:
@@ -343,30 +342,32 @@ def _mtime(path: Any) -> float:
 
 
 def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[str, Any],
-                      ref_sig: tuple | None = None) -> dict[str, Any]:
+                      ref_sig: tuple | None = None, professional: bool = False) -> dict[str, Any]:
     """{flags, alert} for the person list: open risk flags and whether a crisis/self-harm flag is on.
 
     Cached until the person's day records, the care plan, the notes, the profiles, the FASL config or
     the reference group's days change (flags "than typical" depend on those), so a list of many people
     does not rebuild every timeline on each request. `ref_sig`: reference_signature(), computed once
-    per list.
+    per list. `professional`: as a clinician sees the flags (help_sites.PROFESSIONALS_ONLY and help sites on no list
+    count), else as a parent does; each is kept apart.
     """
     n_files, newest = _folder_sig(p, settings)
+    cats = site_categories(settings) if professional else None
     home = settings.home_dir
     key = (repr(p.to_json()), n_files, newest,
            _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
            _mtime(settings.fasl_config), observed.active_packets(), repr(in_use_rule(p)),
            reference_source_default(), norms.age_band(),
-           ref_sig if ref_sig is not None else reference_signature(settings))
-    hit = _ATTENTION_CACHE.get(p.id)
+           ref_sig if ref_sig is not None else reference_signature(settings), getattr(cats, "cache_key", None))
+    hit = _ATTENTION_CACHE.get((p.id, professional))
     if hit and hit[0] == key:
         return hit[1]
     if not n_files:
         out = {"flags": 0, "alert": False}
     else:
-        tl = build_timeline(p, settings, cfg_fn())
+        tl = build_timeline(p, settings, cfg_fn(), help_sites=cats)
         out = attention_summary(tl["observed"]["flags"], seen)
-    _ATTENTION_CACHE[p.id] = (key, out)
+    _ATTENTION_CACHE[(p.id, professional)] = (key, out)
     return out
 
 
@@ -396,32 +397,59 @@ def _mtime_ns(path: Path) -> int | None:
         return None
 
 
+def _thesis_lists(settings: Settings) -> Any:
+    """metrics.common of the thesis app, for its lists only: no need to load the metric code."""
+    app = str(Path(settings.app_dir).resolve())
+    if app not in sys.path:
+        sys.path.insert(0, app)
+    return importlib.import_module("metrics.common")
+
+
 def site_categories(settings: Settings) -> sites.Categories:
     """What is known about hostnames: the thesis lists, the public lists and the stored answers. Loaded
     again when the answers or the list file change, so new answers show without a restart."""
     home, app = Path(settings.home_dir), str(Path(settings.app_dir).resolve())
     key = (str(home), app, _mtime_ns(home / sites.SiteStore.FILE), _mtime_ns(home / site_lists.FILE))
     if key not in _CATS_CACHE:
-        if app not in sys.path:           # the thesis lists only: no need to load the metric code
-            sys.path.insert(0, app)
         _CATS_CACHE.clear()               # one entry: the old lookup's connection closes with it
-        _CATS_CACHE[key] = sites.Categories.load(home, importlib.import_module("metrics.common"))
+        cats = sites.Categories.load(home, _thesis_lists(settings))
+        cats.cache_key = key              # shown_site_visits keeps its counts per answers and list file
+        _CATS_CACHE[key] = cats
     return _CATS_CACHE[key]
 
 
-def add_help_visits(days: list[dict[str, Any]], records: Any, cats: sites.Categories) -> None:
-    """Add visits to help sites that are on no fixed list to the mental-health visits of each day, joined with
-    the listed ones (sites.help_visits). Only shown: the flags and scores are computed before and do not read them."""
-    extra = {}
+_HELP_CACHE: dict[tuple, dict[str, Any]] = {}
+
+
+def shown_site_visits(records: Any, settings: Settings, cats: sites.Categories | None = None,
+                      who: str = "") -> list[dict[str, Any] | None]:
+    """The activity of each day record, with the visits per site group counted from the day's sites (sites.group_visits)
+    in place of the export's: sites on the help lists (help_sites.py and the thesis lists, without the doctor sites of
+    sites.CORRECTIONS), and with `cats` (professionals) also help sites on no list. Parents (no `cats`) never get
+    help_sites.PROFESSIONALS_ONLY. observed.build reads these visits, so the signals of a day and their flag follow
+    them. A record without sites (computed before the sites were kept) keeps the export's visits.
+
+    Kept per person, day and record (`who`: the person's cache name), so a page shown again does not walk the
+    day's sites again; a new export of the day, a new help list or new model answers count afresh."""
+    groups = sites.help_groups(_thesis_lists(settings), professional=cats is not None)
+    keep = bool(who) and (cats is None or hasattr(cats, "cache_key"))
+    lists_key = (hash(tuple(sorted(groups.items()))), getattr(cats, "cache_key", None))
+    if len(_HELP_CACHE) > 20000:
+        _HELP_CACHE.clear()
+    out: list[dict[str, Any] | None] = []
     for d, rec in records:
-        act = rec.get("activity") or {}
-        extra[d.isoformat()] = sites.help_visits(act.get("sites"), cats,
-                                                 (act.get("site_visits") or {}).get("mental_health"))
-    for day in days:
-        joined, obs = extra.get(day["date"]), day.get("observed")
-        if not joined or not obs:
+        act = rec.get("activity")
+        if not act or act.get("sites") is None:
+            out.append(act)
             continue
-        day["observed"] = {**obs, "site_visits": {**(obs.get("site_visits") or {}), "mental_health": joined}}
+        key = (who, d.isoformat(), rec.get("computed_at"), rec.get("last_packet"), lists_key)
+        visits = _HELP_CACHE.get(key) if keep else None
+        if visits is None:
+            visits = sites.group_visits(act["sites"], groups, cats)
+            if keep:
+                _HELP_CACHE[key] = visits
+        out.append({**act, "site_visits": visits, "site_visits_from_sites": True})
+    return out
 
 
 def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
@@ -652,12 +680,12 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,
                         "last_day": days[-1].isoformat() if days else None,
-                        **({} if person else {"attention": _attention(p, ref_sig)})})
+                        **({} if person else {"attention": _attention(p, ref_sig, user.professional)})})
         return out
 
-    def _attention(p: Profile, ref_sig: tuple | None = None) -> dict[str, Any]:
+    def _attention(p: Profile, ref_sig: tuple | None = None, professional: bool = False) -> dict[str, Any]:
         try:
-            return profile_attention(p, settings, config, notes.seen(p.id), ref_sig)
+            return profile_attention(p, settings, config, notes.seen(p.id), ref_sig, professional)
         except Exception:     # a broken day record must not break the person list
             return {"flags": 0, "alert": False}
 
@@ -887,7 +915,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         professionals also get the services per hour and, for the day on screen (`focus`), per slot."""
         p = profile_for(user, pid)
         person = user.role == "single"
-        tl = build_timeline(p, settings, config())
+        tl = build_timeline(p, settings, config(),
+                            help_sites=site_categories(settings) if user.professional and not person else None)
         if person:
             tl = for_person(tl)
         else:

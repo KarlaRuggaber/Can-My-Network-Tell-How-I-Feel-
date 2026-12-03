@@ -27,7 +27,7 @@ from typing import Any, Iterable
 import numpy as np
 import pandas as pd
 
-from . import orgs
+from . import help_sites, orgs
 
 # category -> what it means (also the model's instruction, so a change here is a new prompt version)
 CATEGORIES: dict[str, str] = {
@@ -129,10 +129,11 @@ LIST_CATEGORY: dict[str, str] = {
 
 
 def fixed_lists(common: Any) -> dict[str, str]:
-    """Domain -> category from the thesis lists (metrics.common). Help lists win over the others; the
-    large shared domains (google.com, microsoft.com, ...) say nothing about one of their hosts."""
+    """Domain -> category from the thesis lists (metrics.common) and the portal's own help sites
+    (help_sites.py). Help lists win over the others; the large shared domains (google.com, microsoft.com, ...)
+    say nothing about one of their hosts."""
     shared = set(getattr(common, "PRODUCTIVITY_SHARED_HOSTS", {}))
-    out: dict[str, str] = {}
+    out: dict[str, str] = {dom: "help" for dom in sorted(help_sites.ALL)}
     for name in sorted(LIST_CATEGORY, key=lambda n: n not in HELP_LISTS):
         for dom in getattr(common, name, ()):
             if dom not in shared and dom not in orgs.INFRA_ORGS:
@@ -149,6 +150,8 @@ def list_category(host: str, lists: dict[str, str]) -> tuple[str | None, bool]:
         return "infrastructure", True          # sync, operating system, CDN: the lists of orgs.py
     if host in lists:
         return lists[host], True
+    if any(lists.get(d) == "help" for d in _suffixes(host)):
+        return "help", True                    # every host of a help site, whatever its domain form (mind.org.uk)
     cat = lists.get(orgs.organisation(host))
     return cat, cat == "help"
 
@@ -374,18 +377,60 @@ def _complete_spans(v: dict[str, Any] | None) -> list[list[int]] | None:
     return spans if isinstance(spans, list) and len(spans) == v.get("visits") else None
 
 
+# The site groups of daily.site_visits and the thesis lists they come from.
+HELP_GROUPS = {"crisis": "CRISIS_SLDS", "therapy": "THERAPY_SLDS", "mental_health": "MENTAL_HEALTH_SLDS"}
+
+
+def help_groups(common: Any, professional: bool = True) -> dict[str, frozenset[str]]:
+    """Help domains per site group: the thesis lists and help_sites.py, without the sites for any doctor or
+    illness (CORRECTIONS), and for parents (`professional` False) without help_sites.PROFESSIONALS_ONLY."""
+    hidden = frozenset() if professional else help_sites.PROFESSIONALS_ONLY
+    return {g: (frozenset(getattr(common, name, ())) | help_sites.HELP_SITES[g]) - set(CORRECTIONS) - hidden
+            for g, name in HELP_GROUPS.items()}
+
+
+def _suffixes(host: str) -> list[str]:
+    """www.mind.org.uk -> [mind.org.uk, org.uk]: the domains a host lies under (not the top-level one)."""
+    parts = host.split(".")
+    return [".".join(parts[i:]) for i in range(1, len(parts) - 1)]
+
+
+def group_visits(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]],
+                 cats: Categories | None = None) -> dict[str, dict[str, Any]]:
+    """The day's visits per site group, counted from the sites of the day record (day_sites), in place of the
+    export's daily.site_visits: sites in `groups` (help_groups), matched by the host or any domain it lies under,
+    and with `cats` (professionals) also the help sites on no list (stored answers, public lists) under
+    "mental_health". Groups without a visit are left out.
+
+    Not the export's counts, because those match the thesis lists as they are: the domain of the resolved host (a
+    site served through a CNAME has the CDN's, mind.org.uk becomes org.uk), the doctor sites of CORRECTIONS, and the
+    sites parents must not see (147.ch). Read when a page is shown: a change to help_sites.py needs no recomputing."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for h, v in (sites or {}).items():
+        under = {h, *_suffixes(h)}
+        in_groups = [g for g in HELP_GROUPS if under & groups[g]]
+        for g in in_groups:
+            found.setdefault(g, []).append(v)
+        if not in_groups and cats is not None and list_category(h, cats.lists)[0] != "help" \
+                and cats.info(h)["category"] == "help":
+            found.setdefault("mental_health", []).append(v)
+    return {g: join_visits(vs) for g, vs in found.items()}
+
+
 def help_visits(sites: dict[str, Any] | None, cats: Categories,
                 listed: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Visits to help sites that no fixed list has, joined with `listed` (daily.site_visits of the listed
-    mental-health sites, which counts those already), or None when there are no such sites.
-
-    Counted as daily.site_visits counts: a visit ends after VISIT_GAP_MIN minutes without traffic to any of these
-    sites (reading two help sites at once is one visit), and lasts from its first to its last minute (at least 1).
-    Where a record does not hold the times of every visit, that site's visits and minutes are added as they are."""
+    mental-health sites, which counts those already), or None when there are no such sites (join_visits)."""
     found = [v for h, v in (sites or {}).items()
              if list_category(h, cats.lists)[0] != "help" and cats.info(h)["category"] == "help"]
-    if not found:
-        return None
+    return join_visits(found, listed) if found else None
+
+
+def join_visits(found: list[dict[str, Any]], listed: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Visits of several sites joined with `listed` (a group of daily.site_visits), counted as daily.site_visits
+    counts: a visit ends after VISIT_GAP_MIN minutes without traffic to any of these sites (reading two help sites at
+    once is one visit), and lasts from its first to its last minute (at least 1). Where a record does not hold the
+    times of every visit, that site's visits and minutes are added as they are."""
     spans: list[list[int]] = []
     visits = minutes = 0
     starts: set[str] = set()

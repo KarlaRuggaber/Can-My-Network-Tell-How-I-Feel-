@@ -245,6 +245,28 @@ hostnames where the model named no service.
 - **Found on the way:** the day view (`/api/profiles/<id>/days/<day>`) sends `orgs_top` (PR 51) to every login, also
   parents and the person. Fixed on this branch and, on its own, on `fix-day-view-services`.
 
+## Help sites by hand and new hostnames every hour (02.12.)
+
+- Haiku filed `projuventute.ch` as "other" with the flag (two of three answers), although Pro Juventute runs 147.
+  So the portal has its own list of help sites (`help_sites.py`, 34 sites, each checked by hand: the domain exists
+  and is that organisation). They count like the thesis lists: in the visits per site group and as "help", whatever
+  a model said. The thesis lists and metrics do not change. They are counted when a page is shown, from the sites
+  of the day records, so a change to the list needs no recomputing and any domain form works (`mind.org.uk`). That
+  also counts the thesis entries its two-label domain rule never matched (`mind.org.uk`, `headtohealth.gov.au`).
+- After Karla's review: parents do not see helplines and counselling for young people and counselling on sexual or
+  gender identity (`help_sites.PROFESSIONALS_ONLY`: a child may contact them because of the parents); clinicians see
+  all. Sites on the thesis lists are counted here as well, joined with the export's visits, since a site served
+  through a CNAME has the CDN's domain in the export. The counts are kept per person and day.
+- Second review: the visits per site group are now counted from the day's sites alone, no longer joined with the
+  export's, because those also hold 147.ch (Pro Juventute's helpline, on the thesis crisis list) and the doctor sites
+  of `CORRECTIONS`. 147.ch is in `PROFESSIONALS_ONLY` too. These visits are counted before the signals of a day are
+  built, so for parents a crisis or therapy value without a visible visit is no signal and no flag; the criterion
+  values stay as the thesis computes them. The person list counts the flags per viewer (clinician or parent), and the
+  classifier unit stops after 30 minutes.
+- On the HP the classifier runs every hour after the export (`frontend/deploy/portal-site-classifier`), for the
+  people who agreed only, with Anthropic's Haiku 5.5 whatever the assistant uses, at most 300 hostnames per run. First run on 02.12. (five people, Haiku 5.5, with the
+  public lists): 1,680 hostnames, $0.19; 87 to 92 % of each person's hostnames then have a category.
+
 ## Next
 
 1. For what no list and no name decides: perhaps the title of the homepage (one more request to the site, only with consent).
