@@ -1,20 +1,35 @@
 # Notifications for clinicians when a new flag comes up
 
-Status: **proposal, nothing built yet.** Thierry reviews this first; we pick a channel after that.
+Status: **proposal, reviewed by Thierry on 03.12. (PR 59), nothing built yet.** Channel: **email**.
+Sections 2 and 3 on web push and messengers stay as background for the choice.
 
 From the feedback call on 03.12. ([TODO_0312.md](TODO_0312.md), "Notifications"): clinicians want to
 hear when a flag shows up instead of opening the portal to check. Outpatient clinicians have 30–40
 patients, so one message per flag would be too much. A daily digest is probably better.
 
-## Decided (Karla, 03.12.)
+## Decided (03.12.)
+
+Karla:
 
 - **Clinicians only.** Users with `professional = true`. Parents and the person get nothing for now.
+  - `professional` also covers researchers (`users.py`), so they get notifications too unless they
+    switch them off. That is fine for us.
 - **Names are optional.** By default a message names nobody ("2 people have new observations"). Each
-  clinician can switch on first names, with a warning that the channel is not end-to-end encrypted.
-- **Email is sent from a new Gmail account** made only for this, if we choose email.
+  clinician can switch on first names, with a warning that email is not end-to-end encrypted.
+- **Email is sent from a new Gmail account** made only for this.
 
-Open: which channel (this document), and whether a crisis-site flag also gets an immediate message
-besides the digest (proposed: yes, daytime only).
+From Thierry's review:
+
+- **Channel:** A, email.
+- **Crisis or self-harm sites:** an immediate message on the same day (07:00–21:00). This needs
+  crisis sites evaluated on the running day too, see section 1.
+- **Clinicians outside the tailnet:** messages stand on their own; the link is a bonus for those who
+  have it.
+- **Settings:** in a separate `<home>/notify.json`.
+- **Demo:** `notify run --demo` plus the "Send test message" button.
+- **On by default** for professionals. Nothing is sent before they enter an email address.
+
+Still open: who owns the Gmail account and where its recovery options point (decided later).
 
 ## Contents
 
@@ -23,7 +38,7 @@ besides the digest (proposed: yes, daytime only).
 3. [Option B: web push](#3-option-b-web-push)
 4. [Option C: a messenger (Telegram, with alternatives)](#4-option-c-a-messenger-telegram-with-alternatives)
 5. [Comparison and recommendation](#5-comparison-and-recommendation)
-6. [Questions for the review](#6-questions-for-the-review)
+6. [Review (03.12.): what changed](#6-review-0312-what-changed)
 
 ---
 
@@ -47,16 +62,53 @@ The portal already has what is needed:
 - **New data.** Real people's data arrives every hour: `cmn-portal-export.timer` runs at :10. The
   personas' data is fixed, so their flags never change on their own.
 
-**A flag is new for a clinician when** it is a risk flag (`kind == "risk"`), it is open (not seen
-up to its newest day), and its newest day was not yet notified to that clinician. Change flags are
-never notified; they stay in the portal.
+**A flag is new for a clinician when** all of these hold:
+
+- it is a risk flag (`kind == "risk"`);
+- it is open **for this clinician**: no seen mark up to its newest day **set by this clinician**;
+- its newest day was not yet notified to this clinician.
+
+Change flags are never notified; they stay in the portal.
+
+**Seen marks count only when the clinician set them.** `notes.mark_seen` keeps one mark per person
+and flag, and any multi user may set it, parents included (`api.py`, `PUT .../flags/{id}/seen`). If
+any mark counted, a parent marking a flag as seen before the digest would stop the clinician's
+message. So for notifications a mark counts only if its `by` field is the clinician's username. The
+portal itself stays as it is.
 
 A notification never knows more than the portal shows that clinician:
 
 - **Same view as the portal.** The flags come from the same `build_timeline` call with
   `help_sites=site_categories(settings)`, as in `profile_attention(..., professional=True)`.
-- **Only the clinician's people.** It covers only the people the clinician's login may see
-  (`user.profiles`).
+- **Only the clinician's people.** It covers every profile for which `user.can_see(profile.id)` is
+  true. A login with `--profiles all` stores `["*"]`, so the code never walks `user.profiles` itself.
+- **No personas.** Profiles with `p.persona` (Ben, Maria, Carl) are left out of real notifications:
+  their data is fixed and their flags stay open for good. `--demo` covers them.
+
+### Crisis sites on the running day
+
+The `sensitive_sites` flag in the portal is built from complete days only (`observed.py`,
+`d["complete"]`). A day is complete only once the next day has data (`api.py`, `"complete": i + 1 <
+len(records)`). Without a change, a visit on Monday at 14:00 would become a flag after midnight at
+the earliest, and the "immediate" message would go out at 07:00 the next morning.
+
+So for the immediate message `notify.py` also looks at **today's incomplete day record**:
+
+- **Why a partial day is enough:** a visit to a crisis or self-harm site is a fact, not a deviation
+  from a range, so it needs no complete day.
+- **What counts:** the same as in the clinician's portal: the crisis group from the day's `sites`
+  (`api.shown_site_visits` with the clinician's site categories). The criterion values themselves
+  are not needed.
+- **Latency:**
+  - up to about 1 h 15 (export at :10, notify at :25);
+  - up to about 2 h 15 for a hostname that only the classifier (at :40) puts into the crisis group;
+  - the quiet hours (07:00–21:00) still hold.
+- **Never twice:** the newest day notified is today. When the day completes and the portal's
+  `sensitive_sites` flag appears with the same newest day, it is already recorded, so no second
+  message goes out.
+- **Not repeated in the digest:** the digest lists only what was not notified yet. A crisis flag sent
+  at 14:25 does not appear again in the next morning's digest. A new day with a visit is new again
+  and gets its own message.
 
 ### New code (same for every channel)
 
@@ -71,33 +123,56 @@ A notification never knows more than the portal shows that clinician:
     - `--dry-run`: prints what would be sent.
     - `--demo`: one digest from the personas' current open flags, so the clinicians can see what
       it looks like.
+  - `python -m cmn_frontend.notify seed`: records everything that is open now as already notified,
+    without sending (see "First run").
 - **State: `<home>/notify_state.json`**
-  - `{user: {profile: {flag_id: newest_day_notified}}, "sent": [...]}`, where `sent` is a short log
-    (when, to whom, how many, which channel). It never holds message text.
+  - Per clinician:
+    - `notified`: `{profile: {flag_id: newest_day_notified}}`;
+    - `last_digest`: the date of the last digest sent.
+  - `sent`: a short log (when, to whom, how many, digest or immediate). It never holds message text
+    and keeps only the last 30 days.
   - Separate from "seen": being notified does not mark a flag as seen, and marking it as seen does
     not stop the next new day from being notified.
-- **Settings per clinician** (next to the login in `users.json`, or a separate
-  `<home>/notify.json`):
-  - on/off, digest time (default 07:30), immediate crisis message on/off;
-  - names on/off (default off);
-  - the channel's address: email address, push subscription or messenger chat id.
+- **Settings per clinician** in `<home>/notify.json`:
+  - on/off, **on by default** for professionals;
+  - email address (nothing is sent without one);
+  - digest hour, immediate crisis message on/off (default on);
+  - names on/off (default off).
 - **Portal UI:** a "Notifications" section in Settings, for professionals only. It has the fields
   above and a "Send test message" button.
 
 ### When something is sent
 
-1. **Daily digest:** once a day at the clinician's chosen time, and only if something is new.
-2. **Immediate message:** only for a new `sensitive_sites` flag, and only between 07:00 and 21:00
-   (settable). One that comes up at night goes out at 07:00.
+1. **Daily digest:**
+   - Once a day, only if something is new.
+   - Due from the clinician's **digest hour** if `last_digest` is not today; sent by the first run
+     at or after that hour.
+   - The timer runs at :25, so the digest hour is offered in full hours and the Settings section
+     says so: "Digest at 7 → arrives about 07:25".
+   - If the HP was off at that hour, the next run that day sends it. A day that passed without a
+     run gets no digest of its own; its flags come in the next one.
+2. **Immediate message:**
+   - Only for crisis or self-harm sites (section "Crisis sites on the running day"), and only
+     between 07:00 and 21:00 (settable).
+   - One that comes up at night goes out with the first run after 07:00.
 3. **Never twice:** a sent `(person, flag, newest day)` is recorded right after a successful send.
    If sending fails, the next run tries again.
+
+### First run
+
+The state starts empty. Without a seed, the first run would send every flag that is open today, for
+every person.
+
+- `notify seed` is part of the install (section 2, step 5).
+- A clinician added later starts with a seed of their own, done when they first save their email
+  address.
 
 ### What a message says
 
 Default, no names:
 
 > **Meanwhile: 2 people have new observations (1 needs a look today)**
-> Open the person list: https://cmn-gateway.tail24b64c.ts.net/
+> Open the person list (in the tailnet): https://cmn-gateway.tail24b64c.ts.net/
 > Meanwhile is not watched around the clock and is not an emergency service.
 
 With names on:
@@ -127,22 +202,20 @@ Those stay in the portal.
     git, chat or the container image.
   - They reach the container through `docker exec -e NAME` (name only, value from the
     environment), so they don't show in the process list.
+  - `docker exec -e NAME` only passes **exported** variables. Unlike `portal-site-classifier`
+    (`. "$CONF"`, which exports nothing), the script reads the file between `set -a` and `set +a`.
   - Committed: `frontend/deploy/notify.env.example` with empty values.
 - Installing the timer needs sudo on the HP (copy script and units, `systemctl enable --now
   cmn-notify.timer`).
 
 ### A limit that holds for every option: the link
 
-**The portal is only reachable inside our tailnet.** Deployment.md says not to enable Tailscale
-Funnel, because it would publish the gateway's services. A link in any notification works only on a
-device that is in the tailnet.
+**The portal is only reachable inside our tailnet** (Tailscale Serve on the HP). Tailscale Funnel
+would make it reachable from the internet, but then a clinical portal would be public; that is the
+reason against it. A link in any notification works only on a device that is in the tailnet.
 
-So for the clinicians either:
-
-- they join the tailnet (Tailscale app, invited as users or with the machine shared to them); or
-- the message stands on its own and they look at the portal together with us, as in the calls.
-
-This needs deciding whatever the channel.
+**Decided:** messages stand on their own. A clinician learns from the message that something is new,
+and looks at the portal with us, or on a device in the tailnet.
 
 ### Tests (same for every channel)
 
@@ -150,16 +223,30 @@ This needs deciding whatever the channel.
   - a new day reopens a seen flag and is notified;
   - the same newest day is never notified twice;
   - change flags are never notified.
+- **Seen marks:**
+  - a mark by a parent does not stop the clinician's notification;
+  - a mark by the clinician does.
+- **Crisis sites on the running day:**
+  - a crisis visit today is notified the same day;
+  - it is not sent again once the day completes;
+  - it is not repeated in the next digest.
+- **First run:**
+  - `seed` sends nothing and records what is open;
+  - the run after it sends nothing for those flags.
 - **Who gets what:**
   - only professionals get messages;
-  - a clinician never gets a person outside `user.profiles`.
+  - a clinician never gets a person they can't see; `["*"]` covers everyone;
+  - personas never appear in a real notification, only with `--demo`;
+  - nothing is sent without an email address.
 - **Message text:**
   - no name in the text unless names are on;
   - never a metric value or a site.
 - **Timing:**
-  - digest time and quiet hours;
-  - a night-time crisis flag goes out at 07:00.
+  - the digest goes out once per day, from the digest hour on (also at 08:25 if 07:25 was missed),
+    and not again the same day;
+  - quiet hours: a night-time crisis flag goes out with the first run after 07:00.
 - **Failures:** a failed send leaves the state unchanged.
+- **The log:** `sent` keeps only the last 30 days.
 - **The channel itself:** each channel's class is tested with the network call mocked.
 
 ---
@@ -204,8 +291,11 @@ Python package is needed.
      MAIL_FROM="Meanwhile <meanwhile.portal.<something>@gmail.com>"
      ```
    - Install the script and timer (section 1).
-6. **In the portal:** each clinician enters their email address under Settings → Notifications and
-   clicks "Send test message". They should also check their spam folder the first time.
+   - Run `notify seed` once before enabling the timer, so the first run doesn't send everything that
+     is already open.
+6. **In the portal:** each clinician enters their email address under Settings → Notifications
+   (notifications are on by default), picks a digest hour and clicks "Send test message". They
+   should also check their spam folder the first time.
 
 ### Costs and limits
 
@@ -229,7 +319,8 @@ Python package is needed.
 
 ### Build effort
 
-About one day: `notify.py`, the email sender, the timer, the Settings section and the tests.
+About one and a half days. The parts are `notify.py` with the running-day crisis check and the seed,
+the email sender, the timer, the Settings section and the tests.
 
 ---
 
@@ -300,7 +391,9 @@ portal tab is open:
 
 - **Cost:** free. The push services cost nothing at our volume.
 - **Tailnet needed for setup.** The clinician must reach the portal once to subscribe, and again
-  whenever they tap a notification. Without the tailnet, this option does not work at all for them.
+  whenever they tap a notification. Delivery itself goes through Apple, Google or Mozilla and works
+  without the tailnet. A device that was in the tailnet once keeps getting messages, but can't
+  open them.
 - **Fragile on iPhones.**
   - Home-screen app only.
   - Clearing Safari's website data, or not opening the app for a long time, can drop the
@@ -358,6 +451,10 @@ would be the choice for real use; it works the same way, with a paid ID instead 
      to be reachable from outside).
    - It matches the code to the clinician and stores their **chat id**. Messages to the bot without
      a valid code are ignored.
+   - The 15-minute expiry is checked against the message's own `date`, not the time of the run. A
+     code sent at 10:05 is still valid when the run at 10:25 reads it.
+   - "Send test message" right after connecting calls `getUpdates` itself, so it doesn't wait for
+     the hourly run.
 4. **Sending.** `POST https://api.telegram.org/bot<token>/sendMessage` with the chat id and the
    text. That needs no extra library: `urllib` from the standard library, or `httpx` if it's already
    in the image.
@@ -429,9 +526,9 @@ For Threema, add the Gateway account setup and payment, about half a day more.
 | Arrives reliably | yes; spam folder at first | iPhone subscriptions can silently stop | yes |
 | Cost | free | free | free (Threema: paid) |
 | Build effort | ~1 day | ~2–2.5 days | ~1.5 days (+0.5 for Threema) |
-| Works without the tailnet | message yes, link no | no | message yes, link no |
+| Works without the tailnet | message yes, link no | delivery yes; subscribing and opening no | message yes, link no |
 
-**Recommendation: A (email) first.**
+**Recommendation: A (email) first. Chosen in the review (03.12.).**
 
 - **Least for the clinicians to set up:** they only enter an address.
 - **No new dependency.**
@@ -443,15 +540,30 @@ clinician without changing the detection logic. If the clinicians reject email f
 
 ---
 
-## 6. Questions for the review
+## 6. Review (03.12.): what changed
 
-1. **Channel:** A, B or C?
-2. **Immediate message:** an immediate message for a new crisis or self-harm site flag (07:00–21:00),
-   or the digest only?
-3. **Clinicians outside the tailnet:** add them to the tailnet (which devices, invited as users?), or
-   messages that stand on their own?
-4. **Where settings live:** `users.json` (next to the login) or a separate `notify.json`? Separate
-   keeps the login file small and makes a reset easy.
-5. **Who owns the Gmail account** (or bot), and where its recovery options point.
-6. **Demo:** is `notify run --demo` (one digest from the personas' open flags) enough for the
-   presentation, or should Settings have a button for it?
+Thierry answered the six open questions (see "Decided" at the top) and found four places where the
+proposal did not match the code. All are now in section 1:
+
+1. **Same-day crisis messages need the running day.** The `sensitive_sites` flag uses complete days
+   only, so an "immediate" message would have waited until the next morning. Crisis sites are now
+   also evaluated on today's incomplete day, with no second message once the day completes.
+2. **Seen marks are per person, not per login.** Only marks the clinician set themselves count for
+   their notifications. A parent's mark no longer stops a clinician's message.
+3. **The first run would have sent everything already open.** Fixed with `notify seed` at install,
+   and personas are left out of real notifications.
+4. **The digest needs a date per clinician.** Added `last_digest`, and the digest hour is offered in
+   full hours (arrives at :25).
+
+Smaller points, also worked in:
+
+- `user.can_see()` instead of walking `user.profiles` (`["*"]`).
+- Researchers are professionals too.
+- `set -a` so that `docker exec -e` passes the secrets.
+- The real reason against Funnel: the portal would be public.
+- Web push delivery works without the tailnet.
+- Telegram's code expiry is checked against the message date, and the test message reads
+  `getUpdates` itself.
+- The `sent` log is capped at 30 days.
+
+Still open: who owns the Gmail account and where its recovery options point.
