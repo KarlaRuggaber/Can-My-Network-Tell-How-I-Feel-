@@ -8,7 +8,7 @@ settings, login and assistant. The tools are `web/src/theme.ts`, `web/src/styles
 
 1. **Every element answers a question.** Each chart, tile, chip, colour and line answers one
    question for one reader. If nobody can say it in one sentence, remove it or move it behind "Show".
-   Detailed charts start closed (`Collapsible`, a "Show" / "Hide" pill with a `chevron`, ink when open; "Open all" is the same pill without one): the head says what is
+   Detailed charts start closed (`Collapsible`, a "Show" / "Hide" `.chip` with a `chevron`, `.chip-on` in ink when open; "Open all" is a plain `.chip`): the head says what is
    inside and how many days are clearly different, the chart opens on click. Open at first: the
    flags, the day × hour grid ("Day and night") and the likelihood grid.
 2. **Red means "look here".** Red (`C.alert`, `C.alertSoft`, `--alert`, `.pill-alert`, `.pill-risk`,

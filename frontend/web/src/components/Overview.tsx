@@ -188,7 +188,7 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [toolbar, setToolbar] = useState(!person);
-  const [rowsOpen, setRowsOpen] = useState<{ open: boolean; at: number } | undefined>(undefined);
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());   // the day-by-day rows that are open
   const days = useMemo(() => inRange(tl.days, range, from, to), [tl, range, from, to]);
 
   const purpose = carePurpose(tl.care);
@@ -198,6 +198,12 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
   const flagsByTrack = new Map<string, RiskFlag[]>();
   for (const f of flags) flagsByTrack.set(f.track, [...(flagsByTrack.get(f.track) ?? []), f]);
   const rows = obs.tracks.filter((t) => ROW_KEYS.includes(t.key)).sort((a, b) => ROW_KEYS.indexOf(a.key) - ROW_KEYS.indexOf(b.key));
+  const allOpen = rows.length > 0 && rows.every((t) => openRows.has(t.key));
+  const setRowOpen = (key: string, open: boolean) => setOpenRows((s) => {
+    const next = new Set(s);
+    if (open) next.add(key); else next.delete(key);
+    return next;
+  });
   const group = `obs-${tl.profile.id}`;
   const quietDifferent = new Set(person ? [] : days.filter((d) => clearlyDifferent(obs, d, QUIET_KEYS)).map((d) => d.date));
   const hasRef = !!obs.reference && !person;
@@ -279,8 +285,8 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
 
       <div className="day-by-day-head">
         <h3 className="chart-title">Day by day</h3>
-        <button className="pill-toggle" onClick={() => setRowsOpen((o) => ({ open: !o?.open, at: Date.now() }))}>
-          {rowsOpen?.open ? "Close all" : "Open all"}
+        <button className="chip" onClick={() => setOpenRows(allOpen ? new Set() : new Set(rows.map((t) => t.key)))}>
+          {allOpen ? "Close all" : "Open all"}
         </button>
       </div>
       <p className="sub band-key">
@@ -297,7 +303,7 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
           const typTxt = ty && <span key="t" className="muted small typical-txt" title={typicalTitle(ty)}>typical {fmtTrack(t.key, ty.lo)} – {fmtTrack(t.key, ty.hi)}{ty.proxyNote || ty.citation ? " ⓘ" : ""}</span>;
           const nDiff = days.filter((d) => t.sensitive ? (d.observed?.sensitive ?? []).length > 0 : clearlyDifferent(obs, d, t.key, !person)).length;
           return (
-            <Collapsible key={t.key} force={rowsOpen} label={`${t.label} chart`} className="track-row"
+            <Collapsible key={t.key} open={openRows.has(t.key)} onOpenChange={(o) => setRowOpen(t.key, o)} label={`${t.label} chart`} className="track-row"
               head={<>
                 <span className="track-name"><Icon name={trackIcon(t.key)} /> {t.label}</span>
                 {purpose === "assessment" ? [typTxt, usualTxt] : [usualTxt, typTxt]}
