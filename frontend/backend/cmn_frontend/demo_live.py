@@ -52,6 +52,7 @@ NOT_DEVICES = GATEWAY_IPS | frozenset(str(a) for n in DEVICE_NETS for a in (n.ne
 SCREEN_NETS = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("100.64.0.0/10"),   # the HP, the tailnet
                ipaddress.ip_network("::1/128"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
+VIA_LABEL = {"dns": "DNS", "sni": "TLS"}   # a name look-up, or the name in an encrypted connection (TLS/QUIC)
 KIND_LABEL = {
     "ads_tracking": "ads / tracking", "infrastructure": "infrastructure", "social": "social",
     "streaming": "streaming", "games": "games", "shopping": "shopping", "food": "food", "news": "news",
@@ -133,16 +134,17 @@ class State:
         ip, mac, kind, value = str(rec.get("src") or ""), str(rec.get("mac") or ""), rec.get("type"), rec.get("value")
         if kind not in ("dns", "sni") or not value or not self.is_demo(ip, mac):
             return None
-        host = self.clean(str(value))
-        if not host:
-            return None                         # reverse lookups, service records, bare addresses
+        site = self.clean(str(value))
+        if not site:
+            return None                         # reverse lookups, service records, bare addresses, local names
+        host = str(value).strip().lower().rstrip(".")   # the full name as looked up, as detailed as it gets
         ts = float(rec.get("ts") or self.clock())
         with self.lock:
             d = self._device(ip, mac)
             if ts - d.last_seen.get(host, -1e9) < REPEAT_S:
                 return None                     # shown less than REPEAT_S ago: at most one line per REPEAT_S
             d.last_seen[host] = ts
-            ev = {"ts": ts, "host": host, "kind": self.categorize(host)}
+            ev = {"ts": ts, "host": host, "site": site, "via": kind, "kind": self.categorize(site)}
             d.events.append(ev)
             self._prune(d, ts)
         self._tell("event", {"ip": ip, **ev})
@@ -193,10 +195,12 @@ class State:
         d = self.devices.get(ip)
         names = bool(d and d.names)
         return {"device": self.label(ip), "n": d.n if d else 0, "ts": ev["ts"],
-                "kind": KIND_LABEL.get(ev["kind"], ev["kind"]), "host": ev["host"] if names else None}
+                "kind": KIND_LABEL.get(ev["kind"], ev["kind"]), "host": ev["host"] if names else None,
+                "via": VIA_LABEL.get(ev["via"], ev["via"])}
 
     def for_me(self, ev: dict[str, Any]) -> dict[str, Any]:
-        return {"ts": ev["ts"], "host": ev["host"], "kind": KIND_LABEL.get(ev["kind"], ev["kind"])}
+        return {"ts": ev["ts"], "host": ev["host"], "kind": KIND_LABEL.get(ev["kind"], ev["kind"]),
+                "via": VIA_LABEL.get(ev["via"], ev["via"])}
 
     def screen_snapshot(self) -> dict[str, Any]:
         with self.lock:
@@ -475,6 +479,7 @@ h1, h2 { font-family: Palatino, "Book Antiqua", Georgia, serif; font-weight:400;
 .stream { list-style:none; margin:0; padding:0; font-family: ui-monospace, Menlo, monospace; font-size:14px; }
 .stream li { padding:3px 0; border-bottom:1px solid var(--line); display:flex; gap:10px; animation: in .4s ease; }
 .stream .t { color:var(--muted); min-width: 68px; white-space:nowrap; } .stream b { white-space:nowrap; }
+.stream .v { color:var(--muted); font-size:11px; min-width:28px; padding-top:2px; white-space:nowrap; }
 .stream .h { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .stream .k { color:var(--text2); margin-left:auto; white-space:nowrap; }
 @keyframes in { from { background: var(--beige); } to { background: transparent; } }
@@ -513,8 +518,9 @@ VISITOR_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <div class="card"><div class="small muted">Data right now (dark: down, light: up)</div><canvas id="vol"></canvas>
 <div class="small" id="now"></div></div>
 <div class="card"><h2>Live: sites your phone reaches</h2>
-<p class="small muted">Names from DNS look-ups and encrypted connections (the site's name, never the page). Apps also
-talk in the background, so lines appear even when you don't touch your phone.</p>
+<p class="small muted">The full names your phone asks for: <b>DNS</b> is a name look-up, <b>TLS</b> the name at the
+start of an encrypted connection (the site's name, never the page). Apps also talk in the background, so lines appear
+even when you don't touch your phone.</p>
 <ul class="stream" id="stream"></ul></div>
 <div class="card"><h2>What we don't see</h2>
 <p class="small">No pages, messages, search terms or passwords: they are encrypted. Not who you talk to, and not what
@@ -529,8 +535,9 @@ const list = document.getElementById('stream'), vol = [], namesBtn = document.ge
 let names = false, n = 1;
 function row(e) {
   const li = document.createElement('li');
-  li.innerHTML = '<span class="t"></span><span class="h"></span><span class="k"></span>';
-  li.children[0].textContent = clock(e.ts); li.children[1].textContent = e.host; li.children[2].textContent = e.kind;
+  li.innerHTML = '<span class="t"></span><span class="v"></span><span class="h"></span><span class="k"></span>';
+  li.children[0].textContent = clock(e.ts); li.children[1].textContent = e.via; li.children[2].textContent = e.host;
+  li.children[2].title = e.host; li.children[3].textContent = e.kind;
   list.prepend(li); while (list.children.length > 300) list.lastChild.remove();
 }
 function setNames(on) { names = on; namesBtn.textContent = 'Show my sites on the big screen: ' + (on ? 'on' : 'off'); namesBtn.classList.toggle('on', on); }
@@ -578,10 +585,11 @@ function tile(name, n) {
 function row(e) {
   tile(e.device, e.n);
   const li = document.createElement('li');
-  li.innerHTML = '<span class="t"></span><span><span class="dot"></span><b></b></span><span class="h"></span><span class="k"></span>';
+  li.innerHTML = '<span class="t"></span><span><span class="dot"></span><b></b></span><span class="v"></span><span class="h"></span><span class="k"></span>';
   li.children[0].textContent = clock(e.ts); li.querySelector('.dot').style.background = color(e.n);
-  li.querySelector('b').textContent = e.device; li.children[2].textContent = '\\u2192 ' + (e.host || 'name hidden'); if (!e.host) li.children[2].classList.add('muted');
-  li.children[3].textContent = e.kind;
+  li.querySelector('b').textContent = e.device; li.children[2].textContent = e.via;
+  li.children[3].textContent = '\\u2192 ' + (e.host || 'name hidden'); if (!e.host) li.children[3].classList.add('muted');
+  li.children[4].textContent = e.kind;
   list.prepend(li); while (list.children.length > 400) list.lastChild.remove();
 }
 async function start() {

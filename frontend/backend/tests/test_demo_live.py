@@ -33,7 +33,8 @@ def feed(src: str, value: str, ts: float = 1000.0, typ: str = "sni", mac: str = 
 
 def test_feed_lines_become_one_line_per_site_and_device():
     s = state()
-    assert s.add_feed(feed("10.42.0.120", "www.instagram.com", 1000.0, "dns"))["kind"] == "social"
+    first = s.add_feed(feed("10.42.0.120", "Instagram.com.", 1000.0, "dns"))
+    assert first["kind"] == "social" and first["host"] == "instagram.com" and first["via"] == "dns"
     assert s.add_feed(feed("10.42.0.120", "instagram.com", 1003.0, "sni")) is None   # the same site within 15 s
     assert s.add_feed(feed("10.42.0.120", "instagram.com", 1012.0)) is None
     assert s.add_feed(feed("10.42.0.120", "instagram.com", 1016.0)) is not None      # polled every few seconds: a
@@ -87,10 +88,18 @@ def test_the_screen_names_a_site_only_where_the_visitor_switched_it_on():
     s = state()
     ev = s.add_feed(feed("10.42.0.120", "147.ch"))
     assert s.for_screen("10.42.0.120", ev) == {"device": "Device 1", "n": 1, "ts": 1000.0,
-                                               "kind": "help (mental health)", "host": None}
+                                               "kind": "help (mental health)", "host": None, "via": "TLS"}
     s.set_names("10.42.0.120", True)
     assert s.for_screen("10.42.0.120", ev)["host"] == "147.ch"      # sensitive sites like every other (PR 70)
-    assert s.for_me(ev) == {"ts": 1000.0, "host": "147.ch", "kind": "help (mental health)"}
+    assert s.for_me(ev) == {"ts": 1000.0, "host": "147.ch", "kind": "help (mental health)", "via": "TLS"}
+
+
+def test_the_full_name_is_shown_and_the_short_one_gives_the_kind():
+    """Karla, 04.12.: the actual names, as detailed as possible; the shortened name only finds the kind."""
+    s = state()
+    ev = s.add_feed(feed("10.42.0.120", "www.instagram.com", 1000.0, "dns"))
+    assert (ev["host"], ev["site"], ev["kind"]) == ("www.instagram.com", "instagram.com", "social")
+    assert s.add_feed(feed("10.42.0.120", "instagram.com", 1001.0)) is not None   # another name: its own line
 
 
 def test_delete_my_data_and_the_one_hour_window():
