@@ -1,0 +1,10 @@
+[Unit]
+Description=Live demo: visitors see their traffic as it happens (frontend/deploy/demo-live; start by hand, never at boot)
+After=docker.service tapfeed@eno1.service
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/demo-live
+ExecStop=/usr/bin/docker stop cmn-demo-live
+Restart=on-failure
+RestartSec=5

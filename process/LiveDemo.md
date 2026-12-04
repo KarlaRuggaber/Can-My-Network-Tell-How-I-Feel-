@@ -1,6 +1,7 @@
 # Live demo after the presentation: visitors see their own traffic as it happens
 
-Status: **proposal, nothing built yet.** For Thierry's review first.
+Status: **the live view (`demo-live`, §4) is built and tested with recorded feed lines**; the demo WiFi, the poster,
+the wipe script and the rehearsal are still open.
 
 Idea (Karla, 04.12.): after the presentation, people can stop by, join our WiFi and watch their data traffic come in
 live on a screen. Decided so far: **the HP and the U7 Lite go to the venue** (option A; a travel router with a VPN back
@@ -54,7 +55,7 @@ demo gets a **live view of its own**.
 
 - The same live stream and volume, **only for their own device, with site names**.
 - **"Show my sites on the big screen"**, off by default. Until a visitor switches it on, the big screen shows their
-  device with site kinds only ("Device 3 → social site").
+  device with site kinds only ("Device 3 → name hidden | social").
 - **"What we don't see":** no pages, messages or search terms (the same lines as "About the data").
 - **"Delete my data":** removes their device's data right away.
 
@@ -73,7 +74,6 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - with **client isolation** turned on for this SSID (UniFi), so visitors cannot reach each other's devices
     (review of PR 70).
 - **Firewall (sudo):**
-  - per-device byte counters for the live volume (an nftables set with a counter per address);
   - **demo clients reach only DHCP, DNS and port 80 on the HP**, plus the internet through it. A demo client is
     every device that is not one of the known study devices (`devices.real.csv`), so no separate network is needed;
     SSH, the portal port and everything else on the HP stay closed to them;
@@ -82,14 +82,16 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
     DHCP range and firewall rules, capture and feed also on that interface). About 1–2 h more on the HP and in
     UniFi; worth it if the study phones should not share a network with visitors at all.
 
-## 4. The live data path (built, about 1½–2 days)
+## 4. The live data path (built)
 
 - **Sites:** the gateway's existing **tapfeed** (`/var/lib/tapcap/meta/feed.ndjson`, HardwareSetup.md §9) already
   writes every DNS lookup and every site name from encrypted connections (TLS and QUIC SNI), per device, within
   seconds. Nothing reads it yet.
-- **Volume:** the firewall counters, read every second. The 60-second capture files are too slow for this.
+- **Volume:** a raw packet socket on `eno1` and `wg0` (`CAP_NET_RAW`) that reads only the IP header of each packet
+  and adds its length to the device's second, down and up. The 60-second capture files are too slow for this, and no
+  firewall counters are needed.
 - **New service `demo-live` on the HP:**
-  - it follows the feed as it grows and reads the counters every second;
+  - it follows the feed as it grows and counts bytes per device and second;
   - it keeps the last 60 minutes per device **in memory only**;
   - it sorts sites into kinds with the portal's existing lists and stored answers, with **no paid model calls** during
     the demo;
@@ -97,7 +99,10 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - it pushes each event and each second's volume to the pages as it happens (Server-Sent Events).
 - **Two pages:** the big screen (anonymous tiles and kinds; names only where a visitor switched it on) and the visitor
   page (own device, with names, the toggle and "Delete my data").
-- **Running it:** a systemd unit that is started before the demo and stopped after it.
+- **Running it:** `frontend/deploy/cmn-demo-live.service` runs `frontend/deploy/demo-live` (the portal image with
+  `python -m cmn_frontend.demo_live`), started before the demo and stopped after it, never at boot. Settings and the
+  one-time steps (port 80 in nftables, `tapfeed@wg0` for a phone on the VPN, the screen through an SSH tunnel) are in
+  `frontend/deploy/demo-live.env.example`.
 
 ## 5. Consent, privacy, deletion (about ½ day)
 
@@ -131,8 +136,8 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 
 | Part | Who | Time |
 |---|---|---|
-| Demo WiFi, bandwidth limit, client isolation, hotspot, firewall counters and rules | Karla (UniFi, sudo) | 1–2 h (2–4 h with a separate VLAN) |
-| `demo-live`: feed, counters, live push, two pages | built (code) | 1½–2 days |
+| Demo WiFi, bandwidth limit, client isolation, hotspot, firewall rules | Karla (UniFi, sudo) | 1–2 h (2–4 h with a separate VLAN) |
+| `demo-live`: feed, byte counts, live push, two pages | built (code) | done |
 | Flying dots (optional) | built (code) | ½ day |
 | Poster, consent text, wipe script | Karla, with the code for the script | ½ day |
 | Rehearsal at home | Karla + Thierry | ½ day |
