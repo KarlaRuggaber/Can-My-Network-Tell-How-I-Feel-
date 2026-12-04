@@ -55,6 +55,17 @@ asleep" (Detail tab / UI).
 - **Sleep stages can come late:** Fitbit computes the stages after the night; until then a night may only have a
   rough version. The hourly fetch simply updates a night when its stages arrive.
 
+### To confirm with a test call before building
+
+These come from Google's docs and third-party write-ups and are to be confirmed with a first call (e.g. in the
+OAuth 2.0 Playground) before any code is written:
+
+- the switch-off of the legacy Fitbit Web API (2 November 2026; some sources give earlier dates);
+- the limit of 100 users for an unverified app with restricted scopes;
+- the 7-day expiry of logins while the app is in "Testing", and that publishing removes it;
+- whether the new sleep format has the time to fall asleep;
+- the exact scope names and the sleep data format.
+
 ## 3. Step 1: the Google Cloud project (Thierry or Karla, about 30 minutes)
 
 1. **Project:** in the Google Cloud console, create a project, e.g. "Meanwhile research prototype", and **enable the
@@ -118,8 +129,9 @@ asleep" (Detail tab / UI).
    - **the person:** their own sleep, in their words;
    - **clinicians:** everything;
    - **parents:** open (sleep yes, heart data no?).
-4. **Assistant:** gets the Fitbit sleep per night, marked "from Fitbit", for clinicians and the person. It then goes
-   to Anthropic like the rest of the data; the local model avoids that. The consent text has to say so.
+4. **Assistant (depends on open question 3 in section 12):** if allowed, it gets the Fitbit sleep per night, marked
+   "from Fitbit", for clinicians and the person. It then goes to Anthropic like the rest of the data; the local model
+   avoids that, and the consent text has to say so. If not, the assistant gets no wearable data.
 5. **About the data:** new lines on what the wearable adds and what it does not. "Asleep" is the wearable's estimate,
    not a sleep lab's.
 
