@@ -20,6 +20,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -271,6 +272,16 @@ class SiteStore:
         return len(new)
 
 
+_NOT_RELEVANT_LOCK = threading.Lock()
+
+
+def crisis_listed(host: str, crisis: frozenset[str]) -> bool:
+    """The host, or a domain it lies under, is on a fixed crisis list (help_groups()["crisis"]: the thesis's
+    CRISIS_SLDS and help_sites.py). Such a site cannot be marked as not relevant: one global mark would silence the
+    crisis flag and the crisis emails for every person (review of PR 65)."""
+    return bool({host, *_suffixes(host)} & crisis)
+
+
 class NotRelevantStore:
     """<home>/site_not_relevant.json: sites a clinician marked as "not relevant" (no crisis or help site, e.g. a
     sleep-help page the lists or the model counted as help; expert call 03.12.), for everyone: host -> {by, at}. A
@@ -298,19 +309,26 @@ class NotRelevantStore:
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.path)
 
-    def add(self, host: str, by: str) -> dict[str, dict[str, Any]]:
+    def add(self, host: str, by: str, crisis: frozenset[str] = frozenset()) -> dict[str, dict[str, Any]]:
+        """Mark the cleaned host (its domain and every host under it). `crisis`: the fixed crisis list, whose
+        sites cannot be marked."""
         clean = clean_host(host)
         if not clean:
             raise ValueError(f"not a hostname: {host!r}")
-        hosts = self.load()
-        hosts[clean] = {"by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        self._save(hosts)
+        if crisis_listed(clean, crisis):
+            raise ValueError(f"{clean} is on the fixed crisis list and cannot be marked as not relevant")
+        with _NOT_RELEVANT_LOCK:          # load, change, save as one step: two marks at once both stay
+            hosts = self.load()
+            hosts[clean] = {"by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            self._save(hosts)
         return hosts
 
     def remove(self, host: str) -> dict[str, dict[str, Any]]:
-        hosts = self.load()
-        if hosts.pop(host, None) is not None:
-            self._save(hosts)
+        key = clean_host(host) or host    # stored cleaned, as add() does
+        with _NOT_RELEVANT_LOCK:
+            hosts = self.load()
+            if hosts.pop(key, None) is not None:
+                self._save(hosts)
         return hosts
 
 
@@ -343,11 +361,12 @@ class Categories:
     as not relevant (NotRelevantStore) is "other": no help site, also not for the assistant."""
 
     def __init__(self, lists: dict[str, str], stored: dict[str, dict[str, Any]] | None = None, lookup: Any = None,
-                 marked: frozenset[str] = frozenset()):
+                 marked: frozenset[str] = frozenset(), crisis: frozenset[str] = frozenset()):
         self.lists = lists
         self.stored = stored or {}
         self.lookup = lookup                  # site_lists.Lookup, or None
         self.marked = marked
+        self.crisis = crisis                  # the fixed crisis list: a mark never applies to it
 
     def listed(self, host: str) -> tuple[str | None, bool, bool]:
         """(category, final, flag) from the fixed lists, else from the public ones."""
@@ -364,7 +383,8 @@ class Categories:
         except (OSError, ValueError):
             stored = {}                       # the portal still works, with the fixed lists only
         from . import site_lists
-        return cls(fixed_lists(common), stored, site_lists.Lookup(Path(home) / site_lists.FILE), not_relevant(home))
+        return cls(fixed_lists(common), stored, site_lists.Lookup(Path(home) / site_lists.FILE), not_relevant(home),
+                   help_groups(common)["crisis"])
 
     def info(self, host: str) -> dict[str, Any]:
         """{"category", "also" (a second kind or None), "service" (whose content server it is, or None),
@@ -391,7 +411,7 @@ class Categories:
         return out
 
     def of(self, host: str) -> str:
-        if is_marked(host, self.marked):
+        if is_marked(host, self.marked) and not crisis_listed(host, self.crisis):
             return "other"
         cat, final, _ = self.listed(host)
         if final and cat:
@@ -470,9 +490,9 @@ def _suffixes(host: str) -> list[str]:
 def _groups_of(h: str, groups: dict[str, frozenset[str]], cats: Categories | None,
                marked: frozenset[str]) -> list[str]:
     """The help groups a host of the day counts in (see group_visits)."""
-    if is_marked(h, marked):
-        return []
     under = {h, *_suffixes(h)}
+    if is_marked(h, marked) and not under & groups["crisis"]:     # a crisis-list site always counts
+        return []
     in_groups = [g for g in HELP_GROUPS if under & groups[g]]
     if not in_groups and cats is not None and list_category(h, cats.lists)[0] != "help" \
             and cats.info(h)["category"] == "help":

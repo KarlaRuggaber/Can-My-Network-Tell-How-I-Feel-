@@ -131,16 +131,21 @@ describe("Overview: the sites behind the crisis flag (clinicians)", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     const changed = vi.fn();
     const crisis = flag({ id: "sensitive_sites", title: "Crisis or self-harm sites", track: "sensitive_days", sensitive: true,
-      text: "Visits above the usual level.", sites: [{ host: "sleep.example.org", visits: 3 }, { host: "143.ch", visits: 1 }] });
+      text: "Visits above the usual level.", sites: [{ host: "www.sleep.example.org", visits: 3, mark: "sleep.example.org", markable: true },
+        { host: "143.ch", visits: 1, mark: "143.ch", markable: false }] });
     render(<Overview tl={makeTl([crisis])} person={false} selectedDay={null} onSelectDay={noop} onSitesChanged={changed} />);
     expect(screen.getByText(/Most visited/)).toBeTruthy();
-    expect(screen.getByText("sleep.example.org").parentElement!.textContent).toContain("(3 visits)");
-    const [first] = screen.getAllByRole("button", { name: "not relevant" });
+    expect(screen.getByText("www.sleep.example.org").parentElement!.textContent).toContain("(3 visits)");
+    expect(screen.getByText(/Most visited/).parentElement!.textContent).toContain("(3 visits) not relevant, 143.ch (1 visit) (crisis list)");
+    const buttons = screen.getAllByRole("button", { name: "not relevant" });
+    expect(buttons).toHaveLength(1);                           // a crisis-list site cannot be marked
+    const [first] = buttons;
     fireEvent.click(first);                                    // cancelled: nothing sent
     expect(calls).toHaveLength(0);
     fireEvent.click(first);
     await waitFor(() => expect(changed).toHaveBeenCalled());
     expect(confirm.mock.calls[1][0]).toContain("for every person");
+    expect(confirm.mock.calls[1][0]).toContain("This covers sleep.example.org and every site under it");
     expect(calls[0].url).toBe("/api/sites/not-relevant");
     expect(JSON.parse(String(calls[0].init!.body))).toEqual({ host: "sleep.example.org" });
   });

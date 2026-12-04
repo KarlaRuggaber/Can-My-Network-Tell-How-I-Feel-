@@ -481,7 +481,10 @@ def crisis_flag_sites(flag_days: list[str], records: Any, settings: Settings, ca
             if g in C9_SITE_GROUPS:
                 for h, n in hosts.items():
                     count[h] = count.get(h, 0) + n
-    return [{"host": h, "visits": n} for h, n in sorted(count.items(), key=lambda x: (-x[1], x[0]))[:top]]
+    crisis = groups["crisis"]
+    # "mark": the domain a "not relevant" mark would cover (cleaned, so www. goes); crisis-list sites cannot be marked
+    return [{"host": h, "visits": n, "mark": sites.clean_host(h) or h, "markable": not sites.crisis_listed(h, crisis)}
+            for h, n in sorted(count.items(), key=lambda x: (-x[1], x[0]))[:top]]
 
 
 def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
@@ -984,7 +987,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
     def mark_not_relevant(body: SiteBody, user: auth.User = Depends(professional_user)) -> dict[str, Any]:
         """A crisis or help site that is none (expert call 03.12.): it no longer counts as one, for everyone."""
         try:
-            not_relevant_store.add(body.host, user.username)
+            not_relevant_store.add(body.host, user.username,
+                                   sites.help_groups(_thesis_lists(settings), professional=True)["crisis"])
         except ValueError as e:
             raise HTTPException(422, str(e))
         return not_relevant_list()

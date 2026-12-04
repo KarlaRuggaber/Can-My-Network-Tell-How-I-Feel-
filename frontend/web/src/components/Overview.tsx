@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { api, type BetterDay, type Day, type RiskFlag, type SeenMarks, type Timeline } from "../api";
+import { api, type BetterDay, type Day, type FlagSite, type RiskFlag, type SeenMarks, type Timeline } from "../api";
 import { axisName, baselineMarkArea, mergeMarkAreas, typicalBand, usualBand } from "../lib/chart";
 import { fmtDay, fmtNum } from "../lib/format";
 import { visitText } from "../lib/metrics";
@@ -181,15 +181,15 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus, onS
 /** Crisis or self-harm flag, professionals: the most visited sites behind it, each with "Not relevant" (expert call
  *  03.12.: the lists and the classifier count too much as a help site, e.g. a sleep-help page). Marking one stops it
  *  counting as a crisis or help site for everyone; Settings lists the marked sites with "Undo". */
-function FlagSites({ sites, onChanged }: { sites: { host: string; visits: number }[]; onChanged?: () => void }) {
+function FlagSites({ sites, onChanged }: { sites: FlagSite[]; onChanged?: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const mark = async (host: string) => {
-    if (!window.confirm(`Mark ${host} as not relevant?\n\nIt will no longer count as a crisis or help site, for every person. ` +
-      "You can undo this under Settings → Sites marked as not relevant.")) return;
-    setBusy(host); setError(null);
+  const mark = async (s: FlagSite) => {
+    if (!window.confirm(`Mark ${s.mark} as not relevant?\n\nThis covers ${s.mark} and every site under it. They will no longer ` +
+      "count as a crisis or help site, for every person. You can undo this under Settings → Sites marked as not relevant.")) return;
+    setBusy(s.host); setError(null);
     try {
-      await api.markNotRelevant(host);
+      await api.markNotRelevant(s.mark);
       onChanged?.();
     } catch (e) {
       setError(String((e as Error).message));
@@ -201,10 +201,13 @@ function FlagSites({ sites, onChanged }: { sites: { host: string; visits: number
     <div className="flag-sites small">
       <span className="muted">Most visited: </span>
       {sites.map((s, i) => (
-        <span key={s.host} className="flag-site">{i > 0 && " · "}
+        <span key={s.host} className="flag-site">{i > 0 && ", "}
           <b>{s.host}</b> ({s.visits === 1 ? "1 visit" : `${s.visits} visits`}){" "}
-          <button className="link small" disabled={busy !== null} onClick={() => mark(s.host)}
-            title="Not a crisis or help site: stop counting it, for everyone">{busy === s.host ? "marking…" : "not relevant"}</button>
+          {s.markable
+            ? <button className="link small" disabled={busy !== null} onClick={() => mark(s)}
+                title={`Not a crisis or help site: stop counting ${s.mark} and the sites under it, for everyone`}>
+                {busy === s.host ? "marking…" : "not relevant"}</button>
+            : <span className="muted" title="Sites on the fixed crisis list always count">(crisis list)</span>}
         </span>
       ))}
       {error && <span className="error small"> {error}</span>}
