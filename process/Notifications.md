@@ -19,7 +19,7 @@ Karla:
 - **Names are optional.** By default a message names nobody ("2 people have new observations"). Each
   clinician can switch on first names, with a warning that email is not end-to-end encrypted.
 - ~~Email is sent from a new Gmail account~~. Changed on 04.12. (Thierry): **email is sent through
-  Resend from `notify.<domain>`**, a subdomain of Thierry's domain (section 2).
+  Resend from `notify.tsuhner.com`**, a subdomain of Thierry's domain (section 2).
 
 From Thierry's review:
 
@@ -32,7 +32,7 @@ From Thierry's review:
 - **Demo:** `notify run --demo` plus the "Send test message" button.
 - **On by default** for professionals. Nothing is sent before they enter an email address.
 
-Still open: who holds the Resend login.
+Nothing open: Thierry holds the Resend login.
 
 ## Contents
 
@@ -275,25 +275,31 @@ with Gmail also stopped at the app password: Google could not confirm the identi
 
 ### Setup, step by step
 
+**Steps 1–6 were done on 04.12.** Thierry did steps 1–4 and 6; step 5 was checked on the HP.
+
 1. **Resend account.**
    - Sign up with an email address; no phone number is needed.
-   - Write down who holds the login (not in git).
-2. **Add a sending subdomain,** e.g. `notify.<domain>`.
+   - **Done:** Thierry holds the login.
+2. **Sending subdomain.**
    - A subdomain keeps a bad sending reputation away from the main domain.
-   - Pick the EU region (`eu-west-1`) if Resend offers it.
-3. **DNS.**
-   - **Automatically:** in Resend, "Sign in to Cloudflare" sets the records (Domain Connect). The
-     domain is verified within minutes.
-   - **By hand:** an MX and an SPF record on the sending subdomain, plus a DKIM TXT record. In
-     Cloudflare, enter only the part before the domain, with proxy status "DNS only".
-   - **Also add DMARC,** e.g. `_dmarc.notify` with `v=DMARC1; p=none;`.
-4. **API key** with "Sending access", restricted to that domain. Resend shows it once. Whoever
-   creates it types it straight into the file on the HP (step 6); it is never pasted anywhere else.
+   - **Done:** **`notify.tsuhner.com`**, verified in Resend, region Ireland (`eu-west-1`).
+3. **DNS** (Cloudflare). **Done**, and checked from outside:
+   - **DKIM:** `resend._domainkey.notify`.
+   - **Sending records:** `send.notify` and `rsend.notify`. They are CNAMEs to Resend, with SPF and
+     the bounce MX behind them; Resend uses CNAMEs here instead of its own MX and SPF records, with
+     the same effect.
+   - **DMARC:** `_dmarc.notify` with `v=DMARC1; p=none;`.
+   - **For a new domain:** in Resend, "Sign in to Cloudflare" sets the records (Domain Connect). By
+     hand, enter only the part before the domain in Cloudflare, with proxy status "DNS only".
+4. **API key** with "Sending access", restricted to `notify.tsuhner.com`.
+   - Resend shows it once. Whoever creates it types it straight into the file on the HP (step 6);
+     it is never in git or chat.
+   - **Done** (Thierry).
 5. **Check that the HP can reach Resend:**
    ```
    openssl s_client -connect smtp.resend.com:465 -quiet
    ```
-   Checked on 04.12.: the TLS connection works.
+   **Checked:** the TLS connection works.
 6. **Settings on the HP** (sudo): file `/etc/default/cmn-notify`, root, mode 600. The template is
    `frontend/deploy/notify.env.example`.
    ```
@@ -301,9 +307,13 @@ with Gmail also stopped at the app password: Google could not confirm the identi
    SMTP_PORT=465
    SMTP_USER=resend
    SMTP_PASSWORD=<API key, typed on the HP>
-   MAIL_FROM="Meanwhile <meanwhile@notify.<domain>>"
+   MAIL_FROM="Meanwhile <meanwhile@notify.tsuhner.com>"
    MAIL_REPLY_TO=<a real address, or empty>
+   CMN_PORTAL_URL=https://cmn-gateway.tail24b64c.ts.net/
+   CMN_NOTIFY_DAY=7-21
    ```
+   **Done** (Thierry). The last two lines are optional: without `CMN_PORTAL_URL` the emails have no
+   link, and without `CMN_NOTIFY_DAY` immediate messages go out from 07:00 to 21:00.
    Then install the script and timer (section 7).
 7. **In the portal:** each clinician enters their email address under Settings → Notifications
    (notifications are on by default), picks a digest hour and clicks "Send test message". They
@@ -583,7 +593,7 @@ Smaller points, also worked in:
   `getUpdates` itself.
 - The `sent` log is capped at 30 days.
 
-Still open: who holds the Resend login (the sender changed to Resend on 04.12., section 2).
+Nothing open: Thierry holds the Resend login (the sender changed to Resend on 04.12., section 2).
 
 ---
 
@@ -619,6 +629,8 @@ Only email (option A).
 - **"Send test message":** at most one a minute per login.
 
 ### Install on the HP (sudo, once)
+
+Steps 1 and 2 are done (04.12.). Still to do once this is merged: steps 3–7.
 
 1. **Resend:** account, sending subdomain, DNS records and API key (section 2, steps 1–4). The HP
    reaches `smtp.resend.com:465` (checked on 04.12.).
