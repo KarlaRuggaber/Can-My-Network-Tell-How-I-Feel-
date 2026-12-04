@@ -1,8 +1,8 @@
 # Live demo after the presentation: visitors see their own traffic as it happens
 
 Status 04.12.: **the live view (`demo-live`, §4) is built, installed on the HP (stopped) and tested live** with
-Karla's and Thierry's phones over the VPN (§4.3). Still open: the demo WiFi and its firewall rules (§3), the poster
-and the wipe script (§5), and the rehearsal on the demo WiFi (§6).
+Karla's and Thierry's phones over the VPN (§4.3). The demo firewall (§3) and the wipe script (§5) are built too.
+Still open: the demo WiFi in UniFi (§3), the poster (§5) and the rehearsal on the demo WiFi (§6).
 
 Idea (Karla, 04.12.): after the presentation, people can stop by, join our WiFi and watch their data traffic come in
 live on a screen. Decided so far: **the HP and the U7 Lite go to the venue** (option A; a travel router with a VPN back
@@ -12,7 +12,7 @@ to the HP at home was the alternative), and the screen shows **the traffic as it
 
 1. [While the HP is away](#1-while-the-hp-is-away)
 2. [What visitors see](#2-what-visitors-see)
-3. [Network at the venue](#3-network-at-the-venue-karla-sudo-and-unifi-about-12-h)
+3. [Network at the venue](#3-network-at-the-venue-karla-in-unifi-about-1-h-firewall-built)
 4. [The live data path](#4-the-live-data-path-built)
    - [4.1 How it works](#41-how-it-works)
    - [4.2 Running it on the HP](#42-running-it-on-the-hp)
@@ -69,7 +69,7 @@ demo gets a **live view of its own**.
 The page recognises the phone by its address on the demo network, so no login is needed. That is why it is served by
 the HP directly on the WiFi side, not through Tailscale (through Tailscale every request has the same address).
 
-## 3. Network at the venue (Karla, sudo and UniFi, about 1–2 h)
+## 3. Network at the venue (Karla in UniFi, about 1 h; firewall built)
 
 - **Hardware:** the HP, the U7 Lite with its PoE injector, an Ethernet cable between them, and two power outlets.
 - **Internet for the HP:** a phone hotspot (already stored in netplan). The HP's only Ethernet port goes to the access
@@ -80,22 +80,26 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - with a **per-device bandwidth limit** of e.g. 2–5 Mbit/s, so videos don't use up the hotspot;
   - with **client isolation** turned on for this SSID (UniFi), so visitors cannot reach each other's devices
     (review of PR 70).
-- **Firewall (sudo).** The HP drops every incoming connection that its input chain (table `inet filter`) does not
-  allow. Today every device on `eno1` may reach DNS, DHCP, SSH (22, key login only) and the UniFi controller ports;
-  that was fine while only study devices were on the WiFi.
-  - **Port 80 for the demo pages, only while the demo runs.** The rule goes into the running rule set only, not into
-    the saved configuration, so a reboot removes it too (start and stop in §4.2):
-    ```
-    sudo nft insert rule inet filter input iifname "eno1" tcp dport 80 accept comment "demo-live"
-    ```
-    For a test over the VPN the same with `iifname "wg0"` (used on 04.12., §4.3).
-  - **Not written yet: demo clients reach only DHCP, DNS and port 80 on the HP**, plus the internet through it. A
-    demo client is every device that is not one of the known study devices (`devices.real.csv`), so no separate
-    network is needed; SSH, the portal port and everything else on the HP stay closed to them.
-  - **Except the U7 Lite** (review of PR 70): it gets its address by DHCP, so it would count as a demo client and
-    lose its controller on the HP (8080, 10001); then the demo SSID, isolation and bandwidth limit could not be
-    changed at the venue. The rules exempt it by its MAC (`8c:30:66:4c:df:d1`, Deployment.md §3), the same MAC that
-    tapingest and `demo-live` leave out (`DEMO_EXCLUDE_MACS`).
+- **Firewall: `demo-firewall`** (`frontend/deploy/demo-firewall`, built). The HP drops every incoming connection that
+  its input chain (table `inet filter`) does not allow; today every device on `eno1` may reach DNS, DHCP, SSH (22, key
+  login only) and the UniFi controller ports. `cmn-demo-live.service` runs `demo-firewall on` before the demo starts
+  and `demo-firewall off` after it stops, so the rules exist exactly while the demo runs. Nothing is saved to the
+  configuration, so a reboot removes them too. `on`:
+  - **opens port 80 for the pages** on `DEMO_PAGE_IFACES` (`eno1`; `eno1 wg0` for a VPN test), as a rule with the
+    comment `demo-live` in `inet filter`;
+  - adds the table **`inet cmn_demo`**: a **demo client** is every device on `eno1` that is not a study device in
+    `devices.real.csv` (by MAC or address) and not in `DEMO_EXCLUDE_MACS`. On the HP it reaches **only DHCP, DNS and
+    port 80**; SSH, the portal and the controller ports are closed to it. Through the HP it reaches **only the
+    internet**, no private network (e.g. the home router behind the uplink). Its chains run before `inet filter` and
+    only drop, because in nftables an accept in one table does not end a packet's way through the others;
+  - **the U7 Lite is exempt** (review of PR 70): it gets its address by DHCP and would otherwise lose its
+    controller on the HP (8080, 10001), so the demo SSID, isolation and bandwidth limit could not be changed at the
+    venue. It is known by its MAC (`8c:30:66:4c:df:d1`, Deployment.md §3) through `DEMO_EXCLUDE_MACS`, the same MAC
+    that tapingest and `demo-live` leave out;
+  - notes the start in `/var/lib/cmn-demo-live/sessions.log`, which `demo-wipe` uses for its time window.
+
+  `sudo demo-firewall status` shows the counters of dropped packets and whether port 80 is open. While the demo runs
+  at home, a household device that is not in `devices.real.csv` is a demo client too (no SSH to the HP).
   - **Cleaner alternative:** a separate VLAN and subnet for the demo SSID (e.g. `10.42.5.0/24` on `eno1.50`, its own
     DHCP range and firewall rules, capture and feed also on that interface). About 1–2 h more on the HP and in
     UniFi; worth it if the study phones should not share a network with visitors at all.
@@ -140,17 +144,20 @@ Installed on 04.12., **stopped and never started at boot**:
 | On the HP | From the repository | What |
 |---|---|---|
 | `/usr/local/bin/demo-live` | `frontend/deploy/demo-live` | Runs the portal image with `python -m cmn_frontend.demo_live` |
+| `/usr/local/bin/demo-firewall` | `frontend/deploy/demo-firewall` | Port 80 and the demo clients' limits (§3), on and off with the service |
+| `/usr/local/bin/demo-wipe` | `frontend/deploy/demo-wipe` | Deletes the visitors' data after the event (§5) |
 | `/etc/systemd/system/cmn-demo-live.service` | `frontend/deploy/cmn-demo-live.service` | Started and stopped by hand |
 | `/etc/default/cmn-demo-live` | `frontend/deploy/demo-live.env.example` | Settings; now with the two VPN phones in `DEMO_INCLUDE` |
 | `/opt/cmn-demo-live/demo_live.py` | `frontend/backend/cmn_frontend/demo_live.py` | Mounted through `DEMO_MODULE` until PR 72 is merged and the portal is deployed (the image has no `demo_live.py` before that); then set `DEMO_MODULE=""` |
 | `/etc/systemd/system/tapfeed@wg0.service.d/override.conf` | copy of `tapfeed@br-sim`'s | Only for a VPN test |
 
-**Start** (sudo):
+**Start** (sudo; turns the demo firewall on first):
 ```
-sudo nft insert rule inet filter input iifname "eno1" tcp dport 80 accept comment "demo-live"
 sudo systemctl start cmn-demo-live
+sudo demo-firewall status
 ```
-For a VPN test: `iifname "wg0"` instead of `"eno1"`, and also `sudo systemctl start tapfeed@wg0`.
+For a VPN test: `DEMO_PAGE_IFACES="eno1 wg0"` and the phones in `DEMO_INCLUDE`, and also
+`sudo systemctl start tapfeed@wg0`.
 `journalctl -u cmn-demo-live` then names the interfaces, how many study addresses and MACs are left out, the
 addresses shown anyway, and whether names are on by default. It stops right away if an interface is missing.
 
@@ -158,17 +165,21 @@ addresses shown anyway, and whether names are on by default. It stops right away
 - big screen on the presenter laptop: `ssh -L 8641:127.0.0.1:80 hp`, then `http://localhost:8641/screen`;
 - visitors: `http://10.42.0.1` on the demo WiFi, `http://10.42.2.1` over the VPN.
 
-**Stop** (sudo; takes about 2 seconds and deletes everything shown):
+**Stop** (sudo; takes about 2 seconds, deletes everything shown and turns the demo firewall off):
 ```
 sudo systemctl stop cmn-demo-live tapfeed@wg0
-sudo nft -a list chain inet filter input | grep demo-live      # shows the rule's handle
-sudo nft delete rule inet filter input handle <n>
+```
+
+**After the event** (sudo): unplug the access point, wait two minutes, then
+```
+sudo demo-wipe          # shows what it would delete
+sudo demo-wipe --yes    # deletes it and writes a log
 ```
 
 ### 4.3 Live test over the VPN (04.12.)
 
 - **Setup:** Karla's (`10.42.2.21`) and Thierry's (`10.42.2.22`) phones over WireGuard, both in `DEMO_INCLUDE`,
-  `tapfeed@wg0` started, port 80 open on `wg0` only.
+  `tapfeed@wg0` started, port 80 opened on `wg0` only by hand (before `demo-firewall` existed).
 - **Result:**
   - both phones appeared as Device 1 and Device 2 with their live volume;
   - new lines arrived within seconds, with the full names (e.g. `star-mini.c10r.facebook.com`, `i.instagram.com`),
@@ -192,10 +203,24 @@ sudo nft delete rule inet filter input handle <n>
   - who to ask.
 - **Ask the supervisor** whether the university wants a consent page before the internet works (a small captive
   portal, about 1 day more).
-- **A wipe script after the event:**
-  - deletes everything from the demo devices: the 60-second capture files, the feed lines, and their traffic in the
-    `gw_unassigned` Parquet data;
-  - writes a short log of what it deleted.
+- **The wipe script `demo-wipe`** (`frontend/deploy/demo-wipe`, built), run after the event with the access point
+  unplugged (§4.2):
+  - the **time window**: from 30 minutes before the first demo start of the last 24 hours (`sessions.log`) until now,
+    or `--from`/`--to`;
+  - **demo devices**: every device on the WiFi side that is not a study device and not the access point, as for the
+    firewall;
+  - **capture files** of the WiFi side in the window: rewritten with tshark so that only the study devices' packets
+    stay (e.g. the presenter laptop's); a file with nothing left is deleted;
+  - the **`gw_unassigned` Parquet partitions** in the window (tapingest puts every unknown device there);
+  - the demo devices' **feed lines** in the window, and the **DHCP leases** of all non-study devices (their device
+    names, e.g. "Anna's iPhone");
+  - it stops tapingest and dnsmasq while it works and starts them again;
+  - without `--yes` it only shows what it would delete; with `--yes` it writes a log with counts only (no names or
+    addresses) to `/var/lib/cmn-demo-live/wipe-<time>.log`.
+- **Not reachable by the wipe:** dnsmasq logs every DNS query to the system journal (`log-queries`, read by
+  tapfeed), and the journal cannot delete single entries. The HP's journal has no time limit today (743 MB since
+  27.11.). Options: a retention limit for the whole journal (e.g. `MaxRetentionSec=14day`, also removes everything
+  else older), or accept it and say so on the poster. Decision open (§8).
 - **Sensitive sites** (e.g. crisis lines) are treated like every other site (review of PR 70): by name on the big
   screen unless the visitor switched names off, then by kind.
 
@@ -215,7 +240,7 @@ the visitor page shows only the own phone, the access point is no device. Still 
     - a study phone on the study WiFi cannot be reached (traffic between two phones on the same AP never passes the
       HP's firewall, so only UniFi's client isolation stops it; check that it also separates the two SSIDs);
     - the U7 Lite still shows as online in the controller, and not as a device on the big screen;
-  - the wipe script;
+  - `demo-firewall` (from a demo phone, as above) and `demo-wipe` (dry run, then `--yes`, then check the log);
   - bandwidth and hotspot data use;
   - the study services pick up again at home afterwards.
 
@@ -223,12 +248,14 @@ the visitor page shows only the own phone, the access point is no device. Still 
 
 | Part | Who | Time |
 |---|---|---|
-| Demo WiFi, bandwidth limit, client isolation, hotspot, firewall rules | Karla (UniFi, sudo) | 1–2 h (2–4 h with a separate VLAN) |
+| Demo WiFi, bandwidth limit, client isolation, hotspot | Karla (UniFi) | 1 h |
+| Firewall rules (`demo-firewall`) | built (code) | done |
 | `demo-live`: feed, byte counts, live push, two pages | built (code) | done |
 | Flying dots (optional) | built (code) | ½ day |
-| Poster, consent text, wipe script | Karla, with the code for the script | ½ day |
+| Wipe script (`demo-wipe`) | built (code) | done |
+| Poster, consent text | Karla | ½ day |
 | Rehearsal at home | Karla + Thierry | ½ day |
-| **Left** | | **about 1½ days, 2 with the dots** |
+| **Left** | | **about 1 day, 1½ with the dots** |
 
 ## 8. Open questions
 
@@ -237,3 +264,4 @@ the visitor page shows only the own phone, the access point is no device. Still 
 3. **Consent:** is the poster with joining-means-consent enough, or is a consent page needed?
 4. **Flying dots:** yes or no?
 5. **Date of the presentation:** so the rehearsal lands before it.
+6. **DNS queries in the system journal:** a retention limit for the whole journal, or a line on the poster (§5)?
