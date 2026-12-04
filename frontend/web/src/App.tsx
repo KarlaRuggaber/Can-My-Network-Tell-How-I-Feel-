@@ -12,6 +12,7 @@ import { MyWeek, Onboarding } from "./components/Onboarding";
 import { AboutData } from "./components/AboutData";
 import { DataLabel } from "./components/DataLabel";
 import { AssistantSettings } from "./components/AssistantSettings";
+import { NotificationSettings } from "./components/NotificationSettings";
 import { Login } from "./components/Login";
 import { Overview } from "./components/Overview";
 import { Timeline as TimelineView } from "./components/Timeline";
@@ -277,6 +278,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
           <ProfileSettings onClose={() => setSettings(false)}
             onChanged={(id) => { loadProfiles(id); if (id) { setPid(id); setTl(null); } }} />
           <AssistantSettings />
+          <NotificationSettings />
         </>
       )}
 

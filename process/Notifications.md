@@ -1,7 +1,9 @@
 # Notifications for clinicians when a new flag comes up
 
-Status: **proposal, reviewed by Thierry on 03.12. (PR 59), nothing built yet.** Channel: **email**.
-Sections 2 and 3 on web push and messengers stay as background for the choice.
+Status: **email built on 04.12.** (branch `email-notifications`; not deployed yet). The proposal was
+reviewed by Thierry on 03.12. (PR 59). What differs from the proposal and how to install it on the HP:
+[section 7](#7-built-0412). Section 3 (web push) and section 4 (messengers) stay as background for
+the choice.
 
 From the feedback call on 03.12. ([TODO_0312.md](TODO_0312.md), "Notifications"): clinicians want to
 hear when a flag shows up instead of opening the portal to check. Outpatient clinicians have 30–40
@@ -200,10 +202,10 @@ Those stay in the portal.
   - Secrets (SMTP password, bot token, VAPID private key) live only in `/etc/default/cmn-notify`,
     owned by root with mode `600`. Each of us types them on the HP ourselves; they never go into
     git, chat or the container image.
-  - They reach the container through `docker exec -e NAME` (name only, value from the
-    environment), so they don't show in the process list.
-  - `docker exec -e NAME` only passes **exported** variables. Unlike `portal-site-classifier`
-    (`. "$CONF"`, which exports nothing), the script reads the file between `set -a` and `set +a`.
+  - Built differently (section 7): the container reads the file itself (`env_file` in
+    `docker-compose.yml`), so that "Send test message" in the portal can send too. The proposal
+    was to pass the secrets with `docker exec -e NAME`, which only passes **exported** variables;
+    with that, the script would have had to read the file between `set -a` and `set +a`.
   - Committed: `frontend/deploy/notify.env.example` with empty values.
 - Installing the timer needs sudo on the HP (copy script and units, `systemctl enable --now
   cmn-notify.timer`).
@@ -567,3 +569,72 @@ Smaller points, also worked in:
 - The `sent` log is capped at 30 days.
 
 Still open: who owns the Gmail account and where its recovery options point.
+
+---
+
+## 7. Built (04.12.)
+
+Only email (option A).
+
+### Code
+
+| What | Where |
+|---|---|
+| Detection, state, message, sending, command line | `frontend/backend/cmn_frontend/notify.py` |
+| Settings and test message (professionals only) | `GET` / `PUT /api/notify`, `POST /api/notify/test` in `api.py` |
+| Settings section | `frontend/web/src/components/NotificationSettings.tsx` (Settings, below the assistant) |
+| Hourly run on the HP | `frontend/deploy/portal-notify`, `cmn-notify.service`, `cmn-notify.timer` (:25) |
+| SMTP settings | `frontend/deploy/notify.env.example` → `/etc/default/cmn-notify` |
+| Tests | `backend/tests/test_notify.py` (19), `web/src/components/NotificationSettings.test.tsx` (3) |
+
+### Differences from the proposal
+
+- **The container reads the SMTP settings itself.**
+  - `docker-compose.yml` has `env_file: /etc/default/cmn-notify` (`required: false`), instead of
+    `docker exec -e`.
+  - The reason: "Send test message" runs in the portal process, not in the hourly `docker exec`, so
+    the portal needs the settings too.
+  - The `set -a` point from the review is therefore not needed.
+  - After changing the file, recreate the container (step 4 below). `docker inspect` shows the
+    values, but only to root.
+- **The first run records automatically.** A clinician who has never had a run (no entry in
+  `notify_state.json`) gets one that records what is open and sends nothing. This covers the
+  install and clinicians added later without a separate seed step. `notify seed` still exists.
+- **Digest hours:** 05:00–12:00 in Settings. Each arrives at :25.
+- **"Send test message":** at most one a minute per login.
+
+### Install on the HP (sudo, once)
+
+1. **Gmail account:** create it, turn on 2-Step Verification and create an app password
+   (section 2, steps 1–3). Test that the HP can reach Gmail (section 2, step 4).
+2. **Settings file:**
+   ```
+   sudo install -m 600 -o root -g root /opt/cmn-portal-v3/frontend/deploy/notify.env.example /etc/default/cmn-notify
+   sudoedit /etc/default/cmn-notify
+   ```
+   Fill in `SMTP_USER`, `SMTP_PASSWORD` (the app password, typed on the HP) and `MAIL_FROM`.
+3. **Deploy the branch** as usual:
+   ```
+   GW_KEY=~/.ssh/minipc_ed25519 frontend/deploy/deploy-gateway.sh
+   ```
+   This rebuilds the container with the env file.
+4. **After any later change to the file:**
+   ```
+   sudo docker compose -f /opt/cmn-portal-v3/frontend/deploy/docker-compose.yml up -d
+   ```
+5. **Script and timer:**
+   ```
+   sudo install -m 755 /opt/cmn-portal-v3/frontend/deploy/portal-notify /usr/local/bin/portal-notify
+   sudo install -m 644 /opt/cmn-portal-v3/frontend/deploy/cmn-notify.service /opt/cmn-portal-v3/frontend/deploy/cmn-notify.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo portal-notify --dry-run
+   sudo systemctl enable --now cmn-notify.timer
+   ```
+   `portal-notify --dry-run` shows what would be sent without sending.
+6. **In the portal:** each clinician enters their address under Settings → Notifications, saves,
+   and clicks "Send test message". Their first hourly run records what is open and sends nothing.
+7. **Demo for the clinicians:**
+   ```
+   sudo docker exec cmn-portal-v3 python -m cmn_frontend.notify run --demo --user <login>
+   ```
+   This sends one digest built from the personas' open flags.
