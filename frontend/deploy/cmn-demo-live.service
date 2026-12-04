@@ -7,4 +7,6 @@ Requires=docker.service
 ExecStart=/usr/local/bin/demo-live
 ExecStop=/usr/bin/docker stop cmn-demo-live
 Restart=on-failure
+# docker stop ends the container by signal; that is a normal stop, not a failure.
+SuccessExitStatus=130 137 143
 RestartSec=5

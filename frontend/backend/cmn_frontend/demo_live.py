@@ -664,7 +664,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"demo-live: feed {a.feed}, interfaces {a.iface or 'none'}, "
           f"{len(ips)} study addresses and {len(macs)} MACs left out, shown anyway: {sorted(include) or 'none'}, "
           f"names on the screen by default: {a.names_default}", file=sys.stderr)
-    uvicorn.run(create_app(state), host=a.listen, port=a.port, log_level="warning")
+    uvicorn.run(create_app(state), host=a.listen, port=a.port, log_level="warning",
+                timeout_graceful_shutdown=2)   # the live streams never end by themselves
     stop.set()
     return 0
 
