@@ -576,6 +576,9 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
             # without such a visit (147.ch for parents, a doctor's site, a lookup only) is no signal of the day
             sens = [k for k in sens if k not in metric_names.SITE_GROUP_OF or visits.get(metric_names.SITE_GROUP_OF[k])]
         obs["site_visits"] = visits          # per site group: visits, start times, minutes (clinicians and parents)
+        # counted from the day's sites for this viewer: an empty group means "left out" (147.ch for parents, a doctor's
+        # site, a site marked not relevant), not "not recorded" (assistant.unscored_value)
+        obs["site_visits_from_sites"] = bool((activity[i] or {}).get("site_visits_from_sites"))
         obs["sensitive"] = [_sensitive_item(k, labels(k) if labels else metric_names.plain(k), _num(m[k]), visits)
                             for k in sens]
         obs["sensitive_days"] = 1.0 if sens else 0.0

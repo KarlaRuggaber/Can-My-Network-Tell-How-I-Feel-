@@ -493,13 +493,18 @@ NO_VISIT_COUNT = "visited; the number of visits was not recorded for this day"
 def unscored_value(metric: str, value: Any, day: dict[str, Any]) -> Any:
     """What the assistant gets for one unscored metric of a day: for a site metric (crisis lines, therapy booking,
     mental-health sites) the visits, start times and minutes of its site group, never the model's raw count, which
-    means nothing to a clinician (expert call 03.12.: "random numbers"); for the other metrics the raw value."""
+    means nothing to a clinician (expert call 03.12.: "random numbers"); for the other metrics the raw value.
+
+    None (the metric is left out) where the day's visits were counted from its sites for this viewer and the group
+    has none: the portal left them out on purpose (147.ch for parents, a doctor's site, a site marked not relevant),
+    and "visited" would reveal what it hides (review of PR 68). "Not recorded" only for a record without sites."""
     group = SITE_GROUP_OF.get(metric)
     if group is None:
         return _n(value)
-    v = ((day.get("observed") or {}).get("site_visits") or {}).get(group)
+    obs = day.get("observed") or {}
+    v = (obs.get("site_visits") or {}).get(group)
     if not v or not v.get("visits"):
-        return NO_VISIT_COUNT
+        return None if obs.get("site_visits_from_sites") else NO_VISIT_COUNT
     n, starts = int(v["visits"]), list(v.get("starts") or [])
     text = f"{n} visit{'s' if n != 1 else ''}"
     if starts:
@@ -747,9 +752,9 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
         unscored = [c for c in fasl.CRIT_KEYS if not cfg.configured(c)]
         per_day = {}
         for d in tl["days"]:
-            vals = {metric_labels.get(k, k): unscored_value(k, v, d)
-                    for k, v in d["metrics"].items()
-                    if k[:2] in unscored and k[2] == "_" and isinstance(v, (int, float)) and not isinstance(v, bool) and v}
+            vals = {metric_labels.get(k, k): val for k, v in d["metrics"].items()
+                    if k[:2] in unscored and k[2] == "_" and isinstance(v, (int, float)) and not isinstance(v, bool) and v
+                    and (val := unscored_value(k, v, d)) is not None}
             if vals:
                 per_day[d["date"]] = vals
         stats = {k: v for k, v in tl.get("baseline_stats", {}).items() if k[:2] in unscored and k[2] == "_"}
@@ -758,8 +763,8 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                      "or the gate, non-zero days only. Visits to crisis, therapy and mental-health sites are given as "
                      "visits, start times and minutes; quote those, never another number for them. The other values "
                      "are raw counts of the model: quote one only when asked for that number. For C9 (suicidality) "
-                     "the portal flags a day when there were more visits to such sites than in the person's usual "
-                     "weeks; where the usual weeks had none, every visit counts. Self-harm forums cannot be measured "
+                     "the portal flags a day when its activity on crisis or therapy sites is clearly above the "
+                     "person's usual weeks; where the usual weeks had none, every visit counts. Self-harm forums cannot be measured "
                      "(only hostnames are known, never pages), so there are no values: that says neither that they "
                      "were visited nor that they were not."),
             "criteria": [f"{c} {fasl.CRIT_NAMES[c]}" for c in unscored],

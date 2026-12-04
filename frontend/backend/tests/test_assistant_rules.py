@@ -577,6 +577,10 @@ def test_site_metrics_reach_the_assistant_as_visits_never_as_raw_counts():
     assert a.unscored_value("C9_F1_CrisisLineHits", 1098, day) == "2 visits (01:10, 02:05), about 6 min"
     assert a.unscored_value("C9_F1_CrisisLineHits", 2400, {"observed": {}}) == a.NO_VISIT_COUNT   # an older record
     assert a.unscored_value("C7_F1_MentalHealthSiteVisitsDay", 639, {"observed": {"site_visits": {}}}) == a.NO_VISIT_COUNT
+    # counted from the day's sites for this viewer and left out (147.ch for parents, a doctor's site, a marked site):
+    # no "visited" (review of PR 68)
+    left_out = {"observed": {"site_visits": {}, "site_visits_from_sites": True}}
+    assert a.unscored_value("C9_F1_CrisisLineHits", 1098, left_out) is None
     assert a.unscored_value("C3_F1_FoodDeliveryHits", 12.0, day) == 12                            # not a site group
 
 
@@ -590,5 +594,31 @@ def test_the_crisis_flag_carries_its_sites_for_the_assistant():
 
 def test_the_data_tag_never_reaches_the_reader():
     from cmn_frontend.sources import DATA_TAGS, replace_in_stream
-    chunks = ["The <res", "ults> contain no note", "; see </results", "> and a <b> tag."]
-    assert "".join(replace_in_stream(chunks, DATA_TAGS)) == "The the data contain no note; see the data and a <b> tag."
+    chunks = ["The <res", "ults> contain no note", "; see </results", "> and a <b> tag, the <results> too."]
+    assert "".join(replace_in_stream(chunks, DATA_TAGS)) == \
+        "The data contain no note; see the data and a <b> tag, the data too."
+
+
+def test_a_parent_s_assistant_hears_nothing_of_a_visit_the_portal_hides(tmp_path):
+    """Review of PR 68: a crisis value from 147.ch only (professionals-only site) gives the parent no flag, and the
+    assistant's data has no "visited" for that day either; the clinician's has the visit."""
+    import importlib
+    from datetime import date
+    from types import SimpleNamespace
+    from cmn_frontend import assistant as a, observed as ob
+    from cmn_frontend.api import shown_site_visits
+    from cmn_frontend.settings import REPO_ROOT
+    from test_observed import _days
+    app = REPO_ROOT / "app_pcap_to_dsm5" / "app"
+    days, acts = _days(10, 7, late_cur=0)
+    i = 11
+    v = {"visits": 1, "minutes": 4, "packets": 30, "starts": ["01:10"], "spans": [[70, 74]]}
+    records = [(date.fromisoformat(d["date"]), {"activity": {**act, "sites": {"www.147.ch": v} if n == i else {}}})
+               for n, (d, act) in enumerate(zip(days, acts))]
+    settings = SimpleNamespace(app_dir=app, home_dir=tmp_path)
+    from cmn_frontend import sites
+    common = importlib.import_module("metrics.common")
+    for cats, expect in ((None, None), (sites.Categories(sites.fixed_lists(common), {}), "1 visit (01:10), about 4 min")):
+        ds = [dict(d) for d in days]
+        ob.build(ds, shown_site_visits(records, settings, cats), {"C9_F1_CrisisLineHits": {"mean": 0.0, "sd": 0.0, "n": 10}})
+        assert a.unscored_value("C9_F1_CrisisLineHits", ds[i]["metrics"]["C9_F1_CrisisLineHits"], ds[i]) == expect

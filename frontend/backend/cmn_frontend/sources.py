@@ -427,7 +427,8 @@ def sources_record(hidden: str | None, ctx: dict[str, Any], person_view: bool, f
 
 
 # The prompt's name for the data never reaches a reader, also when the model writes it anyway (expert call 03.12.).
-DATA_TAGS = {"<results>": "the data", "</results>": "the data"}
+DATA_TAGS = {"The <results>": "The data", "the <results>": "the data", "<results>": "the data",   # longest first
+             "The </results>": "The data", "the </results>": "the data", "</results>": "the data"}
 
 
 def replace_in_stream(chunks: Iterable[str], table: dict[str, str]) -> Iterator[str]:
