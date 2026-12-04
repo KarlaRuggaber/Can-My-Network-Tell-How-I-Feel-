@@ -126,7 +126,7 @@ def test_personas_only_in_the_demo(home):
     assert box.sent == []
     n = notify.Notifier(home, sender=Outbox(), now=at(8), timeline=lambda p: tls[p.id], log=lambda _: None)
     out = n.demo("doc")
-    assert out["subject"] == "Meanwhile: 1 person has new observations (1 needs a look today)"
+    assert out["subject"] == "Meanwhile: 1 person has new observations (1 needs a look)"
     assert n.sender.sent[0][0] == "doc@example.org"
     _, done, box = run(home, tls, at(9))
     assert box.sent == []                                         # the demo changed no state
@@ -163,7 +163,7 @@ def test_crisis_sites_on_the_running_day_right_away_and_never_again(home):
     tls["maria"] = timeline(days=[day("2026-12-02"), day(TODAY, complete=False, sensitive=True)])
     _, done, box = run(home, tls, at(14))
     assert [e["kind"] for e in done] == ["immediate"]
-    assert box.sent[0][1] == "Meanwhile: 1 person needs a look today"
+    assert box.sent[0][1] == "Meanwhile: 1 person needs a look"
     _, done, box = run(home, tls, at(15))
     assert box.sent == []
     # the next morning the day is complete and the portal's flag has the same newest day: nothing again
@@ -234,7 +234,7 @@ def test_the_message_names_nobody_by_default_and_never_holds_values_or_sites(hom
     tls["tom"] = timeline([flag("quiet", [TODAY])])
     _, done, box = run(home, tls, at(7))
     to, subject, text = box.sent[0]
-    assert subject == "Meanwhile: 2 people have new observations (1 needs a look today)"
+    assert subject == "Meanwhile: 2 people have new observations (1 needs a look)"
     for secret in ("Maria", "Tom", "147", "02:10", "nzz", "4.2", "Crisis line", "Title"):
         assert secret not in subject + text
     assert "https://portal.example/" in text and "not an emergency service" in text
@@ -370,3 +370,35 @@ def test_smtp_uses_implicit_tls_on_465_and_sets_reply_to(monkeypatch):
     s.reply_to = ""
     s.send("doc@example.org", "Subject", "Text")
     assert sent["msg"]["Reply-To"] is None
+
+
+def test_one_broken_person_does_not_stop_the_others(home):
+    tls = {"maria": timeline(), "tom": timeline(), "ben": timeline()}
+    seeded(home, tls)
+    tls["tom"] = timeline([flag("quiet", [TODAY])])
+    logs = []
+
+    def tl(p):
+        if p.id == "maria":
+            raise ValueError("broken day record")
+        return tls[p.id]
+
+    n = notify.Notifier(home, sender=Outbox(), now=at(7), timeline=tl, log=logs.append)
+    done = n.run()
+    assert [(e["user"], e["items"]) for e in done] == [("doc", 1), ("dr-one", 1)]   # Tom still reaches both
+    assert logs == ["person maria: no timeline (ValueError); skipped this run"]       # once per run, no data
+    state = json.loads((home.home_dir / notify.STATE_FILE).read_text())
+    assert state["users"]["doc"]["notified"]["tom"] == {"quiet": TODAY} and state["users"]["doc"]["last_digest"] == TODAY
+
+
+def test_immediate_names_say_new_not_today(home):
+    tls = {"maria": timeline(), "tom": timeline(), "ben": timeline()}
+    seeded(home, tls)
+    notify.PrefStore(home.home_dir).save("doc", notify.Prefs(email="doc@example.org", names=True, digest_hour=5))
+    run(home, tls, at(5))                                         # the digest hour passes with nothing new
+    # the newest day is yesterday's (today has no data yet): a visit at 23:00 goes out in the morning as "new"
+    tls["maria"] = timeline(days=[day("2026-12-01"), day("2026-12-02", complete=False, sensitive=True)])
+    _, done, box = run(home, tls, at(7))
+    _, subject, text = box.sent[0]
+    assert subject == "Meanwhile: Maria needs a look" and "Maria: crisis or self-harm sites (new)" in text
+    assert "today" not in subject + text

@@ -95,7 +95,8 @@ The `sensitive_sites` flag in the portal is built from complete days only (`obse
 len(records)`). Without a change, a visit on Monday at 14:00 would become a flag after midnight at
 the earliest, and the "immediate" message would go out at 07:00 the next morning.
 
-So for the immediate message `notify.py` also looks at **today's incomplete day record**:
+So for the immediate message `notify.py` also looks at **the newest, incomplete day record**. That is
+usually today's, or yesterday's while today has no data yet; so messages say "new", never "today":
 
 - **Why a partial day is enough:** a visit to a crisis or self-harm site is a fact, not a deviation
   from a range, so it needs no complete day.
@@ -174,7 +175,7 @@ every person.
 
 Default, no names:
 
-> **Meanwhile: 2 people have new observations (1 needs a look today)**
+> **Meanwhile: 2 people have new observations (1 needs a look)**
 > Open the person list (in the tailnet): https://cmn-gateway.tail24b64c.ts.net/
 > Meanwhile is not watched around the clock and is not an emergency service.
 
@@ -207,6 +208,9 @@ Those stay in the portal.
     `docker-compose.yml`), so that "Send test message" in the portal can send too. The proposal
     was to pass the secrets with `docker exec -e NAME`, which only passes **exported** variables;
     with that, the script would have had to read the file between `set -a` and `set +a`.
+  - So the Resend key is in the portal process's environment. `docker inspect cmn-portal-v3` shows
+    it, which only root and members of the `docker` group can run on the HP. That is needed for the
+    test button and fine for us.
   - Committed: `frontend/deploy/notify.env.example` with empty values.
 - Installing the timer needs sudo on the HP (copy script and units, `systemctl enable --now
   cmn-notify.timer`).
@@ -574,7 +578,7 @@ proposal did not match the code. All are now in section 1:
 
 1. **Same-day crisis messages need the running day.** The `sensitive_sites` flag uses complete days
    only, so an "immediate" message would have waited until the next morning. Crisis sites are now
-   also evaluated on today's incomplete day, with no second message once the day completes.
+   also evaluated on the newest, incomplete day, with no second message once the day completes.
 2. **Seen marks are per person, not per login.** Only marks the clinician set themselves count for
    their notifications. A parent's mark no longer stops a clinician's message.
 3. **The first run would have sent everything already open.** Fixed with `notify seed` at install,
@@ -610,7 +614,7 @@ Only email (option A).
 | Settings section | `frontend/web/src/components/NotificationSettings.tsx` (Settings, below the assistant) |
 | Hourly run on the HP | `frontend/deploy/portal-notify`, `cmn-notify.service`, `cmn-notify.timer` (:25) |
 | SMTP settings | `frontend/deploy/notify.env.example` → `/etc/default/cmn-notify` |
-| Tests | `backend/tests/test_notify.py` (20), `web/src/components/NotificationSettings.test.tsx` (3) |
+| Tests | `backend/tests/test_notify.py` (22), `web/src/components/NotificationSettings.test.tsx` (3) |
 
 ### Differences from the proposal
 
@@ -621,12 +625,17 @@ Only email (option A).
     the portal needs the settings too.
   - The `set -a` point from the review is therefore not needed.
   - After changing the file, recreate the container (step 4 below). `docker inspect` shows the
-    values, but only to root.
+    values (the Resend key too), but only to root and the `docker` group.
+  - `env_file` with `required: false` needs Docker Compose 2.24 or newer. The HP has 2.40 (checked
+    on 04.12.).
 - **The first run records automatically.** A clinician who has never had a run (no entry in
   `notify_state.json`) gets one that records what is open and sends nothing. This covers the
   install and clinicians added later without a separate seed step. `notify seed` still exists.
 - **Digest hours:** 05:00–12:00 in Settings. Each arrives at :25.
-- **"Send test message":** at most one a minute per login.
+- **"Send test message":** at most one a minute per login. It is not logged, so "Last notification"
+  in Settings counts notifications only.
+- **One broken person never stops the run** (Thierry's review of #60): a person whose timeline can't
+  be built is skipped for that run, logged without data, and tried again in the next.
 
 ### Install on the HP (sudo, once)
 

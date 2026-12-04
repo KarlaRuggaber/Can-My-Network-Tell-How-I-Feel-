@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type NotifyStatus } from "../api";
+import { PRODUCT_NAME } from "../theme";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -45,8 +46,7 @@ export function NotificationSettings() {
   const test = async () => {
     setSending(true);
     try {
-      setMsg({ kind: "ok", text: (await api.testNotify()).message });
-      api.notify().then((s) => setSt((old) => (old ? { ...old, last_sent: s.last_sent, configured: s.configured } : s))).catch(() => {});
+      setMsg({ kind: "ok", text: (await api.testNotify()).message });   // "Last email" counts notifications only
     } catch (e) {
       setMsg({ kind: "error", text: String((e as Error).message) });
     } finally {
@@ -60,8 +60,8 @@ export function NotificationSettings() {
         <h2 id="notify-title">Notifications</h2>
         <p className="sub">An email when something new comes up for the people you can see: once a day as a digest, and
           right away ({pad(dayFrom)}:00–{pad(dayTo)}:00) when someone visits crisis or self-harm sites. The email says only
-          how many people have something new, never values, times or sites. Meanwhile is not watched around the clock and
-          is not an emergency service.</p>
+          how many people have something new, never values, times or sites. {PRODUCT_NAME} is not watched around the clock
+          and is not an emergency service.</p>
       </div>
       {!st.configured && (
         <p className="notice" role="status">Sending email is not set up on the server yet. You can save your settings now;
@@ -99,7 +99,7 @@ export function NotificationSettings() {
           <button className="btn" onClick={test} disabled={sending || dirty || !st.email || !st.configured}
             title={!st.email ? "Save an email address first" : dirty ? "Save first" : undefined}>
             {sending ? "Sending…" : "Send test message"}</button>
-          {st.last_sent && <span className="muted small">Last email: {when(st.last_sent)}</span>}
+          {st.last_sent && <span className="muted small">Last notification: {when(st.last_sent)}</span>}
         </div>
       </div>
     </section>

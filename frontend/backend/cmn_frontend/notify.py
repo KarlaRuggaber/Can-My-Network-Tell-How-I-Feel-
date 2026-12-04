@@ -7,8 +7,8 @@ per person, and a parent's mark must not stop a clinician's message.
 
 When:
 - a daily digest from the clinician's digest hour (Europe/Zurich), once per day, only with something new;
-- right away, between DAY_FROM and DAY_TO, for crisis or self-harm sites. These are also read from today's incomplete
-  day: a visit is a fact, not a deviation from a range, so it needs no complete day. When the day completes, the
+- right away, between DAY_FROM and DAY_TO, for crisis or self-harm sites. These are also read from the newest,
+  incomplete day (usually today; yesterday while today has no data yet): a visit is a fact, not a deviation from a range, so it needs no complete day. When the day completes, the
   portal's flag has the same newest day and is not sent again; the digest lists only what was not sent yet.
 
 A message names nobody unless the clinician switched names on, and never holds values, times, sites or flag texts.
@@ -147,7 +147,8 @@ def is_open_for(flag: dict[str, Any], seen: dict[str, dict[str, Any]], username:
 
 
 def running_day_sensitive(tl: dict[str, Any]) -> str | None:
-    """The date of today's incomplete day if it has crisis or self-harm sites, as the portal's flag counts them
+    """The date of the newest, incomplete day (usually today; yesterday while today has no data yet) if it has crisis
+    or self-harm sites, as the portal's flag counts them
     (current phase, data, not an away period, the risk switched on), else None."""
     days = tl.get("days") or []
     if not days:
@@ -205,10 +206,10 @@ def compose(items: list[Item], names: bool, kind: str = "digest") -> tuple[str, 
     first = {pid: its[0].name for pid, its in by_person.items()}
     if kind == "immediate":
         if names:
-            subject = f"{PRODUCT_NAME}: {', '.join(first[p] for p in urgent)} need{'s' if len(urgent) == 1 else ''} a look today"
-            lines = [f"{first[p]}: crisis or self-harm sites today" for p in urgent]
+            subject = f"{PRODUCT_NAME}: {', '.join(first[p] for p in urgent)} need{'s' if len(urgent) == 1 else ''} a look"
+            lines = [f"{first[p]}: crisis or self-harm sites (new)" for p in urgent]
         else:
-            subject = f"{PRODUCT_NAME}: {_people(len(urgent))} need{'s' if len(urgent) == 1 else ''} a look today"
+            subject = f"{PRODUCT_NAME}: {_people(len(urgent))} need{'s' if len(urgent) == 1 else ''} a look"
             lines = []
     else:
         n = len(by_person)
@@ -224,7 +225,7 @@ def compose(items: list[Item], names: bool, kind: str = "digest") -> tuple[str, 
         else:
             has = "has" if n == 1 else "have"
             subject = f"{PRODUCT_NAME}: {_people(n)} {has} new observations" + (
-                f" ({len(urgent)} need{'s' if len(urgent) == 1 else ''} a look today)" if urgent else "")
+                f" ({len(urgent)} need{'s' if len(urgent) == 1 else ''} a look)" if urgent else "")
             lines = []
     url = portal_url()
     body = lines + ([""] if lines else [])
@@ -310,11 +311,18 @@ class Notifier:
         self.notes = NoteStore(self.home)
         self.log = log or (lambda s: print(s, file=sys.stderr))
 
-    def timeline(self, p: Profile) -> dict[str, Any]:
-        if p.id not in self._timelines:     # the same for every clinician (only "seen" differs)
+    def timeline(self, p: Profile) -> dict[str, Any] | None:
+        """The person's timeline as clinicians see it, once per run (the same for every clinician; only "seen"
+        differs). None when it cannot be built: a broken day record of one person must not stop everyone's email
+        (as in the person list); that person is skipped this run and tried again in the next."""
+        if p.id not in self._timelines:
             if self._timeline_fn is None:
                 self._timeline_fn = _default_timeline(self.settings)
-            self._timelines[p.id] = self._timeline_fn(p)
+            try:
+                self._timelines[p.id] = self._timeline_fn(p)
+            except Exception as e:      # noqa: BLE001
+                self.log(f"person {p.id}: no timeline ({type(e).__name__}); skipped this run")
+                self._timelines[p.id] = None
         return self._timelines[p.id]
 
     def people(self, user: auth.User, personas: bool = False) -> list[Profile]:
@@ -324,8 +332,9 @@ class Notifier:
     def items_for(self, user: auth.User, notified: dict[str, dict[str, str]], personas: bool = False) -> list[Item]:
         out: list[Item] = []
         for p in self.people(user, personas):
-            out += new_items(p, candidate_flags(self.timeline(p)), self.notes.seen(p.id),
-                             notified.get(p.id, {}), user.username)
+            tl = self.timeline(p)
+            if tl is not None:
+                out += new_items(p, candidate_flags(tl), self.notes.seen(p.id), notified.get(p.id, {}), user.username)
         return out
 
     # state: {"users": {name: {"notified": {pid: {flag: day}}, "last_digest": "YYYY-MM-DD"}}, "sent": [...]}
