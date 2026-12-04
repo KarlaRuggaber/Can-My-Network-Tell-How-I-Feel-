@@ -39,9 +39,9 @@ demo gets a **live view of its own**.
 1. **A live stream of connections:** each new lookup or connection appears as a line within about a second, newest on
    top, e.g.
    ```
-   14:32:05 · Device 3 → instagram.com · social
-   14:32:06 · Device 3 → scontent.cdninstagram.com · social
-   14:32:07 · Device 1 → netflix.com · streaming
+   14:32:05 | Device 3 → instagram.com | social
+   14:32:06 | Device 3 → scontent.cdninstagram.com | social
+   14:32:07 | Device 1 → netflix.com | streaming
    ```
    Each device has its own colour, so you can watch a phone "wake up" when someone opens an app. Apps also talk in the
    background (push, sync), so lines appear even when nobody touches the phone: the network sees activity, not intent.
@@ -69,10 +69,18 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 - **A second WiFi on the U7 Lite:**
   - **"Meanwhile Demo"**, with a simple password printed on the poster;
   - on the same network as the study WiFi, so the HP's DHCP, DNS and capture need no changes;
-  - with a **per-device bandwidth limit** of e.g. 2–5 Mbit/s, so videos don't use up the hotspot.
+  - with a **per-device bandwidth limit** of e.g. 2–5 Mbit/s, so videos don't use up the hotspot;
+  - with **client isolation** turned on for this SSID (UniFi), so visitors cannot reach each other's devices
+    (review of PR 70).
 - **Firewall (sudo):**
   - per-device byte counters for the live volume (an nftables set with a counter per address);
-  - **port 80 open only on the WiFi side**, only during the demo.
+  - **demo clients reach only DHCP, DNS and port 80 on the HP**, plus the internet through it. A demo client is
+    every device that is not one of the known study devices (`devices.real.csv`), so no separate network is needed;
+    SSH, the portal port and everything else on the HP stay closed to them;
+  - port 80 only during the demo.
+  - **Cleaner alternative:** a separate VLAN and subnet for the demo SSID (e.g. `10.42.5.0/24` on `eno1.50`, its own
+    DHCP range and firewall rules, capture and feed also on that interface). About 1–2 h more on the HP and in
+    UniFi; worth it if the study phones should not share a network with visitors at all.
 
 ## 4. The live data path (built, about 1½–2 days)
 
@@ -104,8 +112,8 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - deletes everything from the demo devices: the 60-second capture files, the feed lines, and their traffic in the
     `gw_unassigned` Parquet data;
   - writes a short log of what it deleted.
-- **Possibly sensitive sites** (e.g. crisis lines) never appear on the big screen by name, only on the visitor's own
-  phone.
+- **Sensitive sites** (e.g. crisis lines) are treated like every other site (review of PR 70): by name on the big
+  screen where the visitor switched names on, otherwise by kind.
 
 ## 6. Rehearsal (about ½ day, at home, before the event)
 
@@ -123,7 +131,7 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 
 | Part | Who | Time |
 |---|---|---|
-| Demo WiFi, bandwidth limit, hotspot, firewall counters and port | Karla (UniFi, sudo) | 1–2 h |
+| Demo WiFi, bandwidth limit, client isolation, hotspot, firewall counters and rules | Karla (UniFi, sudo) | 1–2 h (2–4 h with a separate VLAN) |
 | `demo-live`: feed, counters, live push, two pages | built (code) | 1½–2 days |
 | Flying dots (optional) | built (code) | ½ day |
 | Poster, consent text, wipe script | Karla, with the code for the script | ½ day |
