@@ -117,6 +117,15 @@ def write(cfg: dict, path: Path) -> Path:
     return path
 
 
+def default_out(scope: str, rule: str) -> Path:
+    """Pooled: the app's fasl_config_gateway.json (the comparison variant); per-dataset: evaluation/configs/own-<rule>/
+    (the recommended variant). Both independent of the current folder."""
+    from .daily import APP_DIR
+    if scope == "pooled":
+        return APP_DIR / "fasl_config_gateway.json"
+    return Path(__file__).resolve().parent.parent / "configs" / f"own-{rule}"
+
+
 def run(eval_dir: Path, datasets: list[str], out: Path, rule: str, scope: str) -> list[Path]:
     """pooled: `out` is the config file; per-dataset: `out` is a folder with <dataset>.json."""
     base = baseline_days(eval_dir, datasets)

@@ -136,3 +136,37 @@ def test_c9_flag_line_lists_hit_days_per_phase():
     df = _daily("C9_F1_CrisisLineHits", [0, 0, 0], [0, 2, 0, 1])
     line = compare.flag_line(df)
     assert "baseline 0 days" in line and "clinical 2 days (10.11., 12.11.)" in line
+    assert "`C9_F1_CrisisLineHits`" in line
+
+
+def test_c9_flag_follows_the_portal_rule():
+    """Every measurable C9 metric counts, above mean + 2 SD of the baseline; C9_F4 (not measurable) never."""
+    df = _daily("C9_F7_WillInsuranceDownloads", [1, 1, 1, 1], [1, 5, 0])
+    df["C9_F4_SelfHarmForumVisits"] = 9.0
+    line = compare.flag_line(df)
+    assert "clinical 1 days (10.11.)" in line and "C9_F7" in line and "C9_F4" not in line
+
+
+def test_per_persona_folder_with_a_missing_config(tmp_path, monkeypatch):
+    """A persona without <dataset>.json is reported, not a crash; each persona's own calibration in its section."""
+    exp = {"gw_a": {"baseline": "b", "profile": "p", "metrics": {}, "episode": "no"},
+           "gw_b": {"baseline": "b", "profile": "p", "metrics": {}, "episode": "no"}}
+    monkeypatch.setattr(compare, "load_expectations", lambda: exp)
+    cols = {m: np.linspace(1, 28, 28) for ms in calibrate.SPEC.values() for m in ms}
+    for ds in exp:
+        df = pd.DataFrame(cols)
+        df["Date"] = pd.date_range("2026-10-26", periods=28)
+        df["phase"] = ["baseline"] * 14 + ["profile"] * 14
+        df.to_csv(tmp_path / f"{ds}.daily.csv", index=False)
+    cfg_dir = tmp_path / "cfg"
+    calibrate.run(tmp_path, ["gw_b"], cfg_dir, "median-p90", "per-dataset")
+    text = compare.report(tmp_path, cfg_dir, tmp_path / "r.md").read_text()
+    assert "own baseline per persona" in text
+    a, b = text.split("## gw_b")
+    assert "No config for this persona (`gw_a.json`)" in a and "own baseline: gw_b" in b
+
+
+def test_calibrate_default_out_does_not_depend_on_the_folder():
+    from evaluation.daily import APP_DIR
+    assert calibrate.default_out("pooled", "median-p90") == APP_DIR / "fasl_config_gateway.json"
+    assert calibrate.default_out("per-dataset", "p90-sd").parts[-2:] == ("configs", "own-p90-sd")

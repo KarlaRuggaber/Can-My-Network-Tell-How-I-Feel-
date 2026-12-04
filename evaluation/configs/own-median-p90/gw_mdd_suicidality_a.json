@@ -1,0 +1,233 @@
+{
+  "M": 14,
+  "N": 6,
+  "theta": 0.6,
+  "tau": 1.0,
+  "core_symptoms": [
+    "C1",
+    "C2"
+  ],
+  "C1": {
+    "F1_DistinctSocial": {
+      "w": 0.25,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": -1000000000.0,
+        "mid": 105.8,
+        "hi": 161.0,
+        "invert": false
+      }
+    },
+    "F4_DownUpRatio": {
+      "w": 0.2,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 44.2164,
+        "mid": 47.7715,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "F6_Fano": {
+      "w": 0.1,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 58746.0,
+        "mid": 67229.3,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "F7_HourlyCV": {
+      "w": 0.1,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": -1000000000.0,
+        "mid": 1.16537,
+        "hi": 1.56588,
+        "invert": false
+      }
+    },
+    "F8_NightDayRatioPkts": {
+      "w": 0.35,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.231672,
+        "mid": 0.751216,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    }
+  },
+  "C2": {
+    "C2_F1_UniqueSLD": {
+      "w": 0.4,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": -1000000000.0,
+        "mid": 105.8,
+        "hi": 161.5,
+        "invert": false
+      }
+    },
+    "C2_F3_ChatSessionCount": {
+      "w": 0.05,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": -1000000000.0,
+        "mid": 12.0,
+        "hi": 16.5,
+        "invert": false
+      }
+    },
+    "C2_F4_MeanUpstreamRateBps": {
+      "w": 0.25,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": -1000000000.0,
+        "mid": 8386.71,
+        "hi": 9933.04,
+        "invert": false
+      }
+    },
+    "C2_F6_ProductivityHits": {
+      "w": 0.3,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": -1000000000.0,
+        "mid": 0.0,
+        "hi": 4013.5,
+        "invert": false
+      }
+    }
+  },
+  "C4": {
+    "C4_F1_OnsetDelayFrom2200Min": {
+      "w": 0.35,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 157.891,
+        "mid": 172.805,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "C4_F5_NocturnalMicroSessionCount0106": {
+      "w": 0.3,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.0,
+        "mid": 0.7,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "C4_F4_SleepDurationZAbs30d": {
+      "w": 0.2,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.613337,
+        "mid": 1.09788,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "C4_F7_DaytimeIdleRatio0818": {
+      "w": 0.05,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.716667,
+        "mid": 0.898333,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "C4_F8_NightDayTrafficRatioBytes": {
+      "w": 0.15,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.277245,
+        "mid": 0.89779,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    }
+  },
+  "C6": {
+    "C6_F8_FirstActivityMin": {
+      "w": 1.0,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 556.008,
+        "mid": 610.93,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    }
+  },
+  "C8": {
+    "C8_F2_DNSBurstRatePerHour": {
+      "w": 0.4,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 13.1141,
+        "mid": 18.5071,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "C8_F4_RepeatedQueryRatio60m": {
+      "w": 0.4,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.940793,
+        "mid": 0.95171,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    },
+    "C8_F8_MedianIKSsec": {
+      "w": 0.2,
+      "bom": "",
+      "mf": {
+        "type": "tri",
+        "lo": 0.000246,
+        "mid": 0.0002952,
+        "hi": 1000000000.0,
+        "invert": false
+      }
+    }
+  },
+  "C3": {},
+  "C5": {},
+  "C7": {},
+  "C9": {},
+  "_calibration": {
+    "doc": "profiles/thesis-alignment.md \u00a74; evaluation/evaluation/calibrate.py",
+    "rule": "median-p90",
+    "source": "own baseline: gw_mdd_suicidality_a",
+    "baseline_days": 14,
+    "left_out": [
+      "C6_F9_ActivationDelayVsBase28d",
+      "C4_F2_WakeAfter0400Min (artifact, thesis-alignment B3)"
+    ],
+    "note": "bands from baseline days only; C9 is reported as a flag outside the gate"
+  }
+}

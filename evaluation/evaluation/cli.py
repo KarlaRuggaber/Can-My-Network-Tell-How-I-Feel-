@@ -33,8 +33,8 @@ def cmd_compare(args) -> int:
 
 def cmd_calibrate(args) -> int:
     from . import calibrate
-    for path in calibrate.run(Path(args.eval).expanduser(), args.dataset or DATASETS, Path(args.out).expanduser(),
-                              args.rule, args.scope):
+    out = Path(args.out).expanduser() if args.out else calibrate.default_out(args.scope, args.rule)
+    for path in calibrate.run(Path(args.eval).expanduser(), args.dataset or DATASETS, out, args.rule, args.scope):
         print(path)
     return 0
 
@@ -68,8 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "p90-sd: 0 at the 90th percentile, 1 one SD further")
     k.add_argument("--scope", choices=["pooled", "per-dataset"], default="pooled",
                    help="pooled: one config from all baselines; per-dataset: one per persona from its own baseline")
-    k.add_argument("--out", default="../app_pcap_to_dsm5/app/fasl_config_gateway.json",
-                   help="config file (pooled) or folder (per-dataset)")
+    k.add_argument("--out", help="config file (pooled; default: the app's fasl_config_gateway.json) or folder "
+                                 "(per-dataset; default: evaluation/configs/own-<rule>/)")
     k.set_defaults(func=cmd_calibrate)
     return p
 
