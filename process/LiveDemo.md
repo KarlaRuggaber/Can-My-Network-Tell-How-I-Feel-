@@ -199,7 +199,11 @@ sudo demo-wipe --yes    # deletes it and writes a log
   - that **the names of the sites your phone contacts appear on the big screen**, under "Device n", not your name;
     you can switch that off at `http://10.42.0.1`, and "Delete my data" removes them;
   - that joining the demo WiFi means agreeing to this;
-  - that nothing is kept after the event and it is not used for the research;
+  - that nothing is kept after the event and it is not used for the research, **except** the names the phone looks
+    up (DNS): they also stay in the HP's system log, which cannot delete single entries, until the log overwrites
+    them, after about six weeks; nobody reads them and they are not used. Proposed wording: "The names your phone
+    looks up also stay in our router's system log until it overwrites them (about six weeks). We don't read them and
+    don't use them.";
   - who to ask.
 - **Ask the supervisor** whether the university wants a consent page before the internet works (a small captive
   portal, about 1 day more).
@@ -218,9 +222,10 @@ sudo demo-wipe --yes    # deletes it and writes a log
   - without `--yes` it only shows what it would delete; with `--yes` it writes a log with counts only (no names or
     addresses) to `/var/lib/cmn-demo-live/wipe-<time>.log`.
 - **Not reachable by the wipe:** dnsmasq logs every DNS query to the system journal (`log-queries`, read by
-  tapfeed), and the journal cannot delete single entries. The HP's journal has no time limit today (743 MB since
-  27.11.). Options: a retention limit for the whole journal (e.g. `MaxRetentionSec=14day`, also removes everything
-  else older), or accept it and say so on the poster. Decision open (§8).
+  tapfeed), and the journal cannot delete single entries. **Decided 04.12. (Karla): leave the journal as it is and
+  say so on the poster** (above), rather than a time limit for the whole journal. The journal has no limit of its
+  own, so journald's default applies (at most 4 GB on the HP's disk). It grows by about 100 MB a day (743 MB from
+  27.11. to 04.12.), so entries are overwritten after about six weeks; more traffic shortens that.
 - **Sensitive sites** (e.g. crisis lines) are treated like every other site (review of PR 70): by name on the big
   screen unless the visitor switched names off, then by kind.
 
@@ -264,4 +269,5 @@ the visitor page shows only the own phone, the access point is no device. Still 
 3. **Consent:** is the poster with joining-means-consent enough, or is a consent page needed?
 4. **Flying dots:** yes or no?
 5. **Date of the presentation:** so the rehearsal lands before it.
-6. **DNS queries in the system journal:** a retention limit for the whole journal, or a line on the poster (§5)?
+6. ~~**DNS queries in the system journal:** a retention limit for the whole journal, or a line on the poster?~~
+   Decided 04.12.: a line on the poster (§5).
