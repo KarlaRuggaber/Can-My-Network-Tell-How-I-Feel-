@@ -315,6 +315,11 @@ export interface AssistantSettingsBody {
   provider?: AssistantProviderId; base_url?: string | null; fallback?: boolean | null;
 }
 export interface AssistantCheck { ok: boolean; message: string; models: string[] }
+/** Email notifications for clinicians and researchers (backend notify.py). */
+export interface NotifySettings { enabled: boolean; email: string; digest_hour: number; immediate: boolean; names: boolean }
+export interface NotifyStatus extends NotifySettings {
+  configured: boolean; digest_hours: number[]; day_hours: [number, number]; last_sent: string | null;
+}
 /** One thing an answer was based on (the backend's sources.py validates and fills it from the data). */
 export interface SourceItem {
   kind: "day" | "metric" | "criterion" | "flag";
@@ -414,6 +419,9 @@ export const api = {
   assistant: () => get<AssistantStatus>("/api/assistant"),
   saveAssistant: (b: AssistantSettingsBody) => call<AssistantStatus>("PUT", "/api/assistant", b),
   checkAssistant: (b: { base_url: string; model: string }) => call<AssistantCheck>("POST", "/api/assistant/check", b),
+  notify: () => get<NotifyStatus>("/api/notify"),
+  saveNotify: (b: NotifySettings) => call<NotifyStatus>("PUT", "/api/notify", b),
+  testNotify: () => call<{ ok: boolean; message: string }>("POST", "/api/notify/test"),
   /** Local model only: read this page's data in the background, so the first question is fast. */
   warmAssistant: (id: string) => call<{ warm: string }>("POST", `/api/profiles/${enc(id)}/assistant/warm`),
   ask,

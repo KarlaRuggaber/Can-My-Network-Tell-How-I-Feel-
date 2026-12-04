@@ -15,6 +15,8 @@ import math
 import os
 import statistics
 import sys
+import time
+from dataclasses import asdict
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -26,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, fasl, llm, norms, observability, observed, orgs, routine_suggest, setup_assist, site_lists, sites, speech as speech_mod
+from . import assistant, auth, care as care_mod, fasl, llm, norms, notify, observability, observed, orgs, routine_suggest, setup_assist, site_lists, sites, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -554,6 +556,14 @@ class AssistantSettingsBody(BaseModel):
     fallback: bool | None = None    # local: Claude answers when the local model is unreachable; None: keep
 
 
+class NotifyBody(BaseModel):
+    enabled: bool
+    email: str = ""
+    digest_hour: int = notify.DEFAULT_DIGEST_HOUR
+    immediate: bool = True
+    names: bool = False
+
+
 class AssistantCheckBody(BaseModel):
     base_url: str
     model: str
@@ -582,7 +592,7 @@ class ProfileBody(BaseModel):
 
 
 def create_app(settings: Settings | None = None, llm_client: Any = None,
-               speech_transport: Any = None) -> FastAPI:
+               speech_transport: Any = None, mail_sender: Any = None) -> FastAPI:
     settings = settings or load_settings()
     assistant_cfg = assistant.AssistantConfig(settings.home_dir)
     app = FastAPI(title=f"{PRODUCT_NAME} – results API")
@@ -612,6 +622,11 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
     def multi_user(user: auth.User = Depends(current_user)) -> auth.User:
         if user.role != "multi":
             raise HTTPException(403, "only for multi-profile users")
+        return user
+
+    def professional_user(user: auth.User = Depends(multi_user)) -> auth.User:
+        if not user.professional:
+            raise HTTPException(403, "only for clinicians and researchers")
         return user
 
     def visible(user: auth.User) -> list[Profile]:
@@ -908,6 +923,51 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         else:   # the stored key only goes to the endpoint it was set up for, never to a URL typed here
             key = assistant_cfg.local_key_for(url)
         return llm.check_local(url, body.model.strip(), key, client=llm_client)
+
+    # ---- email notifications (professionals only; notify.py) ----
+
+    notify_prefs = notify.PrefStore(settings.home_dir)
+    last_test: dict[str, float] = {}
+
+    def notify_public(user: auth.User) -> dict[str, Any]:
+        sender = mail_sender if mail_sender is not None else notify.SmtpSender()
+        day_from, day_to = notify.day_hours()
+        return {**asdict(notify_prefs.get(user.username)), "configured": bool(getattr(sender, "configured", True)),
+                "digest_hours": notify.DIGEST_HOURS, "day_hours": [day_from, day_to],
+                "last_sent": notify.last_sent(settings.home_dir, user.username)}
+
+    @app.get("/api/notify")
+    def notify_status(user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        return notify_public(user)
+
+    @app.put("/api/notify")
+    def notify_settings(body: NotifyBody, user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        try:
+            notify_prefs.save(user.username, notify.Prefs(**body.model_dump()))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return notify_public(user)
+
+    @app.post("/api/notify/test")
+    def notify_test(user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        """A fixed test message to the saved address (at most one a minute per login)."""
+        prefs = notify_prefs.get(user.username)
+        if not prefs.email:
+            raise HTTPException(409, "Save an email address first.")
+        now = time.monotonic()
+        if now - last_test.get(user.username, -1e9) < 60:
+            raise HTTPException(429, "One test message a minute; please wait a moment.")
+        sender = mail_sender if mail_sender is not None else notify.SmtpSender()
+        subject, text = notify.test_message()
+        try:
+            sender.send(prefs.email, subject, text)
+        except notify.NotConfigured as e:
+            raise HTTPException(503, str(e)[:1].upper() + str(e)[1:] + ".")
+        except Exception as e:      # noqa: BLE001  SMTP, network: say what happened, never the password
+            raise HTTPException(502, f"Sending failed: {type(e).__name__}. Check the address, or ask the team to check "
+                                     "the mail settings on the server.")
+        last_test[user.username] = now
+        return {"ok": True, "message": f"Test message sent to {prefs.email}."}
 
     def _assistant_context(pid: str, user: auth.User,
                            focus: str | None = None) -> tuple[dict[str, Any], bool, dict[str, str]]:
