@@ -158,7 +158,7 @@ Installed on 04.12., **stopped and never started at boot**:
 | `/usr/local/bin/demo-firewall` | `frontend/deploy/demo-firewall` | Port 80 and the demo clients' limits (§3), on and off with the service |
 | `/usr/local/bin/demo-wipe` | `frontend/deploy/demo-wipe` | Deletes the visitors' data after the event (§5) |
 | `/etc/systemd/system/cmn-demo-live.service` | `frontend/deploy/cmn-demo-live.service` | Started and stopped by hand |
-| `/etc/default/cmn-demo-live` | `frontend/deploy/demo-live.env.example` | Settings; now with the two VPN phones in `DEMO_INCLUDE` |
+| `/etc/default/cmn-demo-live` | `frontend/deploy/demo-live.env.example` | Settings; venue values since 04.12. (`DEMO_INCLUDE=""`, `DEMO_PAGE_IFACES="eno1"`); the VPN test's values are kept in `cmn-demo-live.bak-vpn-test` |
 | `/opt/cmn-demo-live/demo_live.py` | `frontend/backend/cmn_frontend/demo_live.py` | Mounted through `DEMO_MODULE` until PR 72 is merged and the portal is deployed (the image has no `demo_live.py` before that); then set `DEMO_MODULE=""` |
 | `/etc/systemd/system/tapfeed@wg0.service.d/override.conf` | copy of `tapfeed@br-sim`'s | Only for a VPN test |
 
