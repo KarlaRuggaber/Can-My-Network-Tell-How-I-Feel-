@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import type { BetterDay, Day, RiskFlag, SeenMarks, Timeline } from "../api";
+import { api, type BetterDay, type Day, type FlagSite, type RiskFlag, type SeenMarks, type Timeline } from "../api";
 import { axisName, baselineMarkArea, mergeMarkAreas, typicalBand, usualBand } from "../lib/chart";
 import { fmtDay, fmtNum } from "../lib/format";
 import { visitText } from "../lib/metrics";
@@ -22,6 +22,8 @@ type Props = {
   seen?: SeenMarks;                                         // clinicians and parents
   onSeen?: (flagId: string, lastDay: string | null) => void;
   onAsk?: (question: string, focus: string) => void;
+  /** After a clinician marked a site as not relevant: reload the timeline (the flag may change or go). */
+  onSitesChanged?: () => void;
 };
 
 /** A flag's or better day's chart to open and scroll to; `at` changes with every click, so the same one works again. */
@@ -82,7 +84,7 @@ export function Overview(props: Props) {
 }
 
 /** Clinicians and parents: flag tiles with icons, grouped by comparison, ordered by the care-plan purpose. */
-function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus }: Props & { onFocus?: OnFocus }) {
+function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus, onSitesChanged }: Props & { onFocus?: OnFocus }) {
   const obs = tl.observed!;
   const name = tl.persona.name;
   const labels = tl.profile.phase_labels;
@@ -108,6 +110,7 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus }: P
               title={`Compared with the typical range: other people's usual weeks (16th to 84th percentile), not ${name}'s own.`}>vs. typical range</span>}
           </div>
           <div className="flag-text">{typicalWording(flagSentence(f, name))}</div>
+          {f.sites && f.sites.length > 0 && <FlagSites sites={f.sites} onChanged={onSitesChanged} />}
           <div className="flag-days">
             {f.days.map((d) => (
               <button key={d} className={`chip ${d === selectedDay ? "chip-on" : ""}`}
@@ -172,6 +175,43 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus }: P
       </div>
       {order.map((k) => groups[k])}
     </section>
+  );
+}
+
+/** Crisis or self-harm flag, professionals: the most visited sites behind it, each with "Not relevant" (expert call
+ *  03.12.: the lists and the classifier count too much as a help site, e.g. a sleep-help page). Marking one stops it
+ *  counting as a crisis or help site for everyone; Settings lists the marked sites with "Undo". */
+function FlagSites({ sites, onChanged }: { sites: FlagSite[]; onChanged?: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mark = async (s: FlagSite) => {
+    if (!window.confirm(`Mark ${s.mark} as not relevant?\n\nThis covers ${s.mark} and every site under it. They will no longer ` +
+      "count as a crisis or help site, for every person. You can undo this under Settings → Sites marked as not relevant.")) return;
+    setBusy(s.host); setError(null);
+    try {
+      await api.markNotRelevant(s.mark);
+      onChanged?.();
+    } catch (e) {
+      setError(String((e as Error).message));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="flag-sites small">
+      <span className="muted">Most visited: </span>
+      {sites.map((s, i) => (
+        <span key={s.host} className="flag-site">{i > 0 && ", "}
+          <b>{s.host}</b> ({s.visits === 1 ? "1 visit" : `${s.visits} visits`}){" "}
+          {s.markable
+            ? <button className="link small" disabled={busy !== null} onClick={() => mark(s)}
+                title={`Not a crisis or help site: stop counting ${s.mark} and the sites under it, for everyone`}>
+                {busy === s.host ? "marking…" : "not relevant"}</button>
+            : <span className="muted" title="Sites on the fixed crisis list always count">(crisis list)</span>}
+        </span>
+      ))}
+      {error && <span className="error small"> {error}</span>}
+    </div>
   );
 }
 

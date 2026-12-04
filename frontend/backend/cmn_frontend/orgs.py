@@ -137,6 +137,11 @@ def normalise_host(host: Any) -> str | None:
     return h or None
 
 
+def is_public_suffix(host: str) -> bool:
+    """A name under which only others register sites: a single label ("ch") or a known two-part suffix ("co.uk")."""
+    return "." not in host or host in _TWO_PART_SUFFIXES
+
+
 def organisation(host: str) -> str:
     """Registered domain of a hostname: 'static03.galaxus.com' -> 'galaxus.com' (two-part suffixes
     such as co.uk are kept whole)."""
