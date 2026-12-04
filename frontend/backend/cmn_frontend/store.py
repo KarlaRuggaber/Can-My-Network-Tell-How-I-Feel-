@@ -66,13 +66,17 @@ class DayStore:
         return sorted(p.name for p in self.cache_dir.iterdir()
                       if p.is_dir() and not p.name.startswith("@") and any(p.glob("*.json")))
 
-    def days(self, dataset: str) -> Iterator[tuple[date, dict[str, Any]]]:
+    def days(self, dataset: str, since: date | None = None) -> Iterator[tuple[date, dict[str, Any]]]:
+        """The day records, oldest first; with `since` only from that day on, decided by the file name before a
+        file is read."""
         d = self.cache_dir / dataset
         if not d.is_dir():
             return
         for p in sorted(d.glob("*.json")):
             try:
                 day = date.fromisoformat(p.stem)
+                if since is not None and day < since:
+                    continue
                 yield day, json.loads(p.read_text(encoding="utf-8"))
             except (ValueError, OSError):
                 continue

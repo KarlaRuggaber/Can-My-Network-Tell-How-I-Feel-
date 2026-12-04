@@ -461,6 +461,9 @@ def shown_site_visits(records: Any, settings: Settings, cats: sites.Categories |
     return out
 
 
+HELP_REVIEW_DAYS = 30    # Settings, review of the classifier's help hits: the last 30 days
+HELP_REVIEW_MAX = 100
+
 # The site groups behind the crisis or self-harm flag: those of the C9 metrics (crisis lines, therapy booking).
 C9_SITE_GROUPS = frozenset(g for k, g in metric_names.SITE_GROUP_OF.items() if k.startswith("C9_"))
 
@@ -992,6 +995,18 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         except ValueError as e:
             raise HTTPException(422, str(e))
         return not_relevant_list()
+
+    @app.get("/api/sites/help-review")
+    def help_review(user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        """Settings: the sites the model or a public list counted as help in the last HELP_REVIEW_DAYS days, over all
+        people, without naming anyone (Thierry, PR 65: fine privacy-wise, professionals only)."""
+        since = date.today() - timedelta(days=HELP_REVIEW_DAYS)
+        store = DayStore(settings.cache_dir)
+        day_sites = [(d.isoformat(), (rec.get("activity") or {}).get("sites"))
+                     for p in profiles.all() for d, rec in store.days(p.cache_name, since)]   # older files unread
+        hits = sites.model_help_hits(day_sites, sites.help_groups(_thesis_lists(settings), professional=True),
+                                     site_categories(settings), sites.not_relevant(settings.home_dir))
+        return {"window_days": HELP_REVIEW_DAYS, "sites": hits[:HELP_REVIEW_MAX]}
 
     @app.delete("/api/sites/not-relevant/{host}")
     def unmark_not_relevant(host: str, user: auth.User = Depends(professional_user)) -> dict[str, Any]:

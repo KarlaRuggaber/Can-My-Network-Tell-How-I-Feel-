@@ -8,16 +8,17 @@ function when(iso: string): string {
 
 /** Settings, clinicians and researchers: the sites marked as "not relevant" on a crisis flag (they count as no
  *  crisis or help site, for everyone), each with "Undo". Shown only when the backend answers (professionals). */
-export function NotRelevantSites() {
+export function NotRelevantSites({ version = 0, onChanged }: { version?: number; onChanged?: () => void } = {}) {
   const [sites, setSites] = useState<NotRelevantSite[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.notRelevantSites().then((r) => setSites(r.sites)).catch(() => setSites(null)); }, []);
+  useEffect(() => { api.notRelevantSites().then((r) => setSites(r.sites)).catch(() => setSites(null)); }, [version]);
   if (!sites) return null;
 
   const undo = async (host: string) => {
     try {
       setSites((await api.unmarkNotRelevant(host)).sites);
       setError(null);
+      onChanged?.();
     } catch (e) {
       setError(String((e as Error).message));
     }
