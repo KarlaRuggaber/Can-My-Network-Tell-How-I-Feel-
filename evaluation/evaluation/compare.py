@@ -18,7 +18,7 @@ import yaml
 
 from . import scoring
 
-# the portal's flag rule for C9 (frontend/backend/cmn_frontend/observed.py), so report and portal agree
+# the portal's flag rule for C9 (frontend/backend/cmn_frontend/observed.py), so both use the same threshold
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "backend"
 if str(FRONTEND) not in sys.path:
     sys.path.insert(0, str(FRONTEND))
@@ -116,7 +116,8 @@ def fmt(x: float | None) -> str:
 
 
 def c9_baseline(daily: pd.DataFrame) -> dict[str, dict[str, float]]:
-    """Mean and SD of every C9 metric over the baseline days, as the portal's `_baseline_stats` (n >= 2)."""
+    """Mean and SD of every C9 metric over the baseline days (n >= 2). Close to the portal's `_baseline_stats`, which
+    in addition only uses complete baseline days."""
     base = daily[daily["phase"] == "baseline"]
     out = {}
     for k in (c for c in daily.columns if c.startswith("C9_")):
@@ -128,10 +129,13 @@ def c9_baseline(daily: pd.DataFrame) -> dict[str, dict[str, float]]:
 
 
 def flag_line(daily: pd.DataFrame) -> str:
-    """C9 as a flag outside the gate (thesis-alignment B8), with the portal's own rule
+    """C9 as a flag outside the gate (thesis-alignment B8), with the portal's threshold
     (`observed.sensitive_metrics`): a day is flagged when any measurable C9 metric is above the person's baseline
-    (mean + 2 SD, or above zero when it was always 0 before). Baseline days are checked against the same baseline,
-    so their count is in-sample."""
+    (mean + 2 SD, or above zero when it was always 0 before). This is stricter than §4's "any crisis-line hit".
+
+    Not the portal's flag in every detail: the portal takes the baseline from complete days only and drops a
+    sensitive hit without a matching site visit (`site_visits_from_sites`), so a borderline day can differ.
+    Baseline days are checked against the same baseline, so their count is in-sample."""
     cols = [c for c in daily.columns if c.startswith("C9_")]
     if not cols:
         return "C9 flag: no C9 columns."
@@ -146,7 +150,7 @@ def flag_line(daily: pd.DataFrame) -> str:
                 metrics.update(hit)
         parts.append(f"{label} {len(days)} days" + (f" ({', '.join(days)})" if days else ""))
     which = f" Metrics: {', '.join(f'`{m}`' for m in sorted(metrics))}." if metrics else ""
-    return (f"C9 flag (crisis or self-harm, the portal's rule: a C9 metric above the person's baseline, "
+    return (f"C9 flag (crisis or self-harm, the portal's threshold: a C9 metric above the person's baseline, "
             f"outside the gate): {'; '.join(parts)}.{which}")
 
 

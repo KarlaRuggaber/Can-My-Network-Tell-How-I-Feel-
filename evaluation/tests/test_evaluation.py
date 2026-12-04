@@ -170,3 +170,20 @@ def test_calibrate_default_out_does_not_depend_on_the_folder():
     from evaluation.daily import APP_DIR
     assert calibrate.default_out("pooled", "median-p90") == APP_DIR / "fasl_config_gateway.json"
     assert calibrate.default_out("per-dataset", "p90-sd").parts[-2:] == ("configs", "own-p90-sd")
+
+
+def test_band_is_dropped_when_it_cannot_be_reached():
+    zeros = pd.Series([0.0] * 12 + [5000.0, 9000.0])                   # median = p10 = 0, one outlier
+    assert calibrate.band(zeros, -1, "median-p90", "C2_F6_ProductivityHits") is None
+    share = pd.Series([0.6, 0.8, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])  # p90 already at 1.0
+    assert calibrate.band(share, +1, "p90-sd", "C4_F7_DaytimeIdleRatio0818") is None
+    nights = pd.Series([0.0] * 12 + [1.0, 2.0])                       # 0 on most days, but it can rise
+    assert calibrate.band(nights, +1, "median-p90", "C4_F5_NocturnalMicroSessionCount0106")["lo"] == 0.0
+    low = pd.Series([1.0, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    assert calibrate.band(low, -1, "p90-sd", "C2_F3_ChatSessionCount")["mid"] == 0.0   # clamped at the floor
+
+
+def test_band_ignores_inf():
+    x = pd.Series([1.0, 2, 3, 4, 5, 6, 7, 8, 9, np.inf])
+    mf = calibrate.band(x, +1, "median-p90", "F4_DownUpRatio")
+    assert mf is not None and mf["lo"] == 5.0

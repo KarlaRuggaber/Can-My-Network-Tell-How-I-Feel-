@@ -66,7 +66,7 @@
   },
   "C2": {
     "C2_F1_UniqueSLD": {
-      "w": 0.4,
+      "w": 0.571429,
       "bom": "",
       "mf": {
         "type": "tri",
@@ -77,7 +77,7 @@
       }
     },
     "C2_F3_ChatSessionCount": {
-      "w": 0.05,
+      "w": 0.0714286,
       "bom": "",
       "mf": {
         "type": "tri",
@@ -88,24 +88,13 @@
       }
     },
     "C2_F4_MeanUpstreamRateBps": {
-      "w": 0.25,
+      "w": 0.357143,
       "bom": "",
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
         "mid": 6842.04,
         "hi": 8572.76,
-        "invert": false
-      }
-    },
-    "C2_F6_ProductivityHits": {
-      "w": 0.3,
-      "bom": "",
-      "mf": {
-        "type": "tri",
-        "lo": -1000000000.0,
-        "mid": -25639.5,
-        "hi": 0.0,
         "invert": false
       }
     }
@@ -214,6 +203,7 @@
     "source": "own baseline: gw_insomnia_a",
     "baseline_days": 14,
     "left_out": [
+      "C2_F6_ProductivityHits",
       "C4_F5_NocturnalMicroSessionCount0106",
       "C6_F9_ActivationDelayVsBase28d",
       "C4_F2_WakeAfter0400Min (artifact, thesis-alignment B3)"
