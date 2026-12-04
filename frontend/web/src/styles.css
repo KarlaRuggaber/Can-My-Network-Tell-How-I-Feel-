@@ -559,3 +559,15 @@ button.pill-btn:hover { box-shadow: 0 0 0 1px var(--ink); }
 /* About the data: where the typical range comes from */
 .sources-terms { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 6px; }
 .sources-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 13px; }
+
+/* Better days (expert call 03.12.) */
+.better-days { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.better-days li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.better-items { font-size: 13px; }
+/* "?" after the range legend: what usual and typical mean */
+.range-help { display: inline-block; position: relative; }
+.range-help > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border); font-size: 11px; color: var(--text2); background: #fff; }
+.range-help > summary::-webkit-details-marker { display: none; }
+.range-help[open] > summary { background: var(--ink); color: #fff; border-color: var(--ink); }
+.range-help-text { display: block; margin-top: 6px; max-width: 520px; font-size: 12.5px; color: var(--text2); line-height: 1.45; }

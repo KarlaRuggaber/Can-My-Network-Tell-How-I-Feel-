@@ -344,3 +344,29 @@ def test_person_view_drops_the_clinical_setup():
     ob.for_person(obs, [])
     assert obs["normals"] == {} and obs["focus"] == {} and obs["reference"] is None
     assert obs["flags"] == [{"id": "later_nights", "sensitive": False, "basis": "own"}]
+
+
+def test_better_days_are_single_days_clearly_better_than_usual():
+    from cmn_frontend.observed import better_days
+
+    def d(date, dev, phase="current", complete=True, day_type="workday"):
+        return {"date": date, "phase": phase, "complete": complete,
+                "observed": {"has_data": True, "day_type": day_type, "deviation": dev}}
+
+    days = [
+        d("2026-11-20", {"chat_sessions": 3.0}, phase="baseline"),                    # baseline days never count
+        d("2026-11-28", {"chat_sessions": 2.0, "quiet_hours": 1.6, "online_hours": -3.0}),
+        d("2026-11-29", {"chat_sessions": -2.0, "quiet_start": -1.6}),                # fewer chats: not better
+        d("2026-11-30", {"sites": 1.0}),                                              # below the threshold
+        d("2026-12-01", {"night_minutes": -2.0}, day_type="away_period"),            # away: not counted
+        d("2026-12-02", {"night_minutes": -2.0}, complete=False),                    # still running
+    ]
+    out = better_days(days)
+    assert out == [
+        {"date": "2026-11-28", "items": [{"track": "quiet_hours", "text": "longer quiet window at night"},
+                                         {"track": "chat_sessions", "text": "more chat sessions"}]},
+        {"date": "2026-11-29", "items": [{"track": "quiet_start", "text": "earlier night"}]},
+    ]
+    # time in use is neither better nor worse; a risk switched off in the care plan has no better day either
+    assert better_days(days, {"fewer_chats": {"enabled": False}})[0]["items"] == [
+        {"track": "quiet_hours", "text": "longer quiet window at night"}]

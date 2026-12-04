@@ -116,6 +116,7 @@ export interface ObservedTrack {
   risk: number[];          // direction(s) that count as a risk: 1 higher than usual, -1 lower
   icon?: string;           // Icon name
 }
+export interface BetterDay { date: string; items: { track: string; text: string }[] }
 export interface RiskFlag {
   id: string; title: string; track: string; direction: number; days: string[]; count: number;
   window: number; unit: string; phrase: string; text: string; sensitive: boolean; names?: string[];
@@ -176,6 +177,8 @@ export interface Observed {
     points?: Record<string, NormPoint[]>; context?: TypicalReference["context"];
   } | null;
   flags: RiskFlag[];
+  /** Single recent days on which a measure was clearly better than the usual range (observed.better_days). */
+  better_days?: BetterDay[];
   params: { active_packets: number; active_rule?: InUseRule; active_orgs?: number | null;
     /** Organisation rule: packets without a hostname per 5 minutes that also count (calls, games); null: off. */
     active_hostless?: number | null;
