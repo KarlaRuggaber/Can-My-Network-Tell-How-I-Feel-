@@ -854,6 +854,12 @@ def test_a_site_marked_not_relevant_counts_in_no_group_for_anyone(tmp_path):
         store.add("not a host", "doc", crisis)
     with pytest.raises(ValueError, match="fixed crisis list"):
         store.add("www.143.ch", "doc", crisis)
+    for suffix in ("co.uk", "org.uk", "com.au"):                      # would cover every site under it
+        with pytest.raises(ValueError, match="public suffix"):
+            store.add(suffix, "doc", crisis)
+    (tmp_path / sites.NotRelevantStore.FILE).write_text(json.dumps({"hosts": {"org.uk": {"by": "x", "at": ""}}}))
+    assert sites.not_relevant(tmp_path) == frozenset()                # one in the file anyway is no mark
+    assert sites.group_visits({"www.mind.org.uk": v}, sites.help_groups(COMMON), None, sites.not_relevant(tmp_path))
     # a mark on a crisis-list site that got into the file anyway (by hand, an old version) changes nothing
     old = frozenset({"143.ch"})
     assert sites.group_visits({"www.143.ch": v}, sites.help_groups(COMMON), None, old)["crisis"]["visits"] == 2
@@ -909,3 +915,5 @@ def test_the_crisis_flag_names_its_most_visited_sites_for_clinicians_only(tmp_pa
     assert [x["host"] for x in api_mod.crisis_flag_sites(day, records, s, api_mod.site_categories(s))] == ["www.147.ch"]
     assert doc.delete("/api/sites/not-relevant/www.psychologytoday.com").json() == {"sites": []}   # cleaned on undo too
     assert doc.post("/api/sites/not-relevant", json={"host": "no host"}).status_code == 422
+    r = doc.post("/api/sites/not-relevant", json={"host": "co.uk"})
+    assert r.status_code == 422 and "public suffix" in r.json()["detail"]

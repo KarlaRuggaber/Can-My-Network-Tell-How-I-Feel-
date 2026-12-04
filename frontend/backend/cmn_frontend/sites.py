@@ -317,6 +317,8 @@ class NotRelevantStore:
             raise ValueError(f"not a hostname: {host!r}")
         if crisis_listed(clean, crisis):
             raise ValueError(f"{clean} is on the fixed crisis list and cannot be marked as not relevant")
+        if orgs.is_public_suffix(clean):              # a mark covers every host under it (review of PR 65)
+            raise ValueError(f"{clean} is a public suffix, not a site: it cannot be marked as not relevant")
         with _NOT_RELEVANT_LOCK:          # load, change, save as one step: two marks at once both stay
             hosts = self.load()
             hosts[clean] = {"by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -346,7 +348,8 @@ def not_relevant(home: Path | None) -> frozenset[str]:
         return frozenset()
     hit = _MARKED.get(str(path))
     if hit is None or hit[0] != mtime:
-        hit = (mtime, frozenset(NotRelevantStore(home).load()))
+        # a public suffix that got into the file anyway would cover every site under it: never a mark
+        hit = (mtime, frozenset(h for h in NotRelevantStore(home).load() if not orgs.is_public_suffix(h)))
         _MARKED[str(path)] = hit
     return hit[1]
 
