@@ -1,8 +1,8 @@
 # Live demo after the presentation: visitors see their own traffic as it happens
 
-Status: **the live view (`demo-live`, §4) is built**, tested with recorded feed lines and live on the HP on 04.12.
-with two phones over the VPN; the demo WiFi, the poster,
-the wipe script and the rehearsal are still open.
+Status 04.12.: **the live view (`demo-live`, §4) is built, installed on the HP (stopped) and tested live** with
+Karla's and Thierry's phones over the VPN (§4.3). Still open: the demo WiFi and its firewall rules (§3), the poster
+and the wipe script (§5), and the rehearsal on the demo WiFi (§6).
 
 Idea (Karla, 04.12.): after the presentation, people can stop by, join our WiFi and watch their data traffic come in
 live on a screen. Decided so far: **the HP and the U7 Lite go to the venue** (option A; a travel router with a VPN back
@@ -13,7 +13,10 @@ to the HP at home was the alternative), and the screen shows **the traffic as it
 1. [While the HP is away](#1-while-the-hp-is-away)
 2. [What visitors see](#2-what-visitors-see)
 3. [Network at the venue](#3-network-at-the-venue-karla-sudo-and-unifi-about-12-h)
-4. [The live data path](#4-the-live-data-path-built-about-12-days)
+4. [The live data path](#4-the-live-data-path-built)
+   - [4.1 How it works](#41-how-it-works)
+   - [4.2 Running it on the HP](#42-running-it-on-the-hp)
+   - [4.3 Live test over the VPN (04.12.)](#43-live-test-over-the-vpn-0412)
 5. [Consent, privacy, deletion](#5-consent-privacy-deletion-about-day)
 6. [Rehearsal](#6-rehearsal-about-day-at-home-before-the-event)
 7. [Effort](#7-effort)
@@ -27,7 +30,7 @@ Home capture pauses during the event:
 
 - Karla's and Thierry's home study WiFi is gone, so their study data has a gap for that evening.
 - The hourly notifications find nothing new.
-- The WireGuard VPN for Karla's phone has no endpoint.
+- The WireGuard VPN for Karla's and Thierry's phones has no endpoint.
 
 For one evening that is fine; the thesis notes it as a gap in the data.
 
@@ -57,7 +60,7 @@ demo gets a **live view of its own**.
 
 ### On the visitor's own phone (`http://10.42.0.1`, on the demo WiFi)
 
-- The same live stream and volume, **only for their own device, with site names**.
+- The same live stream and volume, **only for their own device, with the full names** (DNS or TLS).
 - **"Show my sites on the big screen"**, **on by default** (decided 04.12., so the screen shows the real names). A
   visitor who switches it off is shown with site kinds only ("Device 3 | DNS → name hidden | social").
 - **"What we don't see":** no pages, messages or search terms (the same lines as "About the data").
@@ -77,41 +80,106 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - with a **per-device bandwidth limit** of e.g. 2–5 Mbit/s, so videos don't use up the hotspot;
   - with **client isolation** turned on for this SSID (UniFi), so visitors cannot reach each other's devices
     (review of PR 70).
-- **Firewall (sudo):**
-  - **demo clients reach only DHCP, DNS and port 80 on the HP**, plus the internet through it. A demo client is
-    every device that is not one of the known study devices (`devices.real.csv`), so no separate network is needed;
-    SSH, the portal port and everything else on the HP stay closed to them;
-  - **except the U7 Lite** (review of PR 70): it gets its address by DHCP, so it would count as a demo client and
+- **Firewall (sudo).** The HP drops every incoming connection that its input chain (table `inet filter`) does not
+  allow. Today every device on `eno1` may reach DNS, DHCP, SSH (22, key login only) and the UniFi controller ports;
+  that was fine while only study devices were on the WiFi.
+  - **Port 80 for the demo pages, only while the demo runs.** The rule goes into the running rule set only, not into
+    the saved configuration, so a reboot removes it too (start and stop in §4.2):
+    ```
+    sudo nft insert rule inet filter input iifname "eno1" tcp dport 80 accept comment "demo-live"
+    ```
+    For a test over the VPN the same with `iifname "wg0"` (used on 04.12., §4.3).
+  - **Not written yet: demo clients reach only DHCP, DNS and port 80 on the HP**, plus the internet through it. A
+    demo client is every device that is not one of the known study devices (`devices.real.csv`), so no separate
+    network is needed; SSH, the portal port and everything else on the HP stay closed to them.
+  - **Except the U7 Lite** (review of PR 70): it gets its address by DHCP, so it would count as a demo client and
     lose its controller on the HP (8080, 10001); then the demo SSID, isolation and bandwidth limit could not be
     changed at the venue. The rules exempt it by its MAC (`8c:30:66:4c:df:d1`, Deployment.md §3), the same MAC that
-    tapingest and `demo-live` leave out (`DEMO_EXCLUDE_MACS`);
-  - port 80 only during the demo.
+    tapingest and `demo-live` leave out (`DEMO_EXCLUDE_MACS`).
   - **Cleaner alternative:** a separate VLAN and subnet for the demo SSID (e.g. `10.42.5.0/24` on `eno1.50`, its own
     DHCP range and firewall rules, capture and feed also on that interface). About 1–2 h more on the HP and in
     UniFi; worth it if the study phones should not share a network with visitors at all.
 
 ## 4. The live data path (built)
 
-- **Sites:** the gateway's existing **tapfeed** (`/var/lib/tapcap/meta/feed.ndjson`, HardwareSetup.md §9) already
-  writes every DNS lookup and every site name from encrypted connections (TLS and QUIC SNI), per device, within
-  seconds. Nothing reads it yet.
-- **Volume:** a raw packet socket on `eno1` and `wg0` (`CAP_NET_RAW`) that reads only the IP header of each packet
-  and adds its length to the device's second, down and up. The 60-second capture files are too slow for this, and no
-  firewall counters are needed.
-- **New service `demo-live` on the HP:**
-  - it follows the feed as it grows and counts bytes per device and second;
-  - it keeps the last 60 minutes per device **in memory only**;
-  - it sorts sites into kinds with the portal's existing lists and stored answers, with **no paid model calls** during
-    the demo;
-  - it leaves out the study devices (the known addresses in `devices.real.csv`);
-  - it pushes each event and each second's volume to the pages as it happens (Server-Sent Events).
-- **Two pages:** the big screen (anonymous tiles, full names by default, kinds only for phones that switched names
-  off) and the visitor
-  page (own device, with names, the toggle and "Delete my data").
-- **Running it:** `frontend/deploy/cmn-demo-live.service` runs `frontend/deploy/demo-live` (the portal image with
-  `python -m cmn_frontend.demo_live`), started before the demo and stopped after it, never at boot. Settings and the
-  one-time steps (port 80 in nftables, `tapfeed@wg0` for a phone on the VPN, the screen through an SSH tunnel) are in
-  `frontend/deploy/demo-live.env.example`.
+### 4.1 How it works
+
+- **Sites:** the gateway's **tapfeed** (`/var/lib/tapcap/meta/feed.ndjson`, HardwareSetup.md §9) writes every DNS
+  lookup and every name from the start of an encrypted connection (TLS and QUIC SNI), per device, within seconds.
+  `tapfeed@eno1` has the DNS lookups of all clients (from dnsmasq, VPN phones included) and the TLS names on the WiFi.
+  The TLS names of phones on the VPN need `tapfeed@wg0`, which runs only for a VPN test (with `TAPFEED_DNS=0`, like
+  `tapfeed@br-sim`).
+- **Volume:** a raw packet socket on `eno1` and `wg0` (`CAP_NET_RAW`) that reads only the Ethernet and IP headers of
+  each packet and adds its length to the device's second, down and up. The 60-second capture files are too slow for
+  this, and no firewall counters are needed.
+- **The service `demo-live`** (`frontend/backend/cmn_frontend/demo_live.py`, PR 72):
+  - follows the feed as it grows and counts bytes per device and second;
+  - keeps the last 60 minutes per device **in memory only**; stopping or restarting it deletes everything;
+  - shows each **full name as the phone asked for it**, with DNS or TLS; the shortened name (`sites.clean_host`)
+    only finds the kind and drops local names, reverse lookups and the project's own names (Tailscale, DuckDNS);
+  - shows the same name of the same device at most once per 15 seconds;
+  - sorts names into kinds with the portal's lists and stored answers, with **no paid model calls**;
+  - leaves out the study devices in `devices.real.csv` (by address and by MAC), the access point by its MAC
+    (`DEMO_EXCLUDE_MACS`), the HP's own addresses and the network and broadcast addresses; `DEMO_INCLUDE` shows a
+    study device anyway (the phones in the VPN test);
+  - pushes each line and each second's volume to the pages as it happens (Server-Sent Events).
+- **Two pages:**
+  - **the big screen** (`/screen`): every demo device as "Device n" with its live volume, and the live stream with
+    the full names (`DEMO_NAMES_DEFAULT="on"`, decided 04.12.), or only the kind for a phone whose owner switched
+    names off. It answers only the HP itself and the tailnet, so the presenter laptop opens it through an SSH tunnel;
+  - **the visitor page** (`/`): the phone's own lines, volume, the switch and "Delete my data". It finds the phone by
+    the address it connects from.
+- **Nothing goes into the portal:** `demo-live` is its own container (`cmn-demo-live`), reads only the feed and
+  writes nothing. The normal capture keeps running underneath, so visitors' traffic does land in the capture files;
+  that is what the wipe script (§5) removes.
+
+### 4.2 Running it on the HP
+
+Installed on 04.12., **stopped and never started at boot**:
+
+| On the HP | From the repository | What |
+|---|---|---|
+| `/usr/local/bin/demo-live` | `frontend/deploy/demo-live` | Runs the portal image with `python -m cmn_frontend.demo_live` |
+| `/etc/systemd/system/cmn-demo-live.service` | `frontend/deploy/cmn-demo-live.service` | Started and stopped by hand |
+| `/etc/default/cmn-demo-live` | `frontend/deploy/demo-live.env.example` | Settings; now with the two VPN phones in `DEMO_INCLUDE` |
+| `/opt/cmn-demo-live/demo_live.py` | `frontend/backend/cmn_frontend/demo_live.py` | Mounted through `DEMO_MODULE` until PR 72 is merged and the portal is deployed (the image has no `demo_live.py` before that); then set `DEMO_MODULE=""` |
+| `/etc/systemd/system/tapfeed@wg0.service.d/override.conf` | copy of `tapfeed@br-sim`'s | Only for a VPN test |
+
+**Start** (sudo):
+```
+sudo nft insert rule inet filter input iifname "eno1" tcp dport 80 accept comment "demo-live"
+sudo systemctl start cmn-demo-live
+```
+For a VPN test: `iifname "wg0"` instead of `"eno1"`, and also `sudo systemctl start tapfeed@wg0`.
+`journalctl -u cmn-demo-live` then names the interfaces, how many study addresses and MACs are left out, the
+addresses shown anyway, and whether names are on by default. It stops right away if an interface is missing.
+
+**Open the pages:**
+- big screen on the presenter laptop: `ssh -L 8641:127.0.0.1:80 hp`, then `http://localhost:8641/screen`;
+- visitors: `http://10.42.0.1` on the demo WiFi, `http://10.42.2.1` over the VPN.
+
+**Stop** (sudo; takes about 2 seconds and deletes everything shown):
+```
+sudo systemctl stop cmn-demo-live tapfeed@wg0
+sudo nft -a list chain inet filter input | grep demo-live      # shows the rule's handle
+sudo nft delete rule inet filter input handle <n>
+```
+
+### 4.3 Live test over the VPN (04.12.)
+
+- **Setup:** Karla's (`10.42.2.21`) and Thierry's (`10.42.2.22`) phones over WireGuard, both in `DEMO_INCLUDE`,
+  `tapfeed@wg0` started, port 80 open on `wg0` only.
+- **Result:**
+  - both phones appeared as Device 1 and Device 2 with their live volume;
+  - new lines arrived within seconds, with the full names (e.g. `star-mini.c10r.facebook.com`, `i.instagram.com`),
+    DNS or TLS and the kind;
+  - the visitor page on Karla's phone showed only her phone's lines;
+  - the access point did not show up as a device.
+- **Changed because of the test:**
+  - names on the big screen are now on by default (they were hidden until a phone switched them on);
+  - full names instead of the shortened site names;
+  - stopping took 10 seconds and was reported as "failed"; now about 2 seconds.
+- **Afterwards:** `demo-live` and `tapfeed@wg0` stopped, the port-80 rule removed.
 
 ## 5. Consent, privacy, deletion (about ½ day)
 
@@ -132,6 +200,9 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   screen unless the visitor switched names off, then by kind.
 
 ## 6. Rehearsal (about ½ day, at home, before the event)
+
+Already checked over the VPN (§4.3): lines appear within seconds, the volume follows, full names on the big screen,
+the visitor page shows only the own phone, the access point is no device. Still to check on the demo WiFi:
 
 - Hotspot as internet, 2–3 phones on the demo WiFi.
 - Check:
@@ -157,7 +228,7 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 | Flying dots (optional) | built (code) | ½ day |
 | Poster, consent text, wipe script | Karla, with the code for the script | ½ day |
 | Rehearsal at home | Karla + Thierry | ½ day |
-| **Total** | | **about 3 days, 3½ with the dots** |
+| **Left** | | **about 1½ days, 2 with the dots** |
 
 ## 8. Open questions
 
