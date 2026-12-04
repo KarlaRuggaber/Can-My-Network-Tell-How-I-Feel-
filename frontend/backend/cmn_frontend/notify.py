@@ -14,9 +14,10 @@ When:
 A message names nobody unless the clinician switched names on, and never holds values, times, sites or flag texts.
 The first run for a clinician records what is open without sending (otherwise everything open today would go out).
 
-State in <home>/notify_state.json, settings in <home>/notify.json (both owner-only). Sending: Gmail SMTP with an app
-password, from the environment (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_FROM); on the HP the container
-reads them from /etc/default/cmn-notify.
+State in <home>/notify_state.json, settings in <home>/notify.json (both owner-only). Sending: SMTP, on the HP through
+Resend from our own sending subdomain (SPF, DKIM, DMARC), with the settings from the environment (SMTP_HOST, SMTP_PORT,
+SMTP_USER, SMTP_PASSWORD, MAIL_FROM, optional MAIL_REPLY_TO); the container reads them from /etc/default/cmn-notify.
+Port 465: implicit TLS; any other port: STARTTLS.
 
     python -m cmn_frontend.notify run [--dry-run] [--user NAME]    # hourly at :25 (cmn-notify.timer)
     python -m cmn_frontend.notify run --demo --user NAME [--dry-run]  # one digest from the personas' open flags
@@ -254,6 +255,7 @@ class SmtpSender:
     user: str = field(default_factory=lambda: os.environ.get("SMTP_USER", "").strip())
     password: str = field(default_factory=lambda: os.environ.get("SMTP_PASSWORD", ""), repr=False)
     sender: str = field(default_factory=lambda: os.environ.get("MAIL_FROM", "").strip())
+    reply_to: str = field(default_factory=lambda: os.environ.get("MAIL_REPLY_TO", "").strip())  # no mailbox behind the sender
     timeout: float = 30.0
 
     @property
@@ -267,6 +269,8 @@ class SmtpSender:
         msg["From"] = self.sender or self.user
         msg["To"] = to
         msg["Subject"] = subject
+        if self.reply_to:
+            msg["Reply-To"] = self.reply_to
         msg.set_content(text)
         ctx = ssl.create_default_context()
         if self.port == 465:

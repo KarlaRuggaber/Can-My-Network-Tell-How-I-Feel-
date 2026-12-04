@@ -339,3 +339,34 @@ def test_api_says_when_sending_is_not_set_up(tmp_path, monkeypatch):
     c.put("/api/notify", json={"enabled": True, "email": "doc@example.org"})
     r = c.post("/api/notify/test")
     assert r.status_code == 503 and "not set up" in r.json()["detail"]
+
+
+def test_smtp_uses_implicit_tls_on_465_and_sets_reply_to(monkeypatch):
+    sent = {}
+
+    class FakeSSL:
+        def __init__(self, host, port, timeout=None, context=None):
+            sent["where"] = (host, port)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def login(self, user, password):
+            sent["login"] = user
+
+        def send_message(self, msg):
+            sent["msg"] = msg
+
+    monkeypatch.setattr(notify.smtplib, "SMTP_SSL", FakeSSL)
+    monkeypatch.setattr(notify.smtplib, "SMTP", lambda *a, **k: pytest.fail("port 465 must not use STARTTLS"))
+    s = notify.SmtpSender(host="smtp.resend.com", port=465, user="resend", password="key",
+                          sender="Meanwhile <meanwhile@notify.example.org>", reply_to="team@example.org")
+    s.send("doc@example.org", "Subject", "Text")
+    assert sent["where"] == ("smtp.resend.com", 465) and sent["login"] == "resend"
+    assert sent["msg"]["From"] == "Meanwhile <meanwhile@notify.example.org>" and sent["msg"]["Reply-To"] == "team@example.org"
+    s.reply_to = ""
+    s.send("doc@example.org", "Subject", "Text")
+    assert sent["msg"]["Reply-To"] is None

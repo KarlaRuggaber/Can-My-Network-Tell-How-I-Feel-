@@ -18,7 +18,8 @@ Karla:
     switch them off. That is fine for us.
 - **Names are optional.** By default a message names nobody ("2 people have new observations"). Each
   clinician can switch on first names, with a warning that email is not end-to-end encrypted.
-- **Email is sent from a new Gmail account** made only for this.
+- ~~Email is sent from a new Gmail account~~. Changed on 04.12. (Thierry): **email is sent through
+  Resend from `notify.<domain>`**, a subdomain of Thierry's domain (section 2).
 
 From Thierry's review:
 
@@ -31,12 +32,12 @@ From Thierry's review:
 - **Demo:** `notify run --demo` plus the "Send test message" button.
 - **On by default** for professionals. Nothing is sent before they enter an email address.
 
-Still open: who owns the Gmail account and where its recovery options point (decided later).
+Still open: who holds the Resend login.
 
 ## Contents
 
 1. [The part all channels share](#1-the-part-all-channels-share)
-2. [Option A: email (Gmail SMTP)](#2-option-a-email-gmail-smtp)
+2. [Option A: email (Resend SMTP)](#2-option-a-email-resend-smtp)
 3. [Option B: web push](#3-option-b-web-push)
 4. [Option C: a messenger (Telegram, with alternatives)](#4-option-c-a-messenger-telegram-with-alternatives)
 5. [Comparison and recommendation](#5-comparison-and-recommendation)
@@ -253,71 +254,85 @@ and looks at the portal with us, or on a device in the tailnet.
 
 ---
 
-## 2. Option A: email (Gmail SMTP)
+## 2. Option A: email (Resend SMTP)
+
+Changed on 04.12. (Thierry's addendum on PR 59): we send through **Resend** from a subdomain of
+Thierry's own domain (DNS at Cloudflare), not through a new Gmail account. With SPF, DKIM and DMARC on
+our own domain, clinic mail filters trust the messages much more than mail from a fresh Gmail
+address. No Gmail account is tied to someone's phone number, and Google can't lock it. A first try
+with Gmail also stopped at the app password: Google could not confirm the identity on a new account.
 
 ### How it works
 
-`notify.py` sends through Gmail's SMTP server with Python's standard library (`smtplib`,
-`email.message.EmailMessage`): `smtp.gmail.com`, port 587 with STARTTLS, or port 465 with SSL. It
-signs in as the new Gmail account with an **app password**, not the account's real password. No new
-Python package is needed.
+`notify.py` sends through Resend's SMTP server with Python's standard library (`smtplib`,
+`email.message.EmailMessage`).
+
+- **Server:** `smtp.resend.com`, port 465 with implicit TLS (`smtplib.SMTP_SSL`). With any other
+  port, e.g. 587, it uses STARTTLS.
+- **Login:** the user name is `resend`; the password is an API key that may only send, and only
+  from our subdomain.
+- **No new Python package** is needed.
 
 ### Setup, step by step
 
-1. **Create the Gmail account.**
-   - Pick a neutral name with no person in it, e.g. `meanwhile.portal.<something>@gmail.com`.
-   - Google asks for a phone number to verify it; one of us uses theirs.
-   - Write down who owns the account and where the recovery options point (not in git).
-2. **Turn on 2-Step Verification:** Google Account → Security → 2-Step Verification. App passwords
-   exist only with 2-Step Verification on.
-3. **Create an app password:**
-   - Go to Google Account → Security → 2-Step Verification → App passwords, and name it e.g.
-     "meanwhile HP".
-   - Google shows a 16-character password once. Whoever creates it types it straight into the file
-     on the HP (step 5); it is never pasted anywhere else.
-4. **Check that the HP can reach Gmail.** Home ISPs sometimes block outgoing mail ports, so before
-   building, on the HP:
+1. **Resend account.**
+   - Sign up with an email address; no phone number is needed.
+   - Write down who holds the login (not in git).
+2. **Add a sending subdomain,** e.g. `notify.<domain>`.
+   - A subdomain keeps a bad sending reputation away from the main domain.
+   - Pick the EU region (`eu-west-1`) if Resend offers it.
+3. **DNS.**
+   - **Automatically:** in Resend, "Sign in to Cloudflare" sets the records (Domain Connect). The
+     domain is verified within minutes.
+   - **By hand:** an MX and an SPF record on the sending subdomain, plus a DKIM TXT record. In
+     Cloudflare, enter only the part before the domain, with proxy status "DNS only".
+   - **Also add DMARC,** e.g. `_dmarc.notify` with `v=DMARC1; p=none;`.
+4. **API key** with "Sending access", restricted to that domain. Resend shows it once. Whoever
+   creates it types it straight into the file on the HP (step 6); it is never pasted anywhere else.
+5. **Check that the HP can reach Resend:**
    ```
-   openssl s_client -starttls smtp -connect smtp.gmail.com:587 -quiet
+   openssl s_client -connect smtp.resend.com:465 -quiet
    ```
-   It should answer with `250` lines. If 587 is blocked, try 465 (`openssl s_client -connect
-   smtp.gmail.com:465`).
-5. **Settings on the HP** (sudo):
-   - File `/etc/default/cmn-notify`, root, mode 600:
-     ```
-     CHANNEL=email
-     SMTP_HOST=smtp.gmail.com
-     SMTP_PORT=587
-     SMTP_USER=meanwhile.portal.<something>@gmail.com
-     SMTP_PASSWORD=<app password, typed on the HP>
-     MAIL_FROM="Meanwhile <meanwhile.portal.<something>@gmail.com>"
-     ```
-   - Install the script and timer (section 1).
-   - Run `notify seed` once before enabling the timer, so the first run doesn't send everything that
-     is already open.
-6. **In the portal:** each clinician enters their email address under Settings → Notifications
+   Checked on 04.12.: the TLS connection works.
+6. **Settings on the HP** (sudo): file `/etc/default/cmn-notify`, root, mode 600. The template is
+   `frontend/deploy/notify.env.example`.
+   ```
+   SMTP_HOST=smtp.resend.com
+   SMTP_PORT=465
+   SMTP_USER=resend
+   SMTP_PASSWORD=<API key, typed on the HP>
+   MAIL_FROM="Meanwhile <meanwhile@notify.<domain>>"
+   MAIL_REPLY_TO=<a real address, or empty>
+   ```
+   Then install the script and timer (section 7).
+7. **In the portal:** each clinician enters their email address under Settings → Notifications
    (notifications are on by default), picks a digest hour and clicks "Send test message". They
    should also check their spam folder the first time.
 
+### Replies
+
+There is no mailbox behind the sender. Either:
+
+- set `MAIL_REPLY_TO` to a real address (the emails then carry a `Reply-To`); or
+- forward an address on the main domain with Cloudflare Email Routing and use that.
+
 ### Costs and limits
 
-- **Cost:** free.
-- **Volume:** Gmail limits how much a free account may send per day to a few hundred recipients. We
-  send at most one digest and a few immediate messages per clinician per day.
-- **Spam:** a clinic's mail filter may put mail from a new Gmail address into spam. The test message
-  shows this early.
-- **Account risk:** Google may lock a new account that suddenly sends from a server. Sending little
-  and steadily keeps the risk low; if it happens, the account owner unlocks it with their phone.
+- **Cost:** the free plan, 3,000 emails a month and at most 100 a day. We send at most one digest
+  per clinician per day, plus the immediate crisis messages.
+- **Spam:** much less likely than from a fresh Gmail address, because of SPF, DKIM and DMARC on our
+  own domain. The test message shows it early.
 
 ### Privacy
 
-- **Not end-to-end encrypted.** Gmail and the clinic's mail server can read the mail, and the mail
-  stays in both mailboxes.
-- **Hence no names by default,** and never values or sites.
+- **Not end-to-end encrypted.** Resend and the clinic's mail server can read the mail, and the mail
+  stays in the clinician's mailbox.
+- **Resend keeps the mails.** It is a US company and keeps the content and logs of sent mails.
+- **Hence no names by default,** and never values, times or sites.
 - **With names on:** a first name next to "crisis or self-harm sites" in an email is health
   information about a person. That is why the setting is off by default and shows a warning.
-- **Where it travels:** Google stores the mail outside Switzerland. For a prototype with consenting
-  test people that is acceptable; for real patients it would need the clinic's own mail server.
+- **Real patients:** for a prototype with consenting test people this is acceptable; for real
+  patients it would need the clinic's own mail server.
 
 ### Build effort
 
@@ -519,10 +534,10 @@ For Threema, add the Gateway account setup and payment, about half a day more.
 
 ## 5. Comparison and recommendation
 
-| | A: email (Gmail) | B: web push | C: Telegram (Threema) |
+| | A: email (Resend) | B: web push | C: Telegram (Threema) |
 |---|---|---|---|
 | Clinician needs | an email address | the tailnet on the device; iPhone: home-screen app | a Telegram (Threema) account |
-| Setup for us | Gmail account, 2-Step Verification, app password | VAPID keys, PWA, service worker | bot via BotFather (Gateway account) |
+| Setup for us | Resend account, sending subdomain, DNS records, API key | VAPID keys, PWA, service worker | bot via BotFather (Gateway account) |
 | New dependencies | none | `pywebpush`, service worker, manifest | none (Threema: their SDK or HTTPS API) |
 | Encrypted end to end | no | yes (payload) | no (Threema: yes) |
 | Arrives reliably | yes; spam folder at first | iPhone subscriptions can silently stop | yes |
@@ -568,7 +583,7 @@ Smaller points, also worked in:
   `getUpdates` itself.
 - The `sent` log is capped at 30 days.
 
-Still open: who owns the Gmail account and where its recovery options point.
+Still open: who holds the Resend login (the sender changed to Resend on 04.12., section 2).
 
 ---
 
@@ -585,7 +600,7 @@ Only email (option A).
 | Settings section | `frontend/web/src/components/NotificationSettings.tsx` (Settings, below the assistant) |
 | Hourly run on the HP | `frontend/deploy/portal-notify`, `cmn-notify.service`, `cmn-notify.timer` (:25) |
 | SMTP settings | `frontend/deploy/notify.env.example` → `/etc/default/cmn-notify` |
-| Tests | `backend/tests/test_notify.py` (19), `web/src/components/NotificationSettings.test.tsx` (3) |
+| Tests | `backend/tests/test_notify.py` (20), `web/src/components/NotificationSettings.test.tsx` (3) |
 
 ### Differences from the proposal
 
@@ -605,14 +620,15 @@ Only email (option A).
 
 ### Install on the HP (sudo, once)
 
-1. **Gmail account:** create it, turn on 2-Step Verification and create an app password
-   (section 2, steps 1–3). Test that the HP can reach Gmail (section 2, step 4).
+1. **Resend:** account, sending subdomain, DNS records and API key (section 2, steps 1–4). The HP
+   reaches `smtp.resend.com:465` (checked on 04.12.).
 2. **Settings file:**
    ```
    sudo install -m 600 -o root -g root /opt/cmn-portal-v3/frontend/deploy/notify.env.example /etc/default/cmn-notify
    sudoedit /etc/default/cmn-notify
    ```
-   Fill in `SMTP_USER`, `SMTP_PASSWORD` (the app password, typed on the HP) and `MAIL_FROM`.
+   Fill in `SMTP_PASSWORD` (the API key, typed on the HP), `MAIL_FROM` with the sending subdomain,
+   and `MAIL_REPLY_TO` if replies should reach someone.
 3. **Deploy the branch** as usual:
    ```
    GW_KEY=~/.ssh/minipc_ed25519 frontend/deploy/deploy-gateway.sh
