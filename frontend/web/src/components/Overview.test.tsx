@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Day, RiskFlag, Timeline } from "../api";
 import { DataLabel } from "./DataLabel";
-import { Overview, referencePeople } from "./Overview";
+import { explainQuestion, Overview, referencePeople } from "./Overview";
 import { Timeline as TimelineView } from "./Timeline";
 
 // ECharts needs a real layout; the tests check the page structure, not the charts.
@@ -318,5 +318,15 @@ describe("referencePeople", () => {
     expect(referencePeople(["Anna"], 3)).toBe("3 other people");
     expect(referencePeople([], 1)).toBe("1 other person");
     expect(referencePeople(["Anna"])).toBe("Anna");          // v2 records without a count
+  });
+});
+
+describe("explainQuestion", () => {
+  it("asks the crisis flag for visits, times and sites, not values against a range", () => {
+    const crisis = flag({ id: "sensitive_sites", title: "Crisis or self-harm sites", sensitive: true });
+    const q = explainQuestion(crisis, "Crisis or self-harm sites");
+    expect(q).toContain("how many visits and at what times, which sites");
+    expect(q).not.toContain("values");
+    expect(explainQuestion(flag({}), "Later nights")).toContain("which days and values led to it, against which range");
   });
 });
