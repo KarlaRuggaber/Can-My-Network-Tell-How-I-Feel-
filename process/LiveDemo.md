@@ -1,8 +1,12 @@
 # Live demo after the presentation: visitors see their own traffic as it happens
 
+**Presentation: Tuesday 08.12.2026, 15:00**, the demo right after it. The rehearsal (§6) has to happen before, at
+the latest on Monday 07.12.
+
 Status 04.12.: **the live view (`demo-live`, §4) is built, installed on the HP (stopped) and tested live** with
-Karla's and Thierry's phones over the VPN (§4.3). The demo firewall (§3) and the wipe script (§5) are built too.
-Still open: the demo WiFi in UniFi (§3), the poster (§5) and the rehearsal on the demo WiFi (§6).
+Karla's and Thierry's phones over the VPN (§4.3). The demo firewall (§3) and the wipe script (§5) are built too, and
+the "Meanwhile Demo" WiFi is set up in UniFi, paused until the rehearsal (§3). Still open: the poster (§5) and the
+rehearsal on the demo WiFi (§6).
 
 Idea (Karla, 04.12.): after the presentation, people can stop by, join our WiFi and watch their data traffic come in
 live on a screen. Decided so far: **the HP and the U7 Lite go to the venue** (option A; a travel router with a VPN back
@@ -74,12 +78,19 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 - **Hardware:** the HP, the U7 Lite with its PoE injector, an Ethernet cable between them, and two power outlets.
 - **Internet for the HP:** a phone hotspot (already stored in netplan). The HP's only Ethernet port goes to the access
   point, so its internet has to come over WiFi. Eduroam would need an enterprise login on the HP.
-- **A second WiFi on the U7 Lite:**
-  - **"Meanwhile Demo"**, with a simple password printed on the poster;
-  - on the same network as the study WiFi, so the HP's DHCP, DNS and capture need no changes;
-  - with a **per-device bandwidth limit** of e.g. 2–5 Mbit/s, so videos don't use up the hotspot;
-  - with **client isolation** turned on for this SSID (UniFi), so visitors cannot reach each other's devices
-    (review of PR 70).
+- **A second WiFi on the U7 Lite: "Meanwhile Demo"** (set up in UniFi on 04.12.):
+  - a simple password for the poster (Karla has it; not in this repository);
+  - on the **Native Network**, the same network as the study WiFi, so the HP's DHCP, DNS and capture need no
+    changes; 2.4 and 5 GHz, all APs, WPA2/WPA3 (PMF optional, for older phones);
+  - **WiFi speed limit** "Meanwhile Demo": **3 Mbit/s down, 1 Mbit/s up per device**, so videos don't use up the
+    hotspot (one device streaming for an hour at 3 Mbit/s is about 1.3 GB);
+  - **client device isolation** on, so visitors cannot reach each other's devices (review of PR 70);
+  - **paused until the rehearsal:** UniFi has no on/off switch per WiFi, so a **WiFi Blackout Schedule** blocks
+    every day all day ("Paused until rehearsal"). Checked on 04.12.: the AP no longer broadcasts it, the study WiFi
+    runs as before. **To switch it on** (rehearsal, venue): Settings → WiFi → "Meanwhile Demo" → WiFi Blackout
+    Schedule → **Off** → Apply Changes; to pause it again, **On** (the schedule is kept).
+  - **Reaching the controller from anywhere:** `ssh -L 11443:127.0.0.1:11443 hp`, then `https://localhost:11443`
+    (UniFi OS Server on the HP; accept its own certificate once).
 - **Firewall: `demo-firewall`** (`frontend/deploy/demo-firewall`, built). The HP drops every incoming connection that
   its input chain (table `inet filter`) does not allow; today every device on `eno1` may reach DNS, DHCP, SSH (22, key
   login only) and the UniFi controller ports. `cmn-demo-live.service` runs `demo-firewall on` before the demo starts
@@ -253,14 +264,15 @@ the visitor page shows only the own phone, the access point is no device. Still 
 
 | Part | Who | Time |
 |---|---|---|
-| Demo WiFi, bandwidth limit, client isolation, hotspot | Karla (UniFi) | 1 h |
+| Demo WiFi, bandwidth limit, client isolation | Karla (UniFi) | done (paused) |
+| Hotspot as the HP's internet | Karla | in the rehearsal |
 | Firewall rules (`demo-firewall`) | built (code) | done |
 | `demo-live`: feed, byte counts, live push, two pages | built (code) | done |
 | Flying dots (optional) | built (code) | ½ day |
 | Wipe script (`demo-wipe`) | built (code) | done |
 | Poster, consent text | Karla | ½ day |
 | Rehearsal at home | Karla + Thierry | ½ day |
-| **Left** | | **about 1 day, 1½ with the dots** |
+| **Left** | | **about 1 day (poster ½, rehearsal ½), 1½ with the dots** |
 
 ## 8. Open questions
 
@@ -268,6 +280,7 @@ the visitor page shows only the own phone, the access point is no device. Still 
 2. **Visitors:** roughly how many devices at once? The hotspot is the bottleneck, not the U7 Lite.
 3. **Consent:** is the poster with joining-means-consent enough, or is a consent page needed?
 4. **Flying dots:** yes or no?
-5. **Date of the presentation:** so the rehearsal lands before it.
+5. ~~**Date of the presentation:** so the rehearsal lands before it.~~ Tuesday 08.12.2026, 15:00; rehearsal by
+   Monday 07.12.
 6. ~~**DNS queries in the system journal:** a retention limit for the whole journal, or a line on the poster?~~
    Decided 04.12.: a line on the poster (§5).
