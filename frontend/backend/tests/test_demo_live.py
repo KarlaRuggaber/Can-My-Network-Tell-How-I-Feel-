@@ -171,6 +171,16 @@ def test_main_stops_when_an_interface_cannot_be_opened(monkeypatch, tmp_path, ca
     assert "cannot count bytes on wg0" in capsys.readouterr().err and not ran
 
 
+def test_main_warns_when_no_mac_is_left_out(monkeypatch, tmp_path, capsys):
+    """Review of PR 72: without DEMO_EXCLUDE_MACS the access point is "Device 1" again."""
+    monkeypatch.setattr(dl, "_categorizer", lambda: (lambda h: "unknown", clean))
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    assert dl.main(["--feed", str(tmp_path / "feed.ndjson")]) == 0
+    assert "no --exclude-mac" in capsys.readouterr().err
+    assert dl.main(["--feed", str(tmp_path / "feed.ndjson"), "--exclude-mac", "8c:30:66:00:00:01"]) == 0
+    assert "no --exclude-mac" not in capsys.readouterr().err
+
+
 @pytest.fixture
 def demo():
     s = state(now=time.time())

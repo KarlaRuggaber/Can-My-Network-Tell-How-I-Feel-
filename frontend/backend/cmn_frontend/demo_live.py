@@ -304,8 +304,9 @@ def ip_header(frame: bytes, hatype: int) -> tuple[str, str, int, str, str] | Non
 
 
 def open_iface(iface: str) -> socket.socket:
-    """A raw packet socket on one interface (needs CAP_NET_RAW). Raises OSError if the interface is missing or down,
-    so main() can stop before the demo starts instead of losing that interface's volume silently."""
+    """A raw packet socket on one interface (needs CAP_NET_RAW). Raises OSError if the interface is missing, so main()
+    can stop before the demo starts instead of losing that interface's volume silently. (An interface that exists but
+    is down binds fine; its volume starts once it is up.)"""
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
     try:
         s.bind((iface, 0))
@@ -633,8 +634,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             socks.append(open_iface(iface))
         except OSError as e:
-            print(f"demo-live: cannot count bytes on {iface}: {e}. Is it up? Stopping.", file=sys.stderr)
+            print(f"demo-live: cannot count bytes on {iface}: {e}. Does it exist? Stopping.", file=sys.stderr)
             return 1
+    if not a.exclude_mac:
+        print("demo-live: warning: no --exclude-mac; the access point (DHCP, known only by its MAC) will show as a "
+              "device. Set DEMO_EXCLUDE_MACS.", file=sys.stderr)
     state = State(categorize, clean, ips - include, macs, include)
     stop = threading.Event()
     threading.Thread(target=follow_feed, args=(Path(a.feed), state, stop), daemon=True).start()

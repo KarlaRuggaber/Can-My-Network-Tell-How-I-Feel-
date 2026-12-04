@@ -77,6 +77,10 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - **demo clients reach only DHCP, DNS and port 80 on the HP**, plus the internet through it. A demo client is
     every device that is not one of the known study devices (`devices.real.csv`), so no separate network is needed;
     SSH, the portal port and everything else on the HP stay closed to them;
+  - **except the U7 Lite** (review of PR 70): it gets its address by DHCP, so it would count as a demo client and
+    lose its controller on the HP (8080, 10001); then the demo SSID, isolation and bandwidth limit could not be
+    changed at the venue. The rules exempt it by its MAC (`8c:30:66:4c:df:d1`, Deployment.md §3), the same MAC that
+    tapingest and `demo-live` leave out (`DEMO_EXCLUDE_MACS`);
   - port 80 only during the demo.
   - **Cleaner alternative:** a separate VLAN and subnet for the demo SSID (e.g. `10.42.5.0/24` on `eno1.50`, its own
     DHCP range and firewall rules, capture and feed also on that interface). About 1–2 h more on the HP and in
@@ -128,6 +132,11 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - the volume graph follows a video;
   - the big screen shows no names without the toggle;
   - "Delete my data";
+  - from a demo phone (review of PR 70):
+    - SSH and the portal port on the HP are closed;
+    - a study phone on the study WiFi cannot be reached (traffic between two phones on the same AP never passes the
+      HP's firewall, so only UniFi's client isolation stops it; check that it also separates the two SSIDs);
+    - the U7 Lite still shows as online in the controller, and not as a device on the big screen;
   - the wipe script;
   - bandwidth and hotspot data use;
   - the study services pick up again at home afterwards.
