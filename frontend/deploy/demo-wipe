@@ -7,16 +7,20 @@ or address) and not in DEMO_EXCLUDE_MACS (the access point). For the time window
 - **capture files** (/var/lib/tapcap/ready, the WiFi side): rewritten with tshark so that only the study devices'
   packets stay; a file with nothing left is deleted;
 - **Parquet partitions** of `gw_unassigned` (where tapingest puts every device it does not know);
-- **feed lines** (/var/lib/tapcap/meta/feed.ndjson) of demo devices;
-- **DHCP leases** of devices that are not study devices (their device names, e.g. "Anna's iPhone").
+- **feed lines** (/var/lib/tapcap/meta/feed.ndjson) of demo devices, found by their address or by their MAC (the
+  device-name lines of DHCP come from 0.0.0.0, those of mDNS over IPv6 have no IPv4 address);
+- **DHCP leases** of devices that are not study devices (their device names, e.g. "Anna's iPhone");
+- the demo devices' **addresses in tapingest's address catalog** (processed_parquet/known_ips.txt). The internet
+  addresses they contacted stay in it: the catalog has no device and no time for them, and study devices share them.
 
 Not reachable: dnsmasq logs every DNS query to the system journal, which cannot delete single entries; they go when
 the journal rotates them out. That is noted in the log.
 
 The window: from 30 minutes before the first demo start of the last 24 hours (demo-firewall notes it in
 sessions.log) until now; or --from/--to. Without --yes it only shows what it would do. With --yes it stops tapingest
-(so it does not ingest a file before it is rewritten) and dnsmasq (for the leases), and starts both again. It writes
-a log with counts only, no names or addresses, to /var/lib/cmn-demo-live/wipe-<time>.log.
+(so it does not ingest a file before it is rewritten) and dnsmasq (for the leases), and starts both again. A step that
+fails is counted and the others still run. It writes a log with counts only, no names or addresses, to
+/var/lib/cmn-demo-live/wipe-<time>.log.
 
 Run it after the demo with the access point unplugged for two minutes, so that no visitor is still connected and
 the last capture file is closed:
@@ -57,6 +61,7 @@ DEFAULTS = {
     "partitions": "/opt/can-my-network/app_pcap_to_dsm5/app/processed_parquet/gw_unassigned",
     "feed": "/var/lib/tapcap/meta/feed.ndjson",
     "leases": "/var/lib/misc/dnsmasq.leases",
+    "known-ips": "/opt/can-my-network/app_pcap_to_dsm5/app/processed_parquet/known_ips.txt",
     "state": "/var/lib/cmn-demo-live",
 }
 
@@ -192,34 +197,88 @@ def wipe_capture(path: Path, keep: str, run=subprocess.run) -> str:
     return "rewritten"
 
 
-def wipe_feed(path: Path, start: float, end: float, macs: set[str], ips: set[str], dry: bool) -> int:
-    """Remove the feed lines of demo devices within the window. tapfeed opens the file for every line it appends, so
-    replacing the file is safe; lines appended while this runs are carried over."""
+def lease_macs(path: Path, macs: set[str], ips: set[str]) -> set[str]:
+    """MACs of the demo devices in dnsmasq's leases (read before the leases are wiped)."""
     if not path.exists():
-        return 0
-    removed, kept = 0, []
-    with path.open("rb") as f:
-        data = f.read()
-        size = len(data)
-    for raw in data.splitlines(keepends=True):
+        return set()
+    out = set()
+    for line in path.read_text().splitlines():
+        f = line.split()
+        if len(f) >= 3 and is_demo(f[2], f[1], macs, ips):
+            out.add(f[1].lower())
+    return out
+
+
+def _visitor_lines(raws: list[bytes], start: float, end: float, macs: set[str], ips: set[str],
+                   visitor_macs: set[str]) -> list[bool]:
+    """For each feed line, whether it is a demo device's within the window: by its address, or by its MAC. DHCP's
+    device-name lines come from 0.0.0.0 and mDNS lines over IPv6 have no IPv4 address, but both carry the phone's MAC.
+    A visitor's MACs are those of its lease (visitor_macs) and of its lines with a demo address."""
+    recs: list[dict | None] = []
+    for raw in raws:
         try:
             rec = json.loads(raw)
-            ts = float(rec.get("ts") or 0)
-            if start <= ts <= end and is_demo(str(rec.get("src") or ""), str(rec.get("mac") or ""), macs, ips):
-                removed += 1
-                continue
-        except (ValueError, TypeError, AttributeError):
-            pass
-        kept.append(raw)
-    if dry or not removed:
-        return removed
-    tmp = path.with_name(path.name + ".wipe")
-    with tmp.open("wb") as out:
-        out.writelines(kept)
-        with path.open("rb") as f:             # lines tapfeed appended meanwhile
-            f.seek(size)
-            out.write(f.read())
-    _replace_like(tmp, path)
+            recs.append(rec if isinstance(rec, dict) else None)
+        except ValueError:
+            recs.append(None)
+    seen = set(visitor_macs)
+    for rec in recs:
+        if rec and rec.get("mac") and is_demo(str(rec.get("src") or ""), str(rec["mac"]), macs, ips):
+            seen.add(str(rec["mac"]).lower())
+    seen -= macs
+    out = []
+    for rec in recs:
+        try:
+            ts = float(rec.get("ts") or 0) if rec else -1.0
+        except (ValueError, TypeError):
+            ts = -1.0
+        mac = str(rec.get("mac") or "").lower() if rec else ""
+        out.append(bool(rec) and start <= ts <= end and (
+            is_demo(str(rec.get("src") or ""), mac, macs, ips) or (mac != "" and mac in seen)))
+    return out
+
+
+def wipe_feed(path: Path, start: float, end: float, macs: set[str], ips: set[str], dry: bool,
+              visitor_macs: set[str] = frozenset(), settle: float = 0.5) -> int:
+    """Remove the feed lines of demo devices within the window (_visitor_lines). tapfeed opens the file for every
+    line it appends, so the file can be replaced while it runs: lines appended to the old file until then are read
+    from it after the replace (and after `settle` seconds, for a writer that had just opened it), filtered the same
+    way, and appended to the new one."""
+    if not path.exists():
+        return 0
+    with path.open("rb") as old:
+        raws = old.read().splitlines(keepends=True)
+        goes = _visitor_lines(raws, start, end, macs, ips, set(visitor_macs))
+        removed = sum(goes)
+        if dry or not removed:
+            return removed
+        tmp = path.with_name(path.name + ".wipe")
+        with tmp.open("wb") as out:
+            out.writelines(r for r, g in zip(raws, goes) if not g)
+        _replace_like(tmp, path)
+        time.sleep(settle)
+        rest = old.read().splitlines(keepends=True)        # appended to the old file meanwhile
+    if rest:
+        if not rest[-1].endswith(b"\n"):
+            rest[-1] += b"\n"
+        late = _visitor_lines(raws + rest, start, end, macs, ips, set(visitor_macs))[len(raws):]
+        removed += sum(late)
+        with path.open("ab") as out:
+            out.writelines(r for r, g in zip(rest, late) if not g)
+    return removed
+
+
+def wipe_known_ips(path: Path, macs: set[str], ips: set[str], dry: bool) -> int:
+    """Remove the demo devices' own addresses from tapingest's address catalog (tapingest must be stopped)."""
+    if not path.exists():
+        return 0
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [ln for ln in lines if not is_demo(ln.strip(), "", macs, ips)]
+    removed = len(lines) - len(kept)
+    if removed and not dry:
+        tmp = path.with_name(path.name + ".wipe")
+        tmp.write_text("".join(kept), encoding="utf-8")
+        _replace_like(tmp, path)
     return removed
 
 
@@ -281,34 +340,65 @@ def main(argv: list[str] | None = None, run=subprocess.run, now: float | None = 
           f"are kept.{' Dry run: nothing is deleted (add --yes).' if dry else ''}")
 
     counts = {"captures_rewritten": 0, "captures_deleted": 0, "partitions_deleted": 0,
-              "feed_lines_removed": 0, "leases_removed": 0, "errors": 0}
+              "feed_lines_removed": 0, "leases_removed": 0, "known_ips_removed": 0, "errors": 0}
+
+    def failed(what: str, e: BaseException) -> None:
+        counts["errors"] += 1
+        print(f"demo-wipe: {what}: {e}", file=sys.stderr)
+
+    def service(action: str, name: str) -> bool:
+        try:
+            run(["systemctl", action, name], check=True)
+            return True
+        except (subprocess.CalledProcessError, OSError) as e:
+            failed(f"systemctl {action} {name}", e)
+            return False
+
     services = not dry and not a.no_services
+    if services and not service("stop", "tapingest"):
+        print("demo-wipe: tapingest did not stop; nothing was deleted.", file=sys.stderr)
+        return 1
     try:
-        if services:
-            run(["systemctl", "stop", "tapingest"], check=True)
+        visitor_macs = lease_macs(Path(a.leases), macs, ips)        # before the leases go
+    except OSError as e:
+        failed("reading the leases", e)
+        visitor_macs = set()
+    try:
         for p in captures:
             if dry:
                 continue
             try:
                 counts["captures_" + wipe_capture(p, keep, run)] += 1
             except (RuntimeError, OSError) as e:
-                counts["errors"] += 1
-                print(f"demo-wipe: {e}", file=sys.stderr)
+                failed("capture file", e)
         for p in partitions:
-            if not dry:
-                p.unlink()
-            counts["partitions_deleted"] += 1
-        counts["feed_lines_removed"] = wipe_feed(Path(a.feed), start, end, macs, ips, dry)
-        if services:
-            run(["systemctl", "stop", "dnsmasq"], check=True)
+            try:
+                if not dry:
+                    p.unlink()
+                counts["partitions_deleted"] += 1
+            except FileNotFoundError:
+                pass                                                  # gone already
+            except OSError as e:
+                failed("partition", e)
         try:
-            counts["leases_removed"] = wipe_leases(Path(a.leases), macs, ips, dry)
-        finally:
-            if services:
-                run(["systemctl", "start", "dnsmasq"], check=True)
+            counts["feed_lines_removed"] = wipe_feed(Path(a.feed), start, end, macs, ips, dry, visitor_macs)
+        except OSError as e:
+            failed("feed", e)
+        try:
+            counts["known_ips_removed"] = wipe_known_ips(Path(a.known_ips), macs, ips, dry)
+        except OSError as e:
+            failed("known_ips.txt", e)
+        if not services or service("stop", "dnsmasq"):              # dnsmasq rewrites the leases while it runs
+            try:
+                counts["leases_removed"] = wipe_leases(Path(a.leases), macs, ips, dry)
+            except OSError as e:
+                failed("leases", e)
+            finally:
+                if services:
+                    service("start", "dnsmasq")
     finally:
         if services:
-            run(["systemctl", "start", "tapingest"], check=True)
+            service("start", "tapingest")
 
     verb = "would be" if dry else "were"
     lines = [
@@ -319,10 +409,12 @@ def main(argv: list[str] | None = None, run=subprocess.run, now: float | None = 
         f"gw_unassigned partitions: {counts['partitions_deleted']} {verb} deleted",
         f"feed lines of demo devices: {counts['feed_lines_removed']} {verb} removed",
         f"DHCP leases of non-study devices: {counts['leases_removed']} {verb} removed",
+        f"demo device addresses in known_ips.txt: {counts['known_ips_removed']} {verb} removed (the internet "
+        f"addresses they contacted stay, without a device or a time)",
         "not reachable: dnsmasq's DNS query log in the system journal (kept until the journal rotates it out)",
     ]
     if counts["errors"]:
-        lines.append(f"errors: {counts['errors']} capture files could not be rewritten (see above); run it again")
+        lines.append(f"errors: {counts['errors']} steps failed (see above); run it again")
     for ln in lines:
         print("  " + ln)
     if not dry:

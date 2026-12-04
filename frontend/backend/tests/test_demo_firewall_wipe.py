@@ -53,6 +53,7 @@ def test_the_firewall_knows_the_study_devices_and_the_access_point(home):
     assert 'iifname != "eno1" return' in out and "priority filter - 10" in out
     assert "tcp dport { 53, 80 } return" in out and 'counter drop comment "demo client to the HP"' in out
     assert "192.168.0.0/16" in out                                   # e.g. the home router behind the uplink
+    assert "ip6 daddr { fc00::/7, fe80::/10 } counter drop" in out     # the same over IPv6 (review of PR 72)
     assert out.count("tcp dport 80 accept comment \"demo-live\"") == 2   # eno1 and wg0
 
 
@@ -127,6 +128,52 @@ def test_feed_lines_of_visitors_in_the_window_go(tmp_path, home):
     assert all(x in left for x in ("study.example", "sim.example", "before.example", "not json"))
 
 
+def test_device_name_lines_of_visitors_go_by_their_mac(tmp_path, home):
+    """Review of PR 72: DHCP's device-name lines come from 0.0.0.0, mDNS over IPv6 has no IPv4 address."""
+    macs, ips = wipe.study_devices(home / "devices.csv", AP)
+    feed = tmp_path / "feed.ndjson"
+    visitor, leased, sim = "02:00:00:00:00:01", "02:00:00:00:00:02", "02:00:0a:2a:01:0b"
+    lines = [
+        {"ts": 1500, "src": "10.42.0.150", "mac": visitor, "type": "sni", "value": "instagram.com"},
+        {"ts": 1400, "src": "0.0.0.0", "mac": visitor, "type": "hostname", "value": "Annas-iPhone"},
+        {"ts": 1400, "src": "0.0.0.0", "mac": leased, "type": "hostname", "value": "Bens-Pixel"},   # only a lease
+        {"ts": 1450, "src": "", "mac": visitor, "type": "hostname", "value": "Annas-iPhone.local"},
+        {"ts": 1400, "src": "0.0.0.0", "mac": "aa:bb:cc:00:00:01", "type": "hostname", "value": "study-phone"},
+        {"ts": 1400, "src": "", "mac": sim, "type": "hostname", "value": "sim-laptop.local"},          # simulated
+        {"ts": 500, "src": "0.0.0.0", "mac": visitor, "type": "hostname", "value": "before-window"},
+    ]
+    feed.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    assert wipe.wipe_feed(feed, 1000, 2000, macs, ips, dry=False, visitor_macs={leased}, settle=0) == 4
+    left = feed.read_text()
+    assert not any(x in left for x in ("instagram.com", "Annas-iPhone", "Bens-Pixel"))
+    assert all(x in left for x in ("study-phone", "sim-laptop.local", "before-window"))
+
+
+def test_lines_appended_while_the_feed_is_rewritten_are_kept_and_filtered(tmp_path, home, monkeypatch):
+    """Review of PR 72: tapfeed keeps appending; what lands in the old file must not be lost or left unfiltered."""
+    macs, ips = wipe.study_devices(home / "devices.csv", AP)
+    feed = tmp_path / "feed.ndjson"
+    line = lambda src, value: json.dumps({"ts": 1500, "src": src, "mac": "", "type": "dns", "value": value}) + "\n"
+    feed.write_text(line("10.42.0.150", "visitor.example") + line("10.42.0.21", "study.example"))
+    writer = feed.open("a")                       # a tapfeed write that opened the file just before the replace
+    monkeypatch.setattr(wipe.time, "sleep", lambda s: (writer.write(line("10.42.0.21", "late-study.example")
+                                                                     + line("10.42.0.150", "late-visitor.example")),
+                                                        writer.close()))
+    assert wipe.wipe_feed(feed, 1000, 2000, macs, ips, dry=False) == 2
+    left = feed.read_text()
+    assert "study.example" in left and "late-study.example" in left
+    assert "visitor.example" not in left and "late-visitor.example" not in left
+
+
+def test_visitor_addresses_leave_the_address_catalog(tmp_path, home):
+    macs, ips = wipe.study_devices(home / "devices.csv", AP)
+    known = tmp_path / "known_ips.txt"
+    known.write_text("10.42.0.150\n10.42.0.21\n10.42.1.15\n142.250.1.1\n")
+    assert wipe.wipe_known_ips(known, macs, ips, dry=True) == 1 and "10.42.0.150" in known.read_text()
+    assert wipe.wipe_known_ips(known, macs, ips, dry=False) == 1
+    assert known.read_text() == "10.42.0.21\n10.42.1.15\n142.250.1.1\n"
+
+
 def test_leases_of_non_study_devices_go(tmp_path, home):
     macs, ips = wipe.study_devices(home / "devices.csv", AP)
     leases = tmp_path / "dnsmasq.leases"
@@ -182,6 +229,58 @@ def test_main_is_a_dry_run_without_yes_and_writes_a_log_with_yes(tmp_path, home,
     log = next((tmp_path / "state").glob("wipe-*.log")).read_text()
     assert "partitions: 1 were deleted" in log and "feed lines of demo devices: 1 were removed" in log
     assert "10.42.0.150" not in log and "v.example" not in log                # counts only
+
+
+def test_a_failing_step_is_counted_and_the_others_still_run(tmp_path, home, capsys):
+    """Review of PR 72: a partition that could not be deleted, or dnsmasq that did not stop, ended the run without
+    wiping the feed and without a log."""
+    for d in ("ready", "parts", "state"):
+        (tmp_path / d).mkdir()
+    now = 1_800_000_000.0
+    (tmp_path / "state" / "sessions.log").write_text(f"start {int(now) - 3600} x\n")
+    stuck = tmp_path / "parts" / f"gw_unassigned__{datetime.fromtimestamp(now - 1800).strftime('%Y%m%d_%H%M')}.parquet"
+    stuck.mkdir()                                                   # unlink() fails on it
+    feed = tmp_path / "feed.ndjson"
+    feed.write_text(json.dumps({"ts": now - 600, "src": "10.42.0.150", "mac": "", "type": "dns", "value": "v.example"})
+                    + "\n")
+    leases = tmp_path / "leases"
+    leases.write_text("2 02:00:00:00:00:01 10.42.0.150 Annas-iPhone *\n")
+    calls = []
+
+    def systemctl(cmd, **kw):
+        calls.append(" ".join(cmd[1:]))
+        if cmd[1:] == ["stop", "dnsmasq"]:
+            raise subprocess.CalledProcessError(1, cmd)
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    args = ["--conf", str(home / "demo.env"), "--devices", str(home / "devices.csv"),
+            "--captures", str(tmp_path / "ready"), "--partitions", str(tmp_path / "parts"), "--feed", str(feed),
+            "--leases", str(leases), "--known-ips", str(tmp_path / "none"), "--state", str(tmp_path / "state"),
+            "--yes"]
+    assert wipe.main(args, run=systemctl, now=now) == 1
+    assert "v.example" not in feed.read_text()                        # the feed was still wiped
+    assert "Annas-iPhone" in leases.read_text()                       # dnsmasq still ran: leases left alone
+    assert calls == ["stop tapingest", "stop dnsmasq", "start tapingest"]
+    log = next((tmp_path / "state").glob("wipe-*.log")).read_text()
+    assert "errors: 2 steps failed" in log
+
+
+def test_nothing_is_deleted_when_tapingest_does_not_stop(tmp_path, home, capsys):
+    (tmp_path / "state").mkdir()
+    now = 1_800_000_000.0
+    (tmp_path / "state" / "sessions.log").write_text(f"start {int(now) - 3600} x\n")
+    feed = tmp_path / "feed.ndjson"
+    feed.write_text(json.dumps({"ts": now - 600, "src": "10.42.0.150", "mac": "", "type": "dns", "value": "v.example"})
+                    + "\n")
+
+    def systemctl(cmd, **kw):
+        raise subprocess.CalledProcessError(5, cmd)
+
+    args = ["--conf", str(home / "demo.env"), "--devices", str(home / "devices.csv"), "--feed", str(feed),
+            "--captures", str(tmp_path / "none"), "--partitions", str(tmp_path / "none"),
+            "--state", str(tmp_path / "state"), "--yes"]
+    assert wipe.main(args, run=systemctl, now=now) == 1
+    assert "v.example" in feed.read_text() and "nothing was deleted" in capsys.readouterr().err
 
 
 def test_main_needs_a_window(tmp_path, home, capsys):

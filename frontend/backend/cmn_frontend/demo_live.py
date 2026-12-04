@@ -74,16 +74,20 @@ def in_nets(s: str, nets: Iterable[Any]) -> bool:
 
 
 def study_devices(path: Path | None) -> tuple[frozenset[str], frozenset[str]]:
-    """(IPs, MACs) of the study devices in devices.real.csv (device,role,mac,ip,dataset; # comments)."""
+    """(IPs, MACs) of the study devices in devices.real.csv (device,role,mac,ip,dataset; # comments). Read as
+    leniently as demo-firewall and demo-wipe read it (spaces and upper case in the header, indented comments), so a
+    study device that those two leave out is never shown on the big screen."""
     if path is None or not Path(path).is_file():
         return frozenset(), frozenset()
     ips, macs = set(), set()
-    rows = (l for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#"))
+    rows = [l for l in Path(path).read_text(encoding="utf-8").splitlines()
+            if l.strip() and not l.lstrip().startswith("#")]
     for r in csv.DictReader(rows):
-        if (r.get("ip") or "").strip():
-            ips.add(r["ip"].strip())
-        if (r.get("mac") or "").strip():
-            macs.add(r["mac"].strip().lower())
+        r = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items() if isinstance(v, str) or v is None}
+        if r.get("ip"):
+            ips.add(r["ip"])
+        if r.get("mac"):
+            macs.add(r["mac"].lower())
     return frozenset(ips), frozenset(macs)
 
 
@@ -111,6 +115,7 @@ class State:
         self.exclude_ips, self.exclude_macs, self.include_ips = exclude_ips, exclude_macs, include_ips
         self.clock = clock
         self.devices: dict[str, Device] = {}
+        self.numbers = 0                        # device numbers handed out; never reused
         self.lock = threading.Lock()
         self.listeners: list[Callable[[str, dict[str, Any]], None]] = []
 
@@ -122,13 +127,20 @@ class State:
             return False
         return ip not in self.exclude_ips and (mac or "").lower() not in self.exclude_macs
 
-    def _device(self, ip: str, mac: str = "") -> Device:
+    def _device(self, ip: str, mac: str = "") -> tuple[Device, bool]:
+        """The device at this address, and whether it is a new one in place of another. An address that shows up
+        with another MAC belongs to another phone now (the first one left and DHCP gave its address away): that
+        phone gets a new number and starts empty, so it never sees the earlier visitor's sites. Call with the lock
+        held; tell "replaced" after releasing it when the second value is True."""
+        mac = (mac or "").lower()
         d = self.devices.get(ip)
-        if d is None:
-            d = self.devices[ip] = Device(ip, len(self.devices) + 1, names=self.names_default)
+        replaced = d is not None and bool(mac) and bool(d.mac) and d.mac != mac
+        if d is None or replaced:
+            self.numbers += 1
+            d = self.devices[ip] = Device(ip, self.numbers, names=self.names_default)
         if mac and not d.mac:
-            d.mac = mac.lower()
-        return d
+            d.mac = mac
+        return d, replaced
 
     # ---- sites from the feed ----
     def add_feed(self, rec: dict[str, Any]) -> dict[str, Any] | None:
@@ -142,14 +154,18 @@ class State:
         host = str(value).strip().lower().rstrip(".")   # the full name as looked up, as detailed as it gets
         ts = float(rec.get("ts") or self.clock())
         with self.lock:
-            d = self._device(ip, mac)
+            d, replaced = self._device(ip, mac)
             if ts - d.last_seen.get(host, -1e9) < REPEAT_S:
-                return None                     # shown less than REPEAT_S ago: at most one line per REPEAT_S
-            d.last_seen[host] = ts
-            ev = {"ts": ts, "host": host, "site": site, "via": kind, "kind": self.categorize(site)}
-            d.events.append(ev)
-            self._prune(d, ts)
-        self._tell("event", {"ip": ip, **ev})
+                ev = None                       # shown less than REPEAT_S ago: at most one line per REPEAT_S
+            else:
+                d.last_seen[host] = ts
+                ev = {"ts": ts, "host": host, "site": site, "via": kind, "kind": self.categorize(site)}
+                d.events.append(ev)
+                self._prune(d, ts)
+        if replaced:
+            self._tell("replaced", {"ip": ip})
+        if ev is not None:
+            self._tell("event", {"ip": ip, **ev})
         return ev
 
     # ---- volume from the packet sockets ----
@@ -160,11 +176,13 @@ class State:
         for ip, mac, slot in ((src, src_mac, 1), (dst, dst_mac, 0)):   # from a device: up; to a device: down
             if self.is_demo(ip, mac):
                 with self.lock:
-                    d = self._device(ip)
+                    d, replaced = self._device(ip, mac)
                     if sec not in d.volume and sec % 60 == 0:
                         self._prune(d, sec)             # once a minute, also for devices without sites
                     v = d.volume.setdefault(sec, [0, 0])
                     v[slot] += length
+                if replaced:
+                    self._tell("replaced", {"ip": ip})
 
     def volume(self, ip: str, now: float | None = None) -> list[list[int]]:
         """The last VOLUME_S whole seconds, oldest first: [down, up] bytes each."""
@@ -176,8 +194,15 @@ class State:
 
     # ---- the visitor's choices ----
     def set_names(self, ip: str, on: bool) -> None:
+        """The visitor's switch. The big screen draws itself again, so names it already shows go when the switch
+        goes off (not only on the lines after it)."""
         with self.lock:
-            self._device(ip).names = on
+            d, replaced = self._device(ip)
+            changed, d.names = d.names != on, on
+        if replaced:
+            self._tell("replaced", {"ip": ip})
+        if changed:
+            self._tell("names", {"ip": ip})
 
     def delete(self, ip: str) -> None:
         """Delete my data: the device's sites and volume. It keeps its number; new traffic shows again."""
@@ -384,6 +409,16 @@ def create_app(state: State, screen_nets: Iterable[Any] = SCREEN_NETS) -> Any:
                     msg = ("deleted", {})
                 else:
                     continue
+            elif what == "names":                          # the screen hides or shows that phone's names again
+                if ip is None:
+                    msg = ("reload", {})
+                else:
+                    continue
+            elif what == "replaced":                       # another phone at that address: both pages start over
+                if ip is None or ip == data["ip"]:
+                    msg = ("reload", {})
+                else:
+                    continue
             else:
                 continue
             loop.call_soon_threadsafe(q.put_nowait, msg)
@@ -544,18 +579,26 @@ function row(e) {
   list.prepend(li); while (list.children.length > 300) list.lastChild.remove();
 }
 function setNames(on) { names = on; namesBtn.textContent = 'Show my sites on the big screen: ' + (on ? 'on' : 'off'); namesBtn.classList.toggle('on', on); }
-async function start() {
+async function load() {
   const me = await (await fetch('/api/me')).json();
-  if (!me.demo) { document.getElementById('who').textContent = 'This page works on the "Meanwhile Demo" WiFi.'; return; }
+  if (!me.demo) { document.getElementById('who').textContent = 'This page works on the "Meanwhile Demo" WiFi.'; return false; }
   n = parseInt(me.device.split(' ')[1]) || 1;
   document.getElementById('who').innerHTML = 'You are <b style="color:' + color(n) + '">' + me.device + '</b> on the big screen.';
   setNames(me.names); list.innerHTML = ''; me.events.forEach(row);
   vol.length = 0; me.volume.forEach((v) => vol.push(v)); draw(document.getElementById('vol'), vol, color(n));
+  return true;
+}
+async function start() {
+  if (!(await load())) return;
   const es = new EventSource('/api/me/stream');
+  // A reconnect means the service may have restarted and numbered the phones again: load the page's state again.
+  let opened = false;
+  es.onopen = () => { if (opened) load(); opened = true; };
+  es.addEventListener('reload', () => load());
   es.addEventListener('event', (m) => row(JSON.parse(m.data)));
   es.addEventListener('volume', (m) => { const v = JSON.parse(m.data).volume; vol.push(v); while (vol.length > 60) vol.shift();
     draw(document.getElementById('vol'), vol, color(n)); document.getElementById('now').textContent = 'down ' + rate(v[0]) + ', up ' + rate(v[1]); });
-  es.addEventListener('deleted', () => { list.innerHTML = ''; vol.length = 0; });
+  es.addEventListener('deleted', () => { list.innerHTML = ''; vol.length = 0; draw(document.getElementById('vol'), vol, color(n)); });
 }
 namesBtn.onclick = async () => { const r = await fetch('/api/me/names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !names }) }); if (r.ok) setNames(!names); };
 document.getElementById('del').onclick = async () => { if (!confirm('Delete everything shown about your phone?')) return; await fetch('/api/me/delete', { method: 'POST' }); };
@@ -598,11 +641,15 @@ function row(e) {
 }
 async function start() {
   const s = await (await fetch('/api/screen')).json();
-  list.innerHTML = ''; tiles.innerHTML = ''; s.devices.forEach((d) => tile(d.device, d.n)); s.events.forEach(row);
+  list.innerHTML = ''; tiles.innerHTML = ''; for (const k in series) delete series[k];
+  s.devices.forEach((d) => tile(d.device, d.n)); s.events.forEach(row);
   if (s.names_default) document.getElementById('names-note').textContent =
     "Each phone's site names appear here; its owner can switch them off on the phone, then only the kind of site.";
 }
 const es = new EventSource('/api/screen/stream');
+// A reconnect means the service may have restarted and numbered the phones again: draw everything again.
+let opened = false;
+es.onopen = () => { if (opened) start(); opened = true; };
 es.addEventListener('event', (m) => row(JSON.parse(m.data)));
 es.addEventListener('reload', () => start());
 es.addEventListener('volume', (m) => {

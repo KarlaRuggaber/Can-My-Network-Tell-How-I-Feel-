@@ -101,7 +101,8 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - adds the table **`inet cmn_demo`**: a **demo client** is every device on `eno1` that is not a study device in
     `devices.real.csv` (by MAC or address) and not in `DEMO_EXCLUDE_MACS`. On the HP it reaches **only DHCP, DNS and
     port 80**; SSH, the portal and the controller ports are closed to it. Through the HP it reaches **only the
-    internet**, no private network (e.g. the home router behind the uplink). Its chains run before `inet filter` and
+    internet**, no private network (e.g. the home router behind the uplink), over IPv4 and IPv6 (unique local and
+    link-local addresses). Its chains run before `inet filter` and
     only drop, because in nftables an accept in one table does not end a packet's way through the others;
   - **the U7 Lite is exempt** (review of PR 70): it gets its address by DHCP and would otherwise lose its
     controller on the HP (8080, 10001), so the demo SSID, isolation and bandwidth limit could not be changed at the
@@ -133,6 +134,10 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
   - shows each **full name as the phone asked for it**, with DNS or TLS; the shortened name (`sites.clean_host`)
     only finds the kind and drops local names, reverse lookups and the project's own names (Tailscale, DuckDNS);
   - shows the same name of the same device at most once per 15 seconds;
+  - knows a phone by its address and its MAC: when DHCP gives an address to another phone, that phone gets a new
+    number and starts empty, so it never sees the earlier visitor's sites (review of PR 72);
+  - redraws the big screen when a visitor switches names off, so names already shown go too, and both pages load
+    again after a reconnect (e.g. a restart of the service, which numbers the phones anew) (review of PR 72);
   - sorts names into kinds with the portal's lists and stored answers, with **no paid model calls**;
   - leaves out the study devices in `devices.real.csv` (by address and by MAC), the access point by its MAC
     (`DEMO_EXCLUDE_MACS`), the HP's own addresses and the network and broadcast addresses; `DEMO_INCLUDE` shows a
@@ -227,9 +232,13 @@ sudo demo-wipe --yes    # deletes it and writes a log
   - **capture files** of the WiFi side in the window: rewritten with tshark so that only the study devices' packets
     stay (e.g. the presenter laptop's); a file with nothing left is deleted;
   - the **`gw_unassigned` Parquet partitions** in the window (tapingest puts every unknown device there);
-  - the demo devices' **feed lines** in the window, and the **DHCP leases** of all non-study devices (their device
-    names, e.g. "Anna's iPhone");
-  - it stops tapingest and dnsmasq while it works and starts them again;
+  - the demo devices' **feed lines** in the window, found by address or by MAC (DHCP's device-name lines come from
+    `0.0.0.0`), and the **DHCP leases** of all non-study devices (their device names, e.g. "Anna's iPhone");
+    lines tapfeed appends while the feed is rewritten are kept and filtered the same way;
+  - the demo devices' own addresses in tapingest's address catalog (`processed_parquet/known_ips.txt`); the internet
+    addresses they contacted stay in it, without a device or a time;
+  - it stops tapingest and dnsmasq while it works and starts them again; a step that fails is counted in the log and
+    the others still run (if tapingest does not stop, nothing is deleted);
   - without `--yes` it only shows what it would delete; with `--yes` it writes a log with counts only (no names or
     addresses) to `/var/lib/cmn-demo-live/wipe-<time>.log`.
 - **Not reachable by the wipe:** dnsmasq logs every DNS query to the system journal (`log-queries`, read by

@@ -6,7 +6,8 @@
 #   - opens port 80 (the demo pages) on the interfaces in DEMO_PAGE_IFACES, in the running rule set only;
 #   - adds the table inet cmn_demo: a demo client (every device on the WiFi side that is not a study device in
 #     devices.real.csv, by MAC or address, and not in DEMO_EXCLUDE_MACS, i.e. not the access point) reaches on the HP
-#     only DHCP, DNS and port 80, and through the HP only the internet, no private networks (e.g. the home router);
+#     only DHCP, DNS and port 80, and through the HP only the internet, no private networks (e.g. the home router),
+#     over IPv4 and IPv6 (unique local and link-local addresses);
 #   - notes the start in /var/lib/cmn-demo-live/sessions.log (demo-wipe uses it for its time window).
 # "off" removes both and notes the stop. Nothing is saved to /etc/nftables.conf: a reboot removes it all as well.
 #
@@ -73,6 +74,7 @@ $( [ -n "$i" ] && echo "    elements = { $i }" )
     ether saddr @study_macs return
     ip saddr @study_ips return
     ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter drop comment "demo client to a private network"
+    ip6 daddr { fc00::/7, fe80::/10 } counter drop comment "demo client to a private IPv6 network"
   }
 }
 EOF

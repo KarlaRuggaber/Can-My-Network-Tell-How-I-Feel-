@@ -124,6 +124,47 @@ def test_delete_my_data_and_the_one_hour_window():
     assert s.label("10.42.0.120") == "Device 1"                     # keeps its number; new traffic shows again
 
 
+
+def test_switching_names_off_makes_the_screen_draw_itself_again():
+    """Review of PR 72: names already on the big screen stayed there after the switch went off."""
+    s = state(names_default=True)
+    s.add_feed(feed("10.42.0.120", "instagram.com"))
+    told = []
+    s.listeners.append(lambda what, data: told.append((what, data)))
+    s.set_names("10.42.0.120", False)
+    assert told == [("names", {"ip": "10.42.0.120"})]
+    assert s.screen_snapshot()["events"][0]["host"] is None          # what the screen loads again
+    s.set_names("10.42.0.120", False)                                 # no change: no redraw
+    assert len(told) == 1
+
+
+def test_another_phone_at_the_same_address_starts_empty_with_a_new_number():
+    """Review of PR 72: an address DHCP gives to the next visitor must not show the earlier visitor's sites."""
+    s = state()
+    s.add_feed(feed("10.42.0.150", "instagram.com", mac="02:00:00:00:00:0a"))
+    s.set_names("10.42.0.150", True)
+    told = []
+    s.listeners.append(lambda what, data: told.append(what))
+    s.add_bytes(1001.0, "10.42.0.150", "1.1.1.1", 100, "02:00:00:00:00:0a", "00:11:22:33:44:55")   # the same phone
+    assert told == [] and s.label("10.42.0.150") == "Device 1"
+    s.add_bytes(1002.0, "10.42.0.150", "1.1.1.1", 100, "02:00:00:00:00:0b", "00:11:22:33:44:55")   # another phone
+    assert told == ["replaced"] and s.label("10.42.0.150") == "Device 2"
+    me = s.me_snapshot("10.42.0.150")
+    assert me["events"] == [] and me["names"] is False
+    s.add_bytes(1003.0, "10.42.0.150", "1.1.1.1", 100)                # wg0, no MAC: no change
+    s.add_feed(feed("10.42.0.150", "netflix.com", 1004.0, "dns"))     # DNS lines have no MAC: no change
+    assert told == ["replaced", "event"] and s.label("10.42.0.150") == "Device 2"
+    s.add_feed(feed("10.42.0.151", "netflix.com", 1005.0, mac="02:00:00:00:00:0c"))
+    assert s.label("10.42.0.151") == "Device 3"                        # numbers are never handed out twice
+
+
+def test_the_study_devices_file_is_read_as_leniently_as_by_the_firewall_and_the_wipe(tmp_path):
+    """Review of PR 72: a header with spaces left every study device on the big screen."""
+    f = tmp_path / "devices.real.csv"
+    f.write_text("  # real devices\nDevice, Role, MAC, IP, Dataset\nstudy_phone, phone, AA:BB:CC:00:00:01, 10.42.0.50, gw_a\n")
+    assert dl.study_devices(f) == ({"10.42.0.50"}, {"aa:bb:cc:00:00:01"})
+
+
 def ipv4(src: str, dst: str, length: int) -> bytes:
     return bytes([0x45, 0]) + struct.pack("!H", length) + bytes(8) + socket.inet_aton(src) + socket.inet_aton(dst)
 
