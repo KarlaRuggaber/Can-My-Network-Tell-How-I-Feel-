@@ -104,8 +104,10 @@ class State:
 
     def __init__(self, categorize: Callable[[str], str], clean: Callable[[str], str | None],
                  exclude_ips: frozenset[str] = frozenset(), exclude_macs: frozenset[str] = frozenset(),
-                 include_ips: frozenset[str] = frozenset(), clock: Callable[[], float] = time.time):
+                 include_ips: frozenset[str] = frozenset(), clock: Callable[[], float] = time.time,
+                 names_default: bool = False):
         self.categorize, self.clean = categorize, clean
+        self.names_default = names_default      # names on the big screen until a visitor switches them off
         self.exclude_ips, self.exclude_macs, self.include_ips = exclude_ips, exclude_macs, include_ips
         self.clock = clock
         self.devices: dict[str, Device] = {}
@@ -123,7 +125,7 @@ class State:
     def _device(self, ip: str, mac: str = "") -> Device:
         d = self.devices.get(ip)
         if d is None:
-            d = self.devices[ip] = Device(ip, len(self.devices) + 1)
+            d = self.devices[ip] = Device(ip, len(self.devices) + 1, names=self.names_default)
         if mac and not d.mac:
             d.mac = mac.lower()
         return d
@@ -207,7 +209,8 @@ class State:
             items = [(ip, ev) for ip, d in self.devices.items() for ev in d.events]
             devices = [{"device": f"Device {d.n}", "n": d.n, "names": d.names} for d in self.devices.values()]
         items.sort(key=lambda x: x[1]["ts"])
-        return {"devices": devices, "events": [self.for_screen(ip, ev) for ip, ev in items[-RECENT_ON_OPEN:]]}
+        return {"devices": devices, "names_default": self.names_default,
+                "events": [self.for_screen(ip, ev) for ip, ev in items[-RECENT_ON_OPEN:]]}
 
     def me_snapshot(self, ip: str) -> dict[str, Any]:
         with self.lock:
@@ -528,7 +531,7 @@ you ask an AI chatbot. Only which sites, when, and how much data.</p></div>
 <div class="card">
 <button class="pill" id="names">Show my sites on the big screen: off</button>
 <button class="pill" id="del">Delete my data</button>
-<p class="small muted">Nothing is kept after the event. Without the switch, the big screen shows only the kind of site
+<p class="small muted">Nothing is kept after the event. Switched off, the big screen shows only the kind of site
 (e.g. "social"), never its name.</p></div>
 </div><script>""" + _COMMON_JS + """
 const list = document.getElementById('stream'), vol = [], namesBtn = document.getElementById('names');
@@ -569,8 +572,9 @@ SCREEN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 @media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 </style></head><body><div class="wrap">
 <h1>Live: what the router sees</h1>
-<p class="muted small">Join the "Meanwhile Demo" WiFi and open <b>http://10.42.0.1</b> to see your own phone. Site names
-appear here only for phones whose owner switched them on; otherwise only the kind of site.</p>
+<p class="muted small">Join the "Meanwhile Demo" WiFi and open <b>http://10.42.0.1</b> to see your own phone.
+<span id="names-note">Site names appear here only for phones whose owner switched them on; otherwise only the kind of
+site.</span></p>
 <div class="grid"><div><h2>Devices</h2><div class="tiles" id="tiles"></div></div>
 <div class="card"><h2>Live stream</h2><ul class="stream" id="stream"></ul></div></div>
 </div><script>""" + _COMMON_JS + """
@@ -595,6 +599,8 @@ function row(e) {
 async function start() {
   const s = await (await fetch('/api/screen')).json();
   list.innerHTML = ''; tiles.innerHTML = ''; s.devices.forEach((d) => tile(d.device, d.n)); s.events.forEach(row);
+  if (s.names_default) document.getElementById('names-note').textContent =
+    'Each phone\'s site names appear here; its owner can switch them off on the phone, then only the kind of site.';
 }
 const es = new EventSource('/api/screen/stream');
 es.addEventListener('event', (m) => row(JSON.parse(m.data)));
@@ -630,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--exclude-mac", action="append", default=[],
                     help="a MAC to leave out as well, e.g. the access point (repeatable)")
     ap.add_argument("--include", action="append", default=[], help="an address to show anyway (e.g. a test phone)")
+    ap.add_argument("--names-default", choices=("on", "off"), default="off",
+                    help="site names on the big screen before a visitor touches the switch (default off)")
     ap.add_argument("--listen", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=80)
     a = ap.parse_args(argv)
@@ -647,14 +655,15 @@ def main(argv: list[str] | None = None) -> int:
     if not a.exclude_mac:
         print("demo-live: warning: no --exclude-mac; the access point (DHCP, known only by its MAC) will show as a "
               "device. Set DEMO_EXCLUDE_MACS.", file=sys.stderr)
-    state = State(categorize, clean, ips - include, macs, include)
+    state = State(categorize, clean, ips - include, macs, include, names_default=a.names_default == "on")
     stop = threading.Event()
     threading.Thread(target=follow_feed, args=(Path(a.feed), state, stop), daemon=True).start()
     for sock in socks:
         threading.Thread(target=count_bytes, args=(sock, state, stop), daemon=True).start()
     import uvicorn
     print(f"demo-live: feed {a.feed}, interfaces {a.iface or 'none'}, "
-          f"{len(ips)} study addresses and {len(macs)} MACs left out, shown anyway: {sorted(include) or 'none'}", file=sys.stderr)
+          f"{len(ips)} study addresses and {len(macs)} MACs left out, shown anyway: {sorted(include) or 'none'}, "
+          f"names on the screen by default: {a.names_default}", file=sys.stderr)
     uvicorn.run(create_app(state), host=a.listen, port=a.port, log_level="warning")
     stop.set()
     return 0

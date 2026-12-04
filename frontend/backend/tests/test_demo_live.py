@@ -94,6 +94,16 @@ def test_the_screen_names_a_site_only_where_the_visitor_switched_it_on():
     assert s.for_me(ev) == {"ts": 1000.0, "host": "147.ch", "kind": "help (mental health)", "via": "TLS"}
 
 
+def test_names_on_the_screen_by_default_until_a_visitor_switches_them_off():
+    """Karla, 04.12.: the actual names on the big screen too (DEMO_NAMES_DEFAULT=on); the switch still hides them."""
+    s = state(names_default=True)
+    ev = s.add_feed(feed("10.42.2.21", "scontent-zrh1-1.cdninstagram.com"))
+    assert s.for_screen("10.42.2.21", ev)["host"] == "scontent-zrh1-1.cdninstagram.com"
+    assert s.screen_snapshot()["names_default"] is True and s.me_snapshot("10.42.2.21")["names"] is True
+    s.set_names("10.42.2.21", False)
+    assert s.for_screen("10.42.2.21", ev)["host"] is None
+
+
 def test_the_full_name_is_shown_and_the_short_one_gives_the_kind():
     """Karla, 04.12.: the actual names, as detailed as possible; the shortened name only finds the kind."""
     s = state()
