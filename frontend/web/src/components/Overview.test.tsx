@@ -104,8 +104,8 @@ describe("Overview, clinician view", () => {
     expect(screen.getByText("What stands out")).toBeTruthy();
     expect(container.querySelectorAll(".flag-alert")).toHaveLength(1);
     expect(container.querySelector(".flag-alert")?.textContent).toContain("Crisis or self-harm sites");
-    expect(container.querySelector(".flag-change")?.textContent).toContain("to discuss");
-    expect(screen.getByText("Notable changes, to discuss")).toBeTruthy();
+    expect(container.querySelector(".flag-change")?.textContent).toContain("better");
+    expect(screen.getByText("Better than usual")).toBeTruthy();
     expect([...container.querySelectorAll(".flag-title")].some((e) => e.textContent === "Irregular nights")).toBe(true);
     expect(screen.getByRole("group", { name: "Time range" })).toBeTruthy();
   });
@@ -116,6 +116,62 @@ describe("Overview, clinician view", () => {
     const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(titles.indexOf("Compared with the typical range")).toBeLessThan(titles.indexOf("Compared with Ben's usual weeks"));
     expect(screen.getByText(/typical 15–18 y, actigraphy/)).toBeTruthy();
+  });
+});
+
+describe("Overview: a day opens its chart, better days, usual vs typical", () => {
+  it("opens the chart of a flag when one of its days is clicked, and selects the day", () => {
+    const picked: string[] = [];
+    const flags = [flag({}), flag({ id: "more_use", title: "More time in use", track: "online_hours", days: ["2026-11-10"] })];
+    render(<Overview tl={makeTl(flags)} person={false} selectedDay={null} onSelectDay={(d) => picked.push(d)} />);
+    expect(screen.queryByRole("img", { name: "Devices quiet at night, per night" })).toBeNull();
+    const [laterNights, moreUse] = screen.getAllByRole("button", { name: "10/11" });
+    fireEvent.click(laterNights);
+    expect(picked).toEqual(["2026-11-10"]);
+    expect(screen.getByRole("button", { name: "Hide quiet window chart" })).toBeTruthy();          // opened
+    fireEvent.click(moreUse);
+    expect(screen.getByRole("button", { name: "Hide Time in use chart" })).toBeTruthy();
+  });
+
+  it("lists better days for clinicians under Better than usual; a measure opens its chart", () => {
+    const tl = makeTl([]);
+    tl.observed!.better_days = [{ date: "2026-11-10", items: [{ track: "online_hours", text: "more chat sessions" }, { track: "quiet_start", text: "earlier night" }] }];
+    render(<Overview tl={tl} person={false} selectedDay={null} onSelectDay={noop} />);
+    expect(screen.getByText("Better than usual")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mon 10/11" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "earlier night" }));
+    expect(screen.getByRole("button", { name: "Hide quiet window chart" })).toBeTruthy();
+  });
+
+  it("shows the person their better days, and a day opens the charts at its measure", () => {
+    const tl = makeTl([]);
+    tl.observed!.better_days = [{ date: "2026-11-10", items: [{ track: "quiet_start", text: "earlier night" }] }];
+    render(<Overview tl={tl} person selectedDay={null} onSelectDay={noop} />);
+    expect(screen.getByRole("heading", { name: "Days that went better than usual" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Hide quiet window chart" })).toBeNull();            // charts closed
+    fireEvent.click(screen.getByRole("button", { name: "Mon 10/11" }));
+    expect(screen.getByRole("button", { name: "Hide quiet window chart" })).toBeTruthy();
+  });
+
+  it("has no better-days card for the person without better days", () => {
+    render(<Overview tl={makeTl([])} person selectedDay={null} onSelectDay={noop} />);
+    expect(screen.queryByText("Days that went better than usual")).toBeNull();
+  });
+
+  it("explains usual and typical next to the legend; the person only gets usual", () => {
+    const tl = makeTl([]);
+    tl.observed!.reference = { source: "pooled", label: "typical (other people's usual weeks)", tracks: { quiet_start: { p16: -90, p50: -30, p84: 30 } } };
+    const { container, unmount } = render(<Overview tl={tl} person={false} selectedDay={null} onSelectDay={noop} />);
+    const help = container.querySelector(".range-help-text")!.textContent!;
+    expect(help).toContain("Ben's own range") ; expect(help).toContain("other people's usual weeks (16th to 84th percentile)");
+    expect(screen.getAllByText(/usual range \(Ben's own usual weeks, mean ± 1 SD\)/).length).toBeGreaterThan(0);
+    expect(within(container.querySelector(".range-help")!).getByRole("link", { name: "More in About the data" })).toBeTruthy();
+    unmount();
+    const { container: c2 } = render(<Overview tl={makeTl([])} person selectedDay={null} onSelectDay={noop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show charts" }));
+    const personHelp = c2.querySelector(".range-help-text")!.textContent!;
+    expect(personHelp).toContain("your own usual weeks");
+    expect(personHelp).not.toContain("Typical");
   });
 });
 

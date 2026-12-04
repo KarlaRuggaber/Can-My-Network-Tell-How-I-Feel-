@@ -1,5 +1,5 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import type { Day, RiskFlag, SeenMarks, Timeline } from "../api";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import type { BetterDay, Day, RiskFlag, SeenMarks, Timeline } from "../api";
 import { axisName, baselineMarkArea, mergeMarkAreas, typicalBand, usualBand } from "../lib/chart";
 import { fmtDay, fmtNum } from "../lib/format";
 import { visitText } from "../lib/metrics";
@@ -24,6 +24,10 @@ type Props = {
   onAsk?: (question: string, focus: string) => void;
 };
 
+/** A flag's or better day's chart to open and scroll to; `at` changes with every click, so the same one works again. */
+type Focus = { track: string; at: number };
+type OnFocus = (track: string, day: string) => void;
+
 const RANGES: [RangeKey, string][] = [["7", "Last 7 days"], ["14", "Last 14 days"], ["30", "Last 30 days"], ["all", "All"]];
 
 /** Track rows of "Day by day" (the quiet window has its own chart). */
@@ -40,12 +44,16 @@ const CSS_VARS = {
 export function Overview(props: Props) {
   const { tl, person, selectedDay, onSelectDay } = props;
   const [showCharts, setShowCharts] = useState(false);
+  const [focus, setFocus] = useState<Focus | null>(null);
   if (!tl.observed) return null;
+  // a day of a flag or a better day: select it, open the chart that shows why, and scroll to it
+  const focusOn: OnFocus = (track, day) => { onSelectDay(day); setShowCharts(true); setFocus({ track, at: Date.now() }); };
 
   if (person) {
     return (
       <div className="ov" style={CSS_VARS}>
         <WeekTable tl={tl} person selectedDay={selectedDay} onSelectDay={onSelectDay} selectable={showCharts} />
+        <BetterDays tl={tl} selectedDay={selectedDay} onPick={focusOn} />
         <section className="card">
           <div className="row-between">
             <div>
@@ -57,7 +65,7 @@ export function Overview(props: Props) {
               <Icon name={showCharts ? "hide" : "show"} size={22} />
             </button>
           </div>
-          {showCharts && <Charts tl={tl} person selectedDay={selectedDay} onSelectDay={onSelectDay} />}
+          {showCharts && <Charts tl={tl} person selectedDay={selectedDay} onSelectDay={onSelectDay} focus={focus} />}
         </section>
       </div>
     );
@@ -65,16 +73,16 @@ export function Overview(props: Props) {
 
   return (
     <div className="ov" style={CSS_VARS}>
-      <Flags {...props} />
+      <Flags {...props} onFocus={focusOn} />
       <section className="card">
-        <Charts tl={tl} person={false} selectedDay={selectedDay} onSelectDay={onSelectDay} />
+        <Charts tl={tl} person={false} selectedDay={selectedDay} onSelectDay={onSelectDay} focus={focus} />
       </section>
     </div>
   );
 }
 
 /** Clinicians and parents: flag tiles with icons, grouped by comparison, ordered by the care-plan purpose. */
-function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk }: Props) {
+function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus }: Props & { onFocus?: OnFocus }) {
   const obs = tl.observed!;
   const name = tl.persona.name;
   const labels = tl.profile.phase_labels;
@@ -95,13 +103,15 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk }: Props) {
         <div className="flag-body">
           <div className="flag-title">
             {title}
-            {kind === "change" && <span className="pill pill-change">to discuss</span>}
-            {f.basis === "reference" && <span className="pill pill-neutral">vs. typical range</span>}
+            {kind === "change" && <span className="pill pill-change">better</span>}
+            {f.basis === "reference" && <span className="pill pill-neutral"
+              title={`Compared with the typical range: other people's usual weeks (16th to 84th percentile), not ${name}'s own.`}>vs. typical range</span>}
           </div>
           <div className="flag-text">{typicalWording(flagSentence(f, name))}</div>
           <div className="flag-days">
             {f.days.map((d) => (
-              <button key={d} className={`chip ${d === selectedDay ? "chip-on" : ""}`} onClick={() => onSelectDay(d)}>{fmtDay(d)}</button>
+              <button key={d} className={`chip ${d === selectedDay ? "chip-on" : ""}`}
+                onClick={() => (onFocus ? onFocus(f.track, d) : onSelectDay(d))} title="Show this day in the chart">{fmtDay(d)}</button>
             ))}
             {onAsk && <button className="link small explain-link" onClick={() => onAsk(
               `Explain the flag "${title}" (${f.basis === "reference" ? "compared with the typical range" : "compared with the usual weeks"}): which days and values led to it, against which range, and what else could explain it (routine, away periods, notes)?`,
@@ -137,9 +147,14 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk }: Props) {
       calm={`Nothing stands out: the recent days are within ${name}'s usual range.`} render={renderFlag} sort={sortFlags} />,
     ref: obs.reference ? <FlagGroup key="ref" title="Compared with the typical range" note={refNote} flags={ref} empty={null}
       calm="Nothing stands out: the recent days are within the typical range." render={renderFlag} sort={sortFlags} /> : null,
-    change: change.length ? <FlagGroup key="change" title="Notable changes, to discuss" flags={change} empty={null}
-      note={<>Clear changes in the other direction (e.g. earlier nights, more contact). Not a risk: worth discussing with {name}.</>}
-      calm="" render={renderFlag} sort={sortFlags} /> : null,
+    change: change.length || (obs.better_days ?? []).length ? (
+      <div key="change" className="flag-group">
+        <h3 className="flag-group-title">Better than usual</h3>
+        <p className="muted small flag-note">Improvements over several days, and single days on which something was clearly
+          better than {name}'s usual weeks. Not a risk: worth looking at together with {name}.</p>
+        {change.length > 0 && <ul className="flags">{sortFlags(change).map(renderFlag)}</ul>}
+        <BetterDayList tl={tl} selectedDay={selectedDay} onPick={onFocus ?? ((_, d) => onSelectDay(d))} />
+      </div>) : null,
   };
   const order: ("own" | "ref" | "change")[] = purpose === "assessment" ? ["ref", "own", "change"]
     : purpose === "treatment" ? ["own", "change", "ref"] : ["own", "ref", "change"];
@@ -157,6 +172,67 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk }: Props) {
       </div>
       {order.map((k) => groups[k])}
     </section>
+  );
+}
+
+/** Better days, newest first: the day (opens the chart of its first measure) and what was better (each opens its chart). */
+function BetterDayList({ tl, selectedDay, onPick }: { tl: Timeline; selectedDay: string | null; onPick: OnFocus }) {
+  const better: BetterDay[] = [...(tl.observed?.better_days ?? [])].reverse();
+  if (better.length === 0) return null;
+  const weekday = new Map(tl.days.map((d) => [d.date, d.weekday]));
+  return (
+    <ul className="better-days">
+      {better.map((b) => (
+        <li key={b.date}>
+          <button className={`chip ${b.date === selectedDay ? "chip-on" : ""}`} onClick={() => onPick(b.items[0].track, b.date)}
+            title="Show this day in the chart">{weekday.get(b.date)} {fmtDay(b.date)}</button>
+          <span className="better-items">
+            {b.items.map((it, i) => (
+              <span key={it.track}>{i > 0 && ", "}
+                <button className="link small" onClick={() => onPick(it.track, b.date)}>{it.text}</button></span>
+            ))}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The person's own view: the days that went better than their usual weeks (expert call 03.12.). */
+function BetterDays({ tl, selectedDay, onPick }: { tl: Timeline; selectedDay: string | null; onPick: OnFocus }) {
+  if (!(tl.observed?.better_days ?? []).length) return null;
+  return (
+    <section className="card">
+      <h2>Days that went better than usual</h2>
+      <p className="sub">Days on which something was clearly better than in your usual weeks. Not a judgement: something
+        to look at, maybe together.</p>
+      <BetterDayList tl={tl} selectedDay={selectedDay} onPick={onPick} />
+    </section>
+  );
+}
+
+/** "#/<person>/<day>/<criterion>/about": the About the data tab of the same person and day. */
+function aboutHref(): string {
+  const parts = window.location.hash.replace(/^#\/?/, "").split("/");
+  while (parts.length < 4) parts.push("");
+  parts[3] = "about";
+  return "#/" + parts.join("/");
+}
+
+/** "?" after the range legend: what "usual" and "typical" mean (expert call 03.12.: what is the population benchmark?). */
+function RangeHelp({ person, name, hasRef }: { person: boolean; name: string; hasRef: boolean }) {
+  return (
+    <details className="range-help" onClick={(e) => e.stopPropagation()}>
+      <summary aria-label="What do usual and typical mean?" title="What do usual and typical mean?">?</summary>
+      <span className="range-help-text">
+        {person
+          ? <><b>Usual</b>: the range of your own usual weeks, so you can see when a day was different for you.</>
+          : <><b>Usual</b>: {name}'s own range, from their usual weeks (the baseline); it shows a change in {name}.{" "}
+              {hasRef && <><b>Typical</b>: the range of other people's usual weeks (16th to 84th percentile); it shows how {name} compares
+                with others.{" "}</>}
+              <a href={aboutHref()}>More in About the data</a></>}
+      </span>
+    </details>
   );
 }
 
@@ -180,8 +256,8 @@ const QUIET_KEYS = ["quiet_start", "quiet_end", "quiet_hours"];
 
 /** Day and night, devices quiet at night, day by day. The person sees them behind "Show charts".
  * Only the day × hour grid is open at first; the other charts open on click. */
-function Charts({ tl, person, selectedDay, onSelectDay }: {
-  tl: Timeline; person: boolean; selectedDay: string | null; onSelectDay: (d: string) => void;
+function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
+  tl: Timeline; person: boolean; selectedDay: string | null; onSelectDay: (d: string) => void; focus?: Focus | null;
 }) {
   const obs = tl.observed!;
   const [range, setRange] = useState<RangeKey>("all");
@@ -204,6 +280,17 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
     if (open) next.add(key); else next.delete(key);
     return next;
   });
+  const [quietOpen, setQuietOpen] = useState(false);
+  const anchor = (key: string) => `chart-${tl.profile.id}-${key}`;
+  // a day picked in "What stands out" or among the better days: open the chart of its measure and scroll to it
+  useEffect(() => {
+    if (!focus) return;
+    const key = QUIET_KEYS.includes(focus.track) ? "quiet" : rows.some((t) => t.key === focus.track) ? focus.track : null;
+    if (!key) return;
+    if (key === "quiet") setQuietOpen(true); else setRowOpen(key, true);
+    const t = window.setTimeout(() => document.getElementById(anchor(key))?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 60);
+    return () => window.clearTimeout(t);
+  }, [focus?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const group = `obs-${tl.profile.id}`;
   const quietDifferent = new Set(person ? [] : days.filter((d) => clearlyDifferent(obs, d, QUIET_KEYS)).map((d) => d.date));
   const hasRef = !!obs.reference && !person;
@@ -212,9 +299,10 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
   const uEnd = usualRange(obs, "quiet_end");
 
   const rangeKeys = (typicalFirst: boolean) => {
-    const usual = <span key="u"><i className="key-usual" /> {whose} usual range (mean ± 1 SD)</span>;
-    const typical = hasRef ? <span key="t"><i className="key-typical" /> typical range (other people)</span> : null;
-    return typicalFirst ? [typical, usual] : [usual, typical];
+    const usual = <span key="u"><i className="key-usual" /> usual range ({whose} own usual weeks, mean ± 1 SD)</span>;
+    const typical = hasRef ? <span key="t"><i className="key-typical" /> typical range (other people's usual weeks, middle two thirds)</span> : null;
+    const help = <RangeHelp key="h" person={person} name={tl.persona.name} hasRef={hasRef} />;
+    return typicalFirst ? [typical, usual, help] : [usual, typical, help];
   };
   const baselineKey = hasBaseline ? <span><i className="key-shade" /> Baseline (usual weeks)</span> : null;
   const differentKey = person
@@ -265,7 +353,7 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
         </p>
       </Collapsible>
 
-      <Collapsible label="quiet window chart" className="chart-section"
+      <Collapsible id={anchor("quiet")} open={quietOpen} onOpenChange={setQuietOpen} label="quiet window chart" className="chart-section"
         head={<>
           <h3 className="chart-title"><Icon name="moon" /> Devices quiet at night</h3>
           {uStart && uEnd && <span className="muted small">usually {fmtClock(uStart.mid)} → {fmtClock(uEnd.mid)}</span>}
@@ -304,7 +392,7 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
           const typTxt = ty && <span key="t" className="muted small typical-txt" title={typicalTitle(ty)}>typical {fmtTrack(t.key, ty.lo)} – {fmtTrack(t.key, ty.hi)}{ty.proxyNote || ty.citation ? " ⓘ" : ""}</span>;
           const nDiff = days.filter((d) => t.sensitive ? (d.observed?.sensitive ?? []).length > 0 : clearlyDifferent(obs, d, t.key, !person)).length;
           return (
-            <Collapsible key={t.key} open={openRows.has(t.key)} onOpenChange={(o) => setRowOpen(t.key, o)} label={`${t.label} chart`} className="track-row"
+            <Collapsible key={t.key} id={anchor(t.key)} open={openRows.has(t.key)} onOpenChange={(o) => setRowOpen(t.key, o)} label={`${t.label} chart`} className="track-row"
               head={<>
                 <span className="track-name"><Icon name={trackIcon(t.key)} /> {t.label}</span>
                 {purpose === "assessment" ? [typTxt, usualTxt] : [usualTxt, typTxt]}

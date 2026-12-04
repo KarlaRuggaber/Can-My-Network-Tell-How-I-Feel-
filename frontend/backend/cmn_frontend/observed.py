@@ -134,6 +134,16 @@ RISKS: list[Risk] = [
          "More regular nights", "went quiet at more regular times than usual"),
 ]
 CHANGE_ICON = "change"
+# Better days (expert call 03.12.: "Saturday evening you were in a better mood, what was going on?"): single days on
+# which a measure was clearly better than the person's usual range, so a "nothing ever changes" can be looked at
+# together. Only measures where the better direction is clear: more or less time in use is neither.
+BETTER_WINDOW = 14
+BETTER_SHORT = {
+    "later_nights": "earlier night", "later_mornings": "earlier morning",
+    "shorter_quiet": "longer quiet window at night", "night_use": "less use at night",
+    "fewer_chats": "more chat sessions", "fewer_sites": "more different sites",
+    "irregular_nights": "more regular nights",
+}
 
 # Needs page addresses, which the gateway never sees: not measurable here. Records and evaluation tables from before
 # 01.12.2026 hold the number of reddit.com packets instead (also ads), so the portal shows no value of it at all.
@@ -457,6 +467,28 @@ def _risk_flags(days: list[dict[str, Any]], dev_key: str, basis: str,
     return flags
 
 
+def better_days(days: list[dict[str, Any]], focus: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Days among the last BETTER_WINDOW complete days of the current phase (not away) with at least one measure
+    clearly better than the person's usual range: the deviation (in SD) at least the risk's threshold, in the
+    improving direction. [{date, items: [{track, text}]}], oldest first. A risk switched off in the care plan has no
+    better day either."""
+    recent = [d for d in days if d["phase"] == "current" and d["complete"] and d["observed"].get("has_data")
+              and d["observed"].get("day_type") != "away_period"][-BETTER_WINDOW:]
+    out = []
+    for d in recent:
+        dev = d["observed"].get("deviation") or {}
+        items = []
+        for r in RISKS:
+            short = BETTER_SHORT.get(r.id)
+            enabled, z_need, _, _ = risk_setting(focus, r.id)
+            zz = dev.get(r.track)
+            if short and enabled and zz is not None and -zz * r.direction >= z_need:
+                items.append({"track": r.track, "text": short})
+        if items:
+            out.append({"date": d["date"], "items": items})
+    return out
+
+
 def _rolling_sd(days: list[dict[str, Any]]) -> None:
     """quiet_start_sd7: SD of the went-quiet time over the last IRREGULAR_WINDOW calendar nights.
 
@@ -649,6 +681,7 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
                   for e, _, _, sv in [risk_setting(focus, r)]},
         "reference": ({k: v for k, v in ref.items() if not k.startswith("_")} if ref else None),
         "flags": flags,
+        "better_days": better_days(days, focus) if changes else [],
         "params": {"active_packets": cutoff, "active_rule": "orgs" if by_orgs else "packets",
                    "active_orgs": active_orgs if by_orgs else None,
                    "active_hostless": active_hostless if by_orgs and active_hostless else None,
