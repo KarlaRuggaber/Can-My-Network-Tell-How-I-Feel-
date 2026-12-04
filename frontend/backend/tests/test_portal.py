@@ -219,6 +219,7 @@ def test_assistant_explains_from_derived_results_only(portal, scripted, monkeypa
     data = fake.calls[-1]["system"][-1]["text"]
     assert "C4 Sleep" in data and "scripted_expectations" in data and PHONE_IP not in data
     assert "unscored_criteria" in data and "C9 Suicidality" in data
+    assert "2 SD" not in data and "mean +" not in data                 # the C9 rule in words, not a formula
     bad = c.post(f"/api/profiles/{scripted}/assistant", json={"messages": [{"role": "assistant", "content": "x"}]})
     assert bad.status_code == 422
 
