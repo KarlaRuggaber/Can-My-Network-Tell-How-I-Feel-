@@ -530,6 +530,30 @@ def group_visits(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]]
     return {g: join_visits(vs) for g, vs in found.items()}
 
 
+def model_help_hits(day_sites: Iterable[tuple[str, dict[str, Any] | None]], groups: dict[str, frozenset[str]],
+                    cats: Categories, marked: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """The sites that count as help only because the model or a public list says so (no fixed help list), over the
+    given days of any number of people: [{host, mark, source, visits, days, last_day}], most visits first. For the
+    clinicians' review in Settings (Thierry, PR 65: correct the classifier's recall in one place); no person is
+    named. `day_sites`: (ISO date, the day record's sites)."""
+    found: dict[str, dict[str, Any]] = {}
+    for day, day_s in day_sites:
+        for h, v in (day_s or {}).items():
+            under = {h, *_suffixes(h)}
+            if is_marked(h, marked) or any(under & groups[g] for g in HELP_GROUPS):
+                continue                                 # marked already, or on a fixed help list
+            if list_category(h, cats.lists)[0] == "help" or cats.info(h)["category"] != "help":
+                continue
+            hit = found.setdefault(h, {"host": h, "mark": clean_host(h) or h,
+                                       "source": "public list" if cats.listed(h)[0] == "help" else "model",
+                                       "visits": 0, "days": set(), "last_day": day})
+            hit["visits"] += int((v or {}).get("visits") or 0)
+            hit["days"].add(day)
+            hit["last_day"] = max(hit["last_day"], day)
+    out = [{**h, "days": len(h["days"])} for h in found.values()]
+    return sorted(out, key=lambda h: (-h["visits"], h["host"]))
+
+
 def help_visits(sites: dict[str, Any] | None, cats: Categories,
                 listed: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Visits to help sites that no fixed list has, joined with `listed` (daily.site_visits of the listed

@@ -917,3 +917,49 @@ def test_the_crisis_flag_names_its_most_visited_sites_for_clinicians_only(tmp_pa
     assert doc.post("/api/sites/not-relevant", json={"host": "no host"}).status_code == 422
     r = doc.post("/api/sites/not-relevant", json={"host": "co.uk"})
     assert r.status_code == 422 and "public suffix" in r.json()["detail"]
+
+
+def test_model_help_hits_are_the_sites_only_the_model_or_a_public_list_calls_help():
+    v = lambda n: {"visits": n, "minutes": 1, "packets": 1, "starts": []}   # noqa: E731
+    cats = sites.Categories(LISTS, {"sleep.example.org": {"category": "help"}, "news.example.org": {"category": "news"}})
+    groups = sites.help_groups(COMMON)
+    days = [("2026-12-01", {"sleep.example.org": v(2), "www.147.ch": v(5), "www.psychologytoday.com": v(1),
+                            "news.example.org": v(9)}),
+            ("2026-12-03", {"sleep.example.org": v(1)}),
+            ("2026-12-02", None)]
+    assert sites.model_help_hits(days, groups, cats) == [
+        {"host": "sleep.example.org", "mark": "sleep.example.org", "source": "model", "visits": 3, "days": 2,
+         "last_day": "2026-12-03"}]                                   # fixed help lists and other kinds left out
+    assert sites.model_help_hits(days, groups, cats, frozenset({"example.org"})) == []   # marked already
+
+
+def test_help_review_lists_model_hits_for_professionals_without_naming_anyone(tmp_path, monkeypatch):
+    import cmn_frontend.api as api_mod
+    monkeypatch.setattr(api_mod, "HELP_REVIEW_DAYS", 100000)          # the fixture's days are in the past
+    s = make_run(tmp_path)
+    export_dataset(DS, s)
+    store = DayStore(s.cache_dir)
+    first = sorted(store.days(DS))[0][0]
+    rec = store.load(DS, first)
+    rec["activity"]["sites"] = {"sleep.example.org": {"visits": 4, "minutes": 3, "packets": 9, "starts": ["23:10"]}}
+    store.save(DS, first, rec)
+    sites.SiteStore(s.home_dir).add({"sleep.example.org": {"category": "help"}})
+    ProfileStore(s).upsert(Profile("tester", "Tester", DS, all_devices=True))
+    users = auth.UserStore(s.home_dir)
+    users.add("doc", "pw-doc", "multi", ["*"], professional=True)
+    users.add("mum", "pw-mum", "multi", ["*"])
+    app = create_app(s)
+
+    def client(name, pw):
+        c = TestClient(app)
+        assert c.post("/api/login", json={"username": name, "password": pw}).status_code == 200
+        return c
+
+    assert client("mum", "pw-mum").get("/api/sites/help-review").status_code == 403
+    doc = client("doc", "pw-doc")
+    r = doc.get("/api/sites/help-review").json()
+    assert r["sites"] == [{"host": "sleep.example.org", "mark": "sleep.example.org", "source": "model", "visits": 4,
+                           "days": 1, "last_day": first.isoformat()}]
+    assert "Tester" not in json.dumps(r) and "tester" not in json.dumps(r)
+    doc.post("/api/sites/not-relevant", json={"host": "sleep.example.org"})
+    assert doc.get("/api/sites/help-review").json()["sites"] == []    # marked: gone from the review

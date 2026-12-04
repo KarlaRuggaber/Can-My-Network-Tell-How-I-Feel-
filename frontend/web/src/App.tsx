@@ -13,6 +13,7 @@ import { AboutData } from "./components/AboutData";
 import { DataLabel } from "./components/DataLabel";
 import { AssistantSettings } from "./components/AssistantSettings";
 import { NotificationSettings } from "./components/NotificationSettings";
+import { HelpSitesReview } from "./components/HelpSitesReview";
 import { NotRelevantSites } from "./components/NotRelevantSites";
 import { Login } from "./components/Login";
 import { Overview } from "./components/Overview";
@@ -120,6 +121,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const warmedFor = useRef<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [seen, setSeen] = useState<SeenMarks>({});
+  const [sitesVersion, setSitesVersion] = useState(0);   // Settings: a mark or undo refreshes both site lists
   // "Explain this" anywhere on the page: open the assistant with the question
   const ask = useCallback((question: string, focus: string) => {
     setAssistantOpen(true);
@@ -280,7 +282,8 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onChanged={(id) => { loadProfiles(id); if (id) { setPid(id); setTl(null); } }} />
           <AssistantSettings />
           <NotificationSettings />
-          <NotRelevantSites />
+          <HelpSitesReview version={sitesVersion} onChanged={() => setSitesVersion((v) => v + 1)} />
+          <NotRelevantSites version={sitesVersion} onChanged={() => setSitesVersion((v) => v + 1)} />
         </>
       )}
 
