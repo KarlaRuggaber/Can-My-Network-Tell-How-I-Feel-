@@ -367,6 +367,7 @@ def test_smtp_uses_implicit_tls_on_465_and_sets_reply_to(monkeypatch):
     s.send("doc@example.org", "Subject", "Text")
     assert sent["where"] == ("smtp.resend.com", 465) and sent["login"] == "resend"
     assert sent["msg"]["From"] == "Meanwhile <meanwhile@notify.example.org>" and sent["msg"]["Reply-To"] == "team@example.org"
+    assert sent["msg"]["Date"] and sent["msg"]["Message-ID"].endswith("@notify.example.org>")   # spam filters want both
     s.reply_to = ""
     s.send("doc@example.org", "Subject", "Text")
     assert sent["msg"]["Reply-To"] is None

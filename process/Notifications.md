@@ -366,6 +366,12 @@ There is no mailbox behind the sender. Either:
   per clinician per day, plus the immediate crisis messages.
 - **Spam:** much less likely than from a fresh Gmail address, because of SPF, DKIM and DMARC on our
   own domain. The test message shows it early.
+- **Junk at GMX (04.12.):** the test and demo emails landed in GMX's junk folder.
+  - **In our hands:** the emails now carry `Date` and `Message-ID`, which `smtplib` doesn't add.
+  - **Not in our hands:** a new sending domain has no reputation yet.
+  - **What helps:** each recipient marks the first email as "not spam" and adds the sender to their
+    address book; mailbox providers learn from that.
+  - **Checked from the HP:** DKIM, SPF and DMARC are in DNS.
 
 ### Privacy
 

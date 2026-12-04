@@ -38,6 +38,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -277,6 +278,10 @@ class SmtpSender:
         msg["From"] = self.sender or self.user
         msg["To"] = to
         msg["Subject"] = subject
+        # smtplib adds neither; mail without them looks like spam to many filters (GMX put the first ones in junk)
+        msg["Date"] = formatdate(localtime=True)
+        domain = parseaddr(str(msg["From"]))[1].rpartition("@")[2] or None
+        msg["Message-ID"] = make_msgid(domain=domain)
         if self.reply_to:
             msg["Reply-To"] = self.reply_to
         msg.set_content(text)
