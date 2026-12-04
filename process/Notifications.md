@@ -173,17 +173,47 @@ every person.
 
 ### What a message says
 
-Default, no names:
+The body says what is new on its own; the subject repeats it for the inbox list (changed on 04.12.
+after the first demo digest, whose body only had the footer). The footer is set off as a signature
+(`-- `).
 
-> **Meanwhile: 2 people have new observations (1 needs a look)**
-> Open the person list (in the tailnet): https://cmn-gateway.tail24b64c.ts.net/
-> Meanwhile is not watched around the clock and is not an emergency service.
+Digest, default (no names):
 
-With names on:
+```
+Subject: Meanwhile: 2 people have new observations (1 needs a look)
 
-> **Meanwhile: new observations for Ben, Maria**
-> Ben: 2 new · Maria: crisis or self-harm sites
-> Open the person list: …
+2 people have new observations since the last email.
+1 of them needs a look.
+
+Open the person list (in the tailnet): https://cmn-gateway.tail24b64c.ts.net/
+
+-- 
+Meanwhile is not watched around the clock and is not an emergency service.
+You get this because notifications are on for your login. Change them under Settings → Notifications.
+```
+
+Digest with names on:
+
+```
+Subject: Meanwhile: new observations for Ben, Maria
+
+New observations since the last email:
+
+Ben: 2 new
+Maria: crisis or self-harm sites, 1 more new
+…
+```
+
+Immediate (crisis or self-harm sites), no names; with names on, "Maria" instead of "1 person":
+
+```
+Subject: Meanwhile: 1 person needs a look
+
+1 person needs a look: new visits to crisis or self-harm sites.
+
+This email comes right away (07:00–21:00) instead of waiting for the daily digest.
+…
+```
 
 Never in a message, whatever the settings:
 
@@ -614,7 +644,7 @@ Only email (option A).
 | Settings section | `frontend/web/src/components/NotificationSettings.tsx` (Settings, below the assistant) |
 | Hourly run on the HP | `frontend/deploy/portal-notify`, `cmn-notify.service`, `cmn-notify.timer` (:25) |
 | SMTP settings | `frontend/deploy/notify.env.example` → `/etc/default/cmn-notify` |
-| Tests | `backend/tests/test_notify.py` (22), `web/src/components/NotificationSettings.test.tsx` (3) |
+| Tests | `backend/tests/test_notify.py` (23), `web/src/components/NotificationSettings.test.tsx` (3) |
 
 ### Differences from the proposal
 

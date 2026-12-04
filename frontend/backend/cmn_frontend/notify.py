@@ -196,26 +196,30 @@ def _people(n: int) -> str:
     return "1 person" if n == 1 else f"{n} people"
 
 
+def _needs(n: int) -> str:
+    return "needs" if n == 1 else "need"
+
+
 def compose(items: list[Item], names: bool, kind: str = "digest") -> tuple[str, str]:
-    """(subject, text). `kind`: "digest" or "immediate" (crisis or self-harm sites only). Never values, times,
-    sites or flag texts; names only with `names`."""
+    """(subject, text). `kind`: "digest" or "immediate" (crisis or self-harm sites only). The text says what is new on
+    its own (the subject only repeats it for the inbox list). Never values, times, sites or flag texts; names only
+    with `names`."""
     by_person: dict[str, list[Item]] = {}
     for it in items:
         by_person.setdefault(it.profile_id, []).append(it)
     urgent = [pid for pid, its in by_person.items() if any(i.sensitive for i in its)]
     first = {pid: its[0].name for pid, its in by_person.items()}
+    day_from, day_to = day_hours()
     if kind == "immediate":
-        if names:
-            subject = f"{PRODUCT_NAME}: {', '.join(first[p] for p in urgent)} need{'s' if len(urgent) == 1 else ''} a look"
-            lines = [f"{first[p]}: crisis or self-harm sites (new)" for p in urgent]
-        else:
-            subject = f"{PRODUCT_NAME}: {_people(len(urgent))} need{'s' if len(urgent) == 1 else ''} a look"
-            lines = []
+        who = ", ".join(first[p] for p in urgent) if names else _people(len(urgent))
+        subject = f"{PRODUCT_NAME}: {who} {_needs(len(urgent))} a look"
+        lines = [f"{who} {_needs(len(urgent))} a look: new visits to crisis or self-harm sites.", "",
+                 f"This email comes right away ({day_from:02d}:00–{day_to:02d}:00) instead of waiting for the daily digest."]
     else:
         n = len(by_person)
         if names:
             subject = f"{PRODUCT_NAME}: new observations for {', '.join(first.values())}"
-            lines = []
+            lines = ["New observations since the last email:", ""]
             for pid, its in by_person.items():
                 if pid in urgent:
                     more = len(its) - 1
@@ -225,12 +229,15 @@ def compose(items: list[Item], names: bool, kind: str = "digest") -> tuple[str, 
         else:
             has = "has" if n == 1 else "have"
             subject = f"{PRODUCT_NAME}: {_people(n)} {has} new observations" + (
-                f" ({len(urgent)} need{'s' if len(urgent) == 1 else ''} a look)" if urgent else "")
-            lines = []
+                f" ({len(urgent)} {_needs(len(urgent))} a look)" if urgent else "")
+            lines = [f"{_people(n)} {has} new observations since the last email."]
+            if urgent:
+                lines.append(f"{len(urgent)} of them {_needs(len(urgent))} a look." if n > 1 else "This person needs a look.")
     url = portal_url()
-    body = lines + ([""] if lines else [])
+    body = lines + [""]
     body += ([f"Open the person list (in the tailnet): {url}", ""] if url else ["Open the person list in the portal.", ""])
-    body += [f"{PRODUCT_NAME} is not watched around the clock and is not an emergency service.",
+    body += ["-- ",
+             f"{PRODUCT_NAME} is not watched around the clock and is not an emergency service.",
              "You get this because notifications are on for your login. Change them under Settings → Notifications."]
     return subject, "\n".join(body) + "\n"
 

@@ -400,5 +400,24 @@ def test_immediate_names_say_new_not_today(home):
     tls["maria"] = timeline(days=[day("2026-12-01"), day("2026-12-02", complete=False, sensitive=True)])
     _, done, box = run(home, tls, at(7))
     _, subject, text = box.sent[0]
-    assert subject == "Meanwhile: Maria needs a look" and "Maria: crisis or self-harm sites (new)" in text
+    assert subject == "Meanwhile: Maria needs a look"
+    assert text.startswith("Maria needs a look: new visits to crisis or self-harm sites.\n")
     assert "today" not in subject + text
+
+
+def test_the_body_says_what_is_new_not_only_the_subject():
+    I = notify.Item
+    items = [I("ben", "Ben", "a", TODAY, False), I("maria", "Maria", "sensitive_sites", TODAY, True),
+             I("maria", "Maria", "b", TODAY, False)]
+    subject, text = notify.compose(items, names=False)
+    assert subject == "Meanwhile: 2 people have new observations (1 needs a look)"
+    assert text.startswith("2 people have new observations since the last email.\n1 of them needs a look.\n")
+    subject, text = notify.compose(items[1:2], names=False)
+    assert text.startswith("1 person has new observations since the last email.\nThis person needs a look.\n")
+    subject, text = notify.compose(items[1:2], names=False, kind="immediate")
+    assert text.startswith("1 person needs a look: new visits to crisis or self-harm sites.\n\n"
+                           "This email comes right away (07:00–21:00)")
+    subject, text = notify.compose(items, names=True)
+    assert text.startswith("New observations since the last email:\n\nBen: 1 new\nMaria: crisis or self-harm sites, 1 more new\n")
+    for _, t in (notify.compose(items, False), notify.compose(items, True), notify.compose(items[1:2], False, "immediate")):
+        assert "\n-- \nMeanwhile is not watched around the clock" in t     # the footer as a signature
