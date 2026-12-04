@@ -234,3 +234,18 @@ def test_the_screen_is_only_for_the_hp_and_the_tailnet_and_names_nobody_by_defau
     s.set_names("10.42.0.121", True)
     assert laptop.get("/api/screen").json()["events"][1]["host"] == "netflix.com"
     assert TestClient(app, client=("100.101.102.103", 50000)).get("/api/screen").status_code == 200   # tailnet
+
+
+@pytest.mark.parametrize("page", ["VISITOR_HTML", "SCREEN_HTML"])
+def test_the_pages_scripts_parse(page, tmp_path):
+    """The pages' JavaScript lives in Python strings, where a quote slips easily (04.12.)."""
+    import re
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = tmp_path / "page.js"
+    js.write_text(re.search(r"<script>(.*)</script>", getattr(dl, page), re.S).group(1))
+    r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

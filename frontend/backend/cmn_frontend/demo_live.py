@@ -600,7 +600,7 @@ async function start() {
   const s = await (await fetch('/api/screen')).json();
   list.innerHTML = ''; tiles.innerHTML = ''; s.devices.forEach((d) => tile(d.device, d.n)); s.events.forEach(row);
   if (s.names_default) document.getElementById('names-note').textContent =
-    'Each phone\'s site names appear here; its owner can switch them off on the phone, then only the kind of site.';
+    "Each phone's site names appear here; its owner can switch them off on the phone, then only the kind of site.";
 }
 const es = new EventSource('/api/screen/stream');
 es.addEventListener('event', (m) => row(JSON.parse(m.data)));
