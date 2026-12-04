@@ -130,14 +130,14 @@
   .appbar-nav { order: 4; flex: 0 0 100%; height: 44px; }
   .appbar-tabs { width: 100%; }
   .appbar-tab { padding: 0 10px; }
-  .appbar-tab:first-child { padding-left: 2px; }
   .appbar-settings { height: 44px; }
   .appbar .pp-pop { right: auto; left: 0; }
 }
 
 /* ---- desktop and tablets: the app bar as Liquid Glass pills (same glass as the phones' tab bar) ----
-   The bar itself becomes a soft frosted edge that fades out downwards, so the page scrolls under it
-   instead of meeting a hard rule. On top float three glass capsules: the section links (selected one
+   The bar itself stays a frosted strip (drawn as before: spread shadow clipped to the bar, so no
+   scrollable width), lighter and with a hairline instead of the ink rule, so the page scrolls under it
+   softly; nothing reaches below the bar. On top float three glass capsules: the section links (selected one
    on a sliding lens, measured in AppBar.tsx), the person picker and the account button. Only above
    640px: phones keep the bottom tab bar and their top bar exactly as they are. */
 .appbar-lens { display: none; }
@@ -155,12 +155,11 @@
     --glass-spring: cubic-bezier(0.22, 1.2, 0.36, 1);
   }
   .appbar { height: 64px; }
-  /* the scroll edge: frosted at the top, gone 18px below the bar (replaces the ink rule) */
-  .appbar::before { left: -100vmax; right: -100vmax; bottom: -18px; box-shadow: none; clip-path: none;
-    background: linear-gradient(180deg, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.78) 62%, rgba(255,255,255,0) 100%);
-    -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
-    -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent); mask-image: linear-gradient(180deg, #000 70%, transparent); }
-  .appbar::after { display: none; }
+  /* the scroll edge: the base strip (spread shadow + clip-path), lighter and more blurred; a hairline
+     instead of the ink rule. Ends at the bar, so the disclaimer line below stays clear. */
+  .appbar::before { background: rgba(255,255,255,0.82); box-shadow: 0 0 0 100vmax rgba(255,255,255,0.82);
+    -webkit-backdrop-filter: blur(16px) saturate(170%); backdrop-filter: blur(16px) saturate(170%); }
+  .appbar::after { background: rgba(38,38,38,0.08); box-shadow: 0 0 0 100vmax rgba(38,38,38,0.08); }
 
   /* section links: one capsule, the selected link on a lens */
   .appbar-nav { align-items: center; }
@@ -206,22 +205,21 @@
     .appbar-brand { min-height: 60px; }
     .appbar-nav { height: 56px; align-items: flex-start; }
     .appbar-tabs { width: auto; max-width: 100%; }
-    .appbar-tab, .appbar-tab:first-child { padding: 0 12px; }
+    .appbar-tab { padding: 0 12px; }
     .appbar-settings { height: 52px; align-items: flex-start; }
-    .appbar::before { bottom: -14px; }
   }
 }
 /* no backdrop blur (older browsers), or the person asked for less transparency or more contrast: solid pills */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   @media (min-width: 641px) {
     :root { --glass-bg: linear-gradient(#fff, #fff); }
-    .appbar::before { background: linear-gradient(180deg, #fff 0%, #fff 70%, rgba(255,255,255,0) 100%); }
+    .appbar::before { background: rgba(255,255,255,0.97); box-shadow: 0 0 0 100vmax rgba(255,255,255,0.97); }
   }
 }
 @media (min-width: 641px) and (prefers-reduced-transparency: reduce), (min-width: 641px) and (prefers-contrast: more) {
   :root { --glass-bg: linear-gradient(#fff, #fff); --glass-sheen: linear-gradient(transparent, transparent);
     --glass-edge: 1px solid var(--border); --glass-lens: var(--beige-soft); }
-  .appbar::before { background: linear-gradient(180deg, #fff 0%, #fff 70%, rgba(255,255,255,0) 100%); }
+  .appbar::before { background: rgba(255,255,255,0.97); box-shadow: 0 0 0 100vmax rgba(255,255,255,0.97); }
   .appbar-tab { color: var(--ink); }
 }
 @media (min-width: 641px) and (prefers-reduced-motion: reduce) {

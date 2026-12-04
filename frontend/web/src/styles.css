@@ -35,9 +35,10 @@
   background: var(--bg);
 }
 * { box-sizing: border-box; }
-html { scroll-padding-top: 72px; }
+/* --appbar-h: the app bar's measured height (AppBar.tsx); 64px on desktop, about 116px in two rows */
+html { scroll-padding-top: max(72px, calc(var(--appbar-h, 56px) + 16px)); }
 body { margin: 0; background: var(--bg); overflow-x: clip; }   /* clip, not hidden: keeps the app bar sticky */
-[id^="metric-"] { scroll-margin-top: 72px; }
+[id^="metric-"] { scroll-margin-top: max(72px, calc(var(--appbar-h, 56px) + 16px)); }
 code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
 h1 { font-family: var(--serif); font-weight: 400; font-size: 38px; line-height: 1.08; margin: 0; letter-spacing: -0.005em; }
 h2 { font-family: var(--serif); font-weight: 400; font-size: 22px; margin: 0; }

@@ -85,6 +85,31 @@ describe("AppBar", () => {
     expect(bar.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
   });
 
+  it("measures the lens once per change of the links, not on every App render", () => {
+    // App passes a new tabs array on every render (e.g. per streamed assistant token)
+    const seen: Element[] = [];
+    const Orig = window.ResizeObserver;
+    window.ResizeObserver = class { observe(el: Element) { seen.push(el); } unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    try {
+      const props = (tabs: AppTab[]) => (
+        <AppBar username="Dr Who" multi tabs={tabs} tab="overview" onTab={() => undefined} onHome={() => undefined}
+          profiles={[]} pid={undefined} onPick={() => undefined} showPicker={false} settings={false}
+          onToggleSettings={() => undefined} backLabel="" myWeek={false} onToggleMyWeek={() => undefined} onLogout={() => undefined} />
+      );
+      const strips = () => seen.filter((el) => el.classList.contains("appbar-tabs")).length;
+      const { rerender } = render(props(TABS.map((t) => ({ ...t }))));
+      expect(strips()).toBe(1);
+      rerender(props(TABS.map((t) => ({ ...t }))));
+      rerender(props(TABS.map((t) => ({ ...t }))));
+      expect(strips()).toBe(1);
+      rerender(props(TABS.map((t) => ({ ...t, dot: undefined }))));
+      expect(strips()).toBe(2);
+      expect(document.documentElement.style.getPropertyValue("--appbar-h")).toMatch(/px$/);
+    } finally {
+      window.ResizeObserver = Orig;
+    }
+  });
+
   it("hides the bottom tab bar while settings are open", () => {
     render(<Harness settings />);
     expect(document.querySelector(".tabbar")).toBeNull();

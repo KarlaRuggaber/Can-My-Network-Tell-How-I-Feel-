@@ -54,6 +54,21 @@ type Props = {
 export function AppBar(p: Props) {
   const strip = useRef<HTMLDivElement>(null);
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const bar = useRef<HTMLElement>(null);
+  // App builds a new tabs array on every render (e.g. every streamed assistant token): the effects
+  // below depend on what the links show, not on the array itself
+  const tabsKey = p.tabs?.map((t) => `${t.key}:${t.label}:${!!t.dot}:${!!t.disabled}`).join("|") ?? "";
+
+  // the bar's height as --appbar-h, so anchors scroll to just below it (styles.css: scroll-padding)
+  useLayoutEffect(() => {
+    const el = bar.current, root = document.documentElement;
+    if (!el) return;
+    const set = () => root.style.setProperty("--appbar-h", `${Math.round(el.getBoundingClientRect().height)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => { ro.disconnect(); root.style.removeProperty("--appbar-h"); };
+  }, []);
 
   // narrow screens: keep the active link inside the scrollable strip
   useEffect(() => {
@@ -61,7 +76,7 @@ export function AppBar(p: Props) {
     if (!s || !el) return;
     const left = el.offsetLeft - 16;
     if (left < s.scrollLeft || el.offsetLeft + el.offsetWidth > s.scrollLeft + s.clientWidth) s.scrollLeft = Math.max(0, left);
-  }, [p.tab, p.tabs]);
+  }, [p.tab, tabsKey]);
 
   // the glass lens under the selected link: measured, since the links differ in width; it slides
   // only after it has been placed once (no glide in from the left on the first paint)
@@ -69,8 +84,10 @@ export function AppBar(p: Props) {
   useLayoutEffect(() => {
     const s = strip.current, l = lens.current;
     if (!s || !l) return;
+    let alive = true;
     const place = () => {
       const el = refs.current[p.tab];
+      if (!alive) return;
       if (!el || !el.offsetWidth) { l.style.opacity = "0"; return; }
       l.style.width = `${el.offsetWidth}px`;
       l.style.transform = `translateX(${el.offsetLeft}px)`;
@@ -82,8 +99,8 @@ export function AppBar(p: Props) {
     ro.observe(s);
     s.querySelectorAll(".appbar-tab").forEach((t) => ro.observe(t));
     document.fonts?.ready.then(place).catch(() => undefined);
-    return () => ro.disconnect();
-  }, [p.tab, p.tabs]);
+    return () => { alive = false; ro.disconnect(); };
+  }, [p.tab, tabsKey]);
 
   const onKey = (e: React.KeyboardEvent, i: number) => {
     const tabs = p.tabs ?? [];
@@ -97,7 +114,7 @@ export function AppBar(p: Props) {
   const initial = (p.username.trim()[0] ?? "?").toUpperCase();
   return (
     <>
-      <header className="appbar">
+      <header className="appbar" ref={bar}>
         <button type="button" className="appbar-brand" onClick={p.onHome} title={PRODUCT_SUBTITLE} aria-label={`${PRODUCT_NAME}, ${PRODUCT_SUBTITLE}: go to Overview`}>
           <Logo className="appbar-logo" />
         </button>
