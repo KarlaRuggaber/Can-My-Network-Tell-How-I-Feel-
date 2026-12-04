@@ -11,9 +11,9 @@ Everything is kept **in memory only**, for the last hour; nothing is written. Th
 
 Two pages, pushed by Server-Sent Events:
 - **/ (the visitor's phone):** its own device only, found by the address it connects from; with site names; a toggle
-  "show my sites on the big screen" (off by default) and "Delete my data".
+  "show my sites on the big screen" (on by default, --names-default) and "Delete my data".
 - **/screen (the presenter's screen):** all demo devices as "Device 1, 2, …", their live volume, and the live stream
-  of sites: by name where the visitor switched it on, otherwise by kind only. Only from the HP itself (an SSH tunnel)
+  of full names (DNS or TLS), by kind only where a visitor switched names off. Only from the HP itself (an SSH tunnel)
   or the tailnet.
 
     python -m cmn_frontend.demo_live --feed /data/feed.ndjson --iface eno1 --iface wg0 \\
@@ -193,7 +193,7 @@ class State:
         return f"Device {d.n}" if d else "Device ?"
 
     def for_screen(self, ip: str, ev: dict[str, Any]) -> dict[str, Any]:
-        """An event for the shared screen: the site's name only where the visitor switched it on."""
+        """An event for the shared screen: the name only while the visitor's switch is on."""
         d = self.devices.get(ip)
         names = bool(d and d.names)
         return {"device": self.label(ip), "n": d.n if d else 0, "ts": ev["ts"],
@@ -636,8 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--exclude-mac", action="append", default=[],
                     help="a MAC to leave out as well, e.g. the access point (repeatable)")
     ap.add_argument("--include", action="append", default=[], help="an address to show anyway (e.g. a test phone)")
-    ap.add_argument("--names-default", choices=("on", "off"), default="off",
-                    help="site names on the big screen before a visitor touches the switch (default off)")
+    ap.add_argument("--names-default", choices=("on", "off"), default="on",
+                    help="site names on the big screen before a visitor touches the switch (default on, Karla 04.12.)")
     ap.add_argument("--listen", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=80)
     a = ap.parse_args(argv)

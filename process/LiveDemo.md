@@ -1,6 +1,7 @@
 # Live demo after the presentation: visitors see their own traffic as it happens
 
-Status: **the live view (`demo-live`, §4) is built and tested with recorded feed lines**; the demo WiFi, the poster,
+Status: **the live view (`demo-live`, §4) is built**, tested with recorded feed lines and live on the HP on 04.12.
+with two phones over the VPN; the demo WiFi, the poster,
 the wipe script and the rehearsal are still open.
 
 Idea (Karla, 04.12.): after the presentation, people can stop by, join our WiFi and watch their data traffic come in
@@ -40,10 +41,13 @@ demo gets a **live view of its own**.
 1. **A live stream of connections:** each new lookup or connection appears as a line within about a second, newest on
    top, e.g.
    ```
-   14:32:05 | Device 3 → instagram.com | social
-   14:32:06 | Device 3 → scontent.cdninstagram.com | social
-   14:32:07 | Device 1 → netflix.com | streaming
+   14:32:05 | Device 3 | DNS → www.instagram.com | social
+   14:32:06 | Device 3 | TLS → scontent-zrh1-1.cdninstagram.com | social
+   14:32:07 | Device 1 | DNS → star-mini.c10r.facebook.com | social
    ```
+   Each line shows the **full name as the phone asked for it** (decided 04.12.), and whether it came from a DNS
+   look-up or from the start of an encrypted connection (TLS/QUIC). The shortened site name is only used to find the
+   kind.
    Each device has its own colour, so you can watch a phone "wake up" when someone opens an app. Apps also talk in the
    background (push, sync), so lines appear even when nobody touches the phone: the network sees activity, not intent.
 2. **Live data volume per device:** bytes per second down and up, updated every second, over the last 60 seconds.
@@ -54,8 +58,8 @@ demo gets a **live view of its own**.
 ### On the visitor's own phone (`http://10.42.0.1`, on the demo WiFi)
 
 - The same live stream and volume, **only for their own device, with site names**.
-- **"Show my sites on the big screen"**, off by default. Until a visitor switches it on, the big screen shows their
-  device with site kinds only ("Device 3 → name hidden | social").
+- **"Show my sites on the big screen"**, **on by default** (decided 04.12., so the screen shows the real names). A
+  visitor who switches it off is shown with site kinds only ("Device 3 | DNS → name hidden | social").
 - **"What we don't see":** no pages, messages or search terms (the same lines as "About the data").
 - **"Delete my data":** removes their device's data right away.
 
@@ -101,7 +105,8 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
     the demo;
   - it leaves out the study devices (the known addresses in `devices.real.csv`);
   - it pushes each event and each second's volume to the pages as it happens (Server-Sent Events).
-- **Two pages:** the big screen (anonymous tiles and kinds; names only where a visitor switched it on) and the visitor
+- **Two pages:** the big screen (anonymous tiles, full names by default, kinds only for phones that switched names
+  off) and the visitor
   page (own device, with names, the toggle and "Delete my data").
 - **Running it:** `frontend/deploy/cmn-demo-live.service` runs `frontend/deploy/demo-live` (the portal image with
   `python -m cmn_frontend.demo_live`), started before the demo and stopped after it, never at boot. Settings and the
@@ -112,6 +117,8 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 
 - **Poster with a QR code:**
   - what is recorded (site names, timing, amount; no content);
+  - that **the names of the sites your phone contacts appear on the big screen**, under "Device n", not your name;
+    you can switch that off at `http://10.42.0.1`, and "Delete my data" removes them;
   - that joining the demo WiFi means agreeing to this;
   - that nothing is kept after the event and it is not used for the research;
   - who to ask.
@@ -122,7 +129,7 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
     `gw_unassigned` Parquet data;
   - writes a short log of what it deleted.
 - **Sensitive sites** (e.g. crisis lines) are treated like every other site (review of PR 70): by name on the big
-  screen where the visitor switched names on, otherwise by kind.
+  screen unless the visitor switched names off, then by kind.
 
 ## 6. Rehearsal (about ½ day, at home, before the event)
 
@@ -130,7 +137,7 @@ the HP directly on the WiFi side, not through Tailscale (through Tailscale every
 - Check:
   - a new site appears on screen in **under 2 seconds**;
   - the volume graph follows a video;
-  - the big screen shows no names without the toggle;
+  - the big screen shows names by default, and only kinds once a phone switches them off;
   - "Delete my data";
   - from a demo phone (review of PR 70):
     - SSH and the portal port on the HP are closed;
