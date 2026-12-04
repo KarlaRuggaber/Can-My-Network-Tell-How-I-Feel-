@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from evaluation import compare, daily, scoring
+from evaluation import calibrate, compare, daily, scoring
 
 
 def test_cliffs_delta():
@@ -106,3 +106,84 @@ def test_peer_external_variant_counts_calls_as_upload():
     finally:
         for mod in (common, bf):
             mod.is_private_ip = original
+
+
+def test_calibrated_band_is_one_sided_and_open():
+    fn = scoring.load_page_functions({})
+    base = pd.Series([10.0, 11, 12, 13, 14, 15, 16, 17, 18, 19])
+    up = calibrate.band(base, +1, "median-p90")
+    mu = lambda x, mf: fn["mf_value"](x, mf["lo"], mf["mid"], mf["hi"], mf["invert"], mf["type"])
+    assert mu(base.median(), up) == 0.0 and mu(1_000.0, up) == pytest.approx(1.0, abs=1e-5)   # far beyond stays 1 (B4)
+    assert 0 < mu(16.0, up) < 1 and mu(5.0, up) == 0.0
+    down = calibrate.band(base, -1, "median-p90")
+    assert mu(base.median(), down) == 0.0 and mu(-1_000.0, down) == pytest.approx(1.0, abs=1e-5)
+    strict = calibrate.band(base, +1, "p90-sd")
+    assert strict["lo"] > up["lo"] and strict["mid"] > up["mid"]
+    assert calibrate.band(pd.Series([3.0] * 5), +1, "median-p90") is None          # constant baseline
+
+
+def test_build_config_drops_constant_metrics_and_keeps_weight_sum():
+    cols = {m: np.linspace(1, 14, 14) for ms in calibrate.SPEC.values() for m in ms}
+    cols["C6_F9_ActivationDelayVsBase28d"] = [np.nan] * 14
+    cfg = calibrate.build_config(pd.DataFrame(cols), "median-p90", "test")
+    assert list(cfg["C6"]) == ["C6_F8_FirstActivityMin"] and cfg["C6"]["C6_F8_FirstActivityMin"]["w"] == 1.0
+    assert "C4_F2_WakeAfter0400Min" not in cfg["C4"] and cfg["core_symptoms"] == ["C1", "C2"]
+    assert sum(s["w"] for s in cfg["C1"].values()) == pytest.approx(1.0)
+    assert cfg["C9"] == {} and "C6_F9_ActivationDelayVsBase28d" in cfg["_calibration"]["left_out"]
+
+
+def test_c9_flag_line_lists_hit_days_per_phase():
+    df = _daily("C9_F1_CrisisLineHits", [0, 0, 0], [0, 2, 0, 1])
+    line = compare.flag_line(df)
+    assert "baseline 0 days" in line and "clinical 2 days (10.11., 12.11.)" in line
+    assert "`C9_F1_CrisisLineHits`" in line
+
+
+def test_c9_flag_follows_the_portal_rule():
+    """Every measurable C9 metric counts, above mean + 2 SD of the baseline; C9_F4 (not measurable) never."""
+    df = _daily("C9_F7_WillInsuranceDownloads", [1, 1, 1, 1], [1, 5, 0])
+    df["C9_F4_SelfHarmForumVisits"] = 9.0
+    line = compare.flag_line(df)
+    assert "clinical 1 days (10.11.)" in line and "C9_F7" in line and "C9_F4" not in line
+
+
+def test_per_persona_folder_with_a_missing_config(tmp_path, monkeypatch):
+    """A persona without <dataset>.json is reported, not a crash; each persona's own calibration in its section."""
+    exp = {"gw_a": {"baseline": "b", "profile": "p", "metrics": {}, "episode": "no"},
+           "gw_b": {"baseline": "b", "profile": "p", "metrics": {}, "episode": "no"}}
+    monkeypatch.setattr(compare, "load_expectations", lambda: exp)
+    cols = {m: np.linspace(1, 28, 28) for ms in calibrate.SPEC.values() for m in ms}
+    for ds in exp:
+        df = pd.DataFrame(cols)
+        df["Date"] = pd.date_range("2026-10-26", periods=28)
+        df["phase"] = ["baseline"] * 14 + ["profile"] * 14
+        df.to_csv(tmp_path / f"{ds}.daily.csv", index=False)
+    cfg_dir = tmp_path / "cfg"
+    calibrate.run(tmp_path, ["gw_b"], cfg_dir, "median-p90", "per-dataset")
+    text = compare.report(tmp_path, cfg_dir, tmp_path / "r.md").read_text()
+    assert "own baseline per persona" in text
+    a, b = text.split("## gw_b")
+    assert "No config for this persona (`gw_a.json`)" in a and "own baseline: gw_b" in b
+
+
+def test_calibrate_default_out_does_not_depend_on_the_folder():
+    from evaluation.daily import APP_DIR
+    assert calibrate.default_out("pooled", "median-p90") == APP_DIR / "fasl_config_gateway.json"
+    assert calibrate.default_out("per-dataset", "p90-sd").parts[-2:] == ("configs", "own-p90-sd")
+
+
+def test_band_is_dropped_when_it_cannot_be_reached():
+    zeros = pd.Series([0.0] * 12 + [5000.0, 9000.0])                   # median = p10 = 0, one outlier
+    assert calibrate.band(zeros, -1, "median-p90", "C2_F6_ProductivityHits") is None
+    share = pd.Series([0.6, 0.8, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])  # p90 already at 1.0
+    assert calibrate.band(share, +1, "p90-sd", "C4_F7_DaytimeIdleRatio0818") is None
+    nights = pd.Series([0.0] * 12 + [1.0, 2.0])                       # 0 on most days, but it can rise
+    assert calibrate.band(nights, +1, "median-p90", "C4_F5_NocturnalMicroSessionCount0106")["lo"] == 0.0
+    low = pd.Series([1.0, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    assert calibrate.band(low, -1, "p90-sd", "C2_F3_ChatSessionCount")["mid"] == 0.0   # clamped at the floor
+
+
+def test_band_ignores_inf():
+    x = pd.Series([1.0, 2, 3, 4, 5, 6, 7, 8, 9, np.inf])
+    mf = calibrate.band(x, +1, "median-p90", "F4_DownUpRatio")
+    assert mf is not None and mf["lo"] == 5.0

@@ -1,4 +1,4 @@
-"""Command line: python -m evaluation {daily,compare}."""
+"""Command line: python -m evaluation {daily,compare,calibrate}."""
 
 from __future__ import annotations
 
@@ -31,6 +31,14 @@ def cmd_compare(args) -> int:
     return 0
 
 
+def cmd_calibrate(args) -> int:
+    from . import calibrate
+    out = Path(args.out).expanduser() if args.out else calibrate.default_out(args.scope, args.rule)
+    for path in calibrate.run(Path(args.eval).expanduser(), args.dataset or DATASETS, out, args.rule, args.scope):
+        print(path)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m evaluation", description="Evaluate the live run against the profiles")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -47,10 +55,22 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(func=cmd_daily)
     c = sub.add_parser("compare", help="baseline vs. clinical phase per persona, against expectations.yaml")
     c.add_argument("--eval", default="~/cmn-data/eval", help="folder with <dataset>.daily.csv")
-    c.add_argument("--config", help="fasl config (default: the app's fasl_config.json, the original thesis config)")
+    c.add_argument("--config", help="fasl config (default: the app's fasl_config.json, the original thesis config); "
+                                    "a folder means one config per persona, <dataset>.json")
     c.add_argument("--out", default="~/cmn-data/eval/report.md")
     c.add_argument("--all-metrics", action="store_true", help="also list every metric that changed")
     c.set_defaults(func=cmd_compare)
+    k = sub.add_parser("calibrate", help="gateway config: thesis bands re-tuned on the baseline days only")
+    k.add_argument("--eval", default="~/cmn-data/eval", help="folder with <dataset>.daily.csv")
+    k.add_argument("--dataset", action="append", help=f"dataset (repeatable; default: {', '.join(DATASETS)})")
+    k.add_argument("--rule", choices=["median-p90", "p90-sd"], default="median-p90",
+                   help="median-p90: mu 0 at the baseline median, 1 at its 90th percentile; "
+                        "p90-sd: 0 at the 90th percentile, 1 one SD further")
+    k.add_argument("--scope", choices=["pooled", "per-dataset"], default="pooled",
+                   help="pooled: one config from all baselines; per-dataset: one per persona from its own baseline")
+    k.add_argument("--out", help="config file (pooled; default: the app's fasl_config_gateway.json) or folder "
+                                 "(per-dataset; default: evaluation/configs/own-<rule>/)")
+    k.set_defaults(func=cmd_calibrate)
     return p
 
 
