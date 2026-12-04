@@ -243,7 +243,46 @@ sudo demo-wipe --yes    # deletes it and writes a log
 ## 6. Rehearsal (about ½ day, at home, before the event)
 
 Already checked over the VPN (§4.3): lines appear within seconds, the volume follows, full names on the big screen,
-the visitor page shows only the own phone, the access point is no device. Still to check on the demo WiFi:
+the visitor page shows only the own phone, the access point is no device.
+
+### Rehearsal on 04.12., 21:30–21:52 (Karla at home)
+
+Setup: the demo WiFi switched on, `demo-live` started with the venue settings (so `demo-firewall` on), the big screen
+through the SSH tunnel, an iPhone and an Android phone on "Meanwhile Demo" (study VPN off).
+
+| Check | Result |
+|---|---|
+| New lines on the big screen | ✅ within seconds, full names with DNS or TLS and the kind |
+| Names switch and "Delete my data" | ✅ "name hidden" once switched off; the phone's lines gone after deleting |
+| Isolation between the two WiFis | ✅ a page on the laptop (study WiFi, `10.42.0.22:8000`) did **not** load on a demo phone; from the HP it did (control) |
+| Demo phone to UniFi on the HP (`10.42.0.1:11443`) | ✅ did not load (`demo-firewall` counted the drops) |
+| Access point | ✅ online in UniFi, not on the big screen |
+| Study WiFi and services | ✅ ran throughout; `demo-firewall` on and off left the ruleset as before |
+| Volume and speed limit with a video | ⏭ skipped (the limit is set in UniFi; volume was seen up to 428 kB/s at the start) |
+| A phone with Private Relay or Private DNS | ⏭ not tried |
+| `demo-wipe` | dry run only; the rehearsal's data is **kept for now** (51 capture files, 5 partitions, 1300 feed lines). To remove it later: `sudo demo-wipe --from 2026-12-04T21:00 --to 2026-12-04T21:52 --yes` (the automatic window only covers demo starts of the last 24 hours) |
+
+**Hotspot.** The HP was switched to Karla's hotspot ("Karla", 2.4 GHz, -64 dBm) over SSH: the netplan file with only
+the hotspot, an automatic undo after 5 minutes (`systemd-run --on-active=300`), `netplan apply` started on its own
+(`systemd-run`) so a dropped SSH session cannot stop it. The HP got `172.20.10.2`, internet in 0.4 s, Tailscale came
+back on its own; afterwards the backed-up file was put back and the HP was on the home WiFi again. **At the venue
+nothing needs switching:** both networks are saved, and without the home WiFi the HP joins the hotspot by itself.
+
+**Data use.** In the first one to two minutes on the hotspot about **190 MB** came in, afterwards only about
+0.3 MB per 30 seconds (about 35 MB an hour without visitors). The burst came from the WiFi side, not from the
+simulations (idle at the time); most likely a device on the **study WiFi**, which has **no speed limit** (e.g. the
+laptop syncing). At the venue: turn off syncing (iCloud, Dropbox, updates) on the presenter laptop and watch the
+hotspot's data counter on the phone.
+
+**Learned:**
+- Phones that have the study VPN must turn it off (or add "Meanwhile Demo" to its exceptions), otherwise they go
+  through the VPN and are left out as study devices.
+- In UniFi, switching the **WiFi Blackout Schedule** off **deletes its entries**; pausing again means entering the
+  seven all-day blocks again (done on 04.12. through UniFi's own settings interface).
+- The direct SSH path over the study WiFi (`kathy@10.42.0.1`) works with the HP's key; the laptop's
+  `known_hosts` still has the old gateway's key for that address, so it needs its own known-hosts entry.
+
+Still to check on the demo WiFi (if there is time before the event):
 
 - Hotspot as internet, 2–3 phones on the demo WiFi.
 - Check:
