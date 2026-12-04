@@ -108,13 +108,32 @@ def fmt(x: float | None) -> str:
     return f"{x:,.0f}" if ax >= 1000 else f"{x:.1f}" if ax >= 10 else f"{x:.3g}"
 
 
+def flag_line(daily: pd.DataFrame, metric: str = "C9_F1_CrisisLineHits") -> str:
+    """C9 as a flag outside the gate (thesis-alignment B8): days with any crisis-line hit, per phase."""
+    if metric not in daily:
+        return f"C9 flag: no `{metric}` column."
+    hit = pd.to_numeric(daily[metric], errors="coerce").fillna(0) > 0
+    parts = []
+    for phase, label in (("baseline", "baseline"), ("profile", "clinical")):
+        days = daily.loc[hit & (daily["phase"] == phase), "Date"]
+        when = f" ({', '.join(pd.to_datetime(days).dt.strftime('%d.%m.'))})" if len(days) else ""
+        parts.append(f"{label} {len(days)} days{when}")
+    return f"C9 flag (any crisis-line hit, outside the gate): {'; '.join(parts)}."
+
+
 def report(eval_dir: Path, cfg_path: Path, out: Path, all_metrics: bool = False) -> Path:
     expectations = load_expectations()
-    cfg = scoring.load_config(cfg_path)
+    per_dataset = cfg_path.is_dir()
+    cfg = scoring.load_config(cfg_path / f"{next(iter(expectations))}.json" if per_dataset else cfg_path)
+    name = f"`{cfg_path.name}/<dataset>.json` (one per persona)" if per_dataset else f"`{cfg_path.name}`"
+    calib = cfg.get("_calibration")
     lines = ["# Live run 25.10–22.11: baseline vs. clinical phase", "",
              f"Daily metrics from `{eval_dir}` (app's metric code, one day at a time). Config for L_k/gate: "
-             f"`{cfg_path.name}` (θ = {cfg.get('theta')}, N = {cfg.get('N')} of M = {cfg.get('M')}, "
+             f"{name} (θ = {cfg.get('theta')}, N = {cfg.get('N')} of M = {cfg.get('M')}, "
              f"core = {cfg.get('core_symptoms')}). Change = |Cliff's d| ≥ {D_CHANGE}.", ""]
+    if calib:
+        lines += [f"Calibrated config (rule `{calib.get('rule')}`, {calib.get('source')}): bands from baseline days "
+                  f"only. Left out: {', '.join(calib.get('left_out', []))}.", ""]
     metric_rows = []
     for ds, exp in expectations.items():
         path = eval_dir / f"{ds}.daily.csv"
@@ -135,6 +154,8 @@ def report(eval_dir: Path, cfg_path: Path, out: Path, all_metrics: bool = False)
                              f"{fmt(r.d)} | {r.observed} | {r.verdict} |")
             metric_rows.append({"dataset": ds, **r.__dict__})
         lines.append("")
+        if per_dataset:
+            cfg = scoring.load_config(cfg_path / f"{ds}.json")
         scores = score_phases(daily, cfg)
         lines += ["| Criterion | Expected (profile) | Days L ≥ θ, baseline | Days L ≥ θ, clinical | Present, clinical |",
                   "|---|---|---|---|---|"]
@@ -149,6 +170,7 @@ def report(eval_dir: Path, cfg_path: Path, out: Path, all_metrics: bool = False)
                       f"**{'yes' if prof.get('episode') else 'no'}** "
                       f"({prof.get('total_present', 0)} present, core present: {prof.get('core_present')}); "
                       f"expected: {exp.get('episode')}.", ""]
+        lines += [flag_line(daily), ""]
         if prof.get("days", 0) < cfg.get("M", 14):
             lines += [f"Note: the clinical phase has {prof.get('days', 0)} of {cfg.get('M', 14)} days so far; "
                       f"a criterion needs L ≥ θ on {cfg.get('N', 6)} of them.", ""]

@@ -11,7 +11,8 @@ evaluation/
     daily.py            daily metrics per dataset: the page's compute_all_daily, one day at a time
     scoring.py          L_k, N-of-M gate, episode: the page's functions, taken from its source with `ast`
     compare.py          baseline vs. clinical phase per metric (Cliff's d) and per criterion, report
-    cli.py              python -m evaluation {daily,compare}
+    calibrate.py        gateway config: the thesis bands re-tuned on the baseline days only (thesis-alignment §4)
+    cli.py              python -m evaluation {daily,compare,calibrate}
   tests/
 ```
 
@@ -31,6 +32,12 @@ python3 -m evaluation daily --dataset gw_mdd_suicidality_a --day 2026-11-12  # o
 python3 -m evaluation compare                                  # -> ~/cmn-data/eval/report.md (+ .metrics.csv)
 python3 -m evaluation compare --config path/to/fasl_config_gateway.json --out ~/cmn-data/eval/report-gateway.md
 python3 -m evaluation compare --all-metrics                    # also every other metric that changed
+# gateway config (thesis-alignment §4): bands from the baseline days only, then the same comparison
+python3 -m evaluation calibrate                                # -> ../app_pcap_to_dsm5/app/fasl_config_gateway.json (pooled)
+python3 -m evaluation compare --config ../app_pcap_to_dsm5/app/fasl_config_gateway.json --out ~/cmn-data/eval-gateway/report-pooled-median-p90.md
+python3 -m evaluation calibrate --scope per-dataset --out ~/cmn-data/eval-gateway/own-median-p90   # one config per persona
+python3 -m evaluation compare --config ~/cmn-data/eval-gateway/own-median-p90 --out ~/cmn-data/eval-gateway/report-own-median-p90.md
+# stricter rule: add --rule p90-sd to calibrate
 # variant: calls and games to the peer stack (10.43.0.0/24) counted as internet up/download
 python3 -m evaluation daily --peer-external --first 2026-10-25 --last 2026-11-22 --out ~/cmn-data/eval-peer
 python3 -m evaluation compare --eval ~/cmn-data/eval-peer --out ~/cmn-data/eval-peer/report.md
@@ -108,3 +115,37 @@ SAD (student → social-anxiety-moderate):
 | `C2_F3_ChatSessionCount`, `C2_F6_ProductivityHits`, `C8_F2_DNSBurstRatePerHour`, `C8_F4_RepeatedQueryRatio60m` | unchanged | | | \|d\| ≤ 0.30 | unchanged (ok) |
 
 **Compared with the preliminary run of 13.11** (4 clinical days), several verdicts moved: MDD `F7_HourlyCV` and `C8_F4` from *opposite* to *no change*, `C2_F3` from *as expected* to *no change*, `C6_F8` from *no change* to *opposite*; SAD `F8` and `C4_F8` from *opposite* to *no change*, `C4_F1` from *changed down* to *changed up*; insomnia `C4_F1` from *no change* to *as expected*, `C4_F4` from *as expected* to *no change*, and `C8_F2` is now unchanged as expected.
+
+
+## Gateway config (calibrated, run of 04.12)
+
+`calibrate.py` implements thesis-alignment §4. The thesis logic (metrics, membership, L_k, N-of-M gate, episode rule) is unchanged; only the config is new:
+
+- **Bands from the baseline days only** (26.10–08.11), never from the clinical phase.
+- **One-sided, open bands** (outer end 1e9): a value far beyond the indicator point stays μ ≈ 1 (B4).
+- **Directions as the thesis defines them**, which fixes C1_F1 and C1_F7 (B9).
+- **C4_F2 left out** (artifact, B3); its weight goes to `C4_F1` onset delay (.35) and `C4_F5` nocturnal micro-sessions (.30).
+- **C6 added** with the DEFAULT_CFG weights; `C6_F9` has no values in the run and is left out (its weight moves to `C6_F8`).
+- **Core = C1 + C2** (B2). **C9** stays out of the gate and is reported as a flag (any crisis-line hit, B8); every report now has that line.
+- Two rules, because there is no clinical data to tune on: `median-p90` (μ = 0 at the baseline median, 1 at its 90th percentile) and `p90-sd` (0 at the 90th percentile, 1 one SD further).
+- Two scopes: `pooled` (one config from all three baselines, as the thesis has one config; written to `app_pcap_to_dsm5/app/fasl_config_gateway.json`, the app still loads `fasl_config.json` by default) and `per-dataset` (each persona's own baseline, the deviation model of the portal).
+
+The `_calibration` key in the file records rule, source and left-out metrics; the app ignores unknown keys.
+
+**Criteria present in the clinical phase** (days with L ≥ θ, baseline / clinical; present = ≥ 6 of 14):
+
+| Config | Insomnia (expected: C4) | MDD (expected: C1, C2, C4, C8; episode borderline) | SAD (expected: none) |
+|---|---|---|---|
+| Thesis `fasl_config.json` | none (C4 1 / 0) | none (C4 6 / 2) | none (C4 7 / 3) |
+| Pooled, median-p90 | **C4 0 / 6**, C2 5 / 6 (see below) | **C4 0 / 9** | none |
+| Pooled, p90-sd | none | none | none |
+| Own baseline, median-p90 | **C4 2 / 6** | **C4 0 / 11** | none (C2 3 / 4, C8 2 / 5) |
+| Own baseline, p90-sd | none | none (C4 0 / 2) | none |
+
+No variant detects an episode (expected only for MDD, borderline). C9 flag: MDD 0 baseline days, 4 clinical days (11., 14., 18., 22.11.); the other personas 0 / 0.
+
+- **Sleep (C4) is detected** for insomnia and MDD once the bands fit the data, and not for SAD; on the MDD baseline never.
+- **C1, C2 and C8 stay below the gate for MDD.** The metrics moved less than the profile's targets (`C2_F1_UniqueSLD` −13 % against −40 to −50 %), calls to the peer stack don't count as upload, `C8_F2` fell instead of rising (less study traffic removed more bursts than the fragmented checks added), and `C8_F4` is already at 0.93 on baseline days.
+- **Pooled bands mistake a person for a symptom:** insomnia's 9-to-5 baseline has 0 productivity hits on most days and fewer chat sessions than the students (median 7 against 14 to 16), so with pooled bands C2 is "present" in its baseline too (5 / 6). Per-persona bands remove that.
+- **The strict rule detects nothing**: the clinical shifts are mostly within one SD beyond the baseline's 90th percentile.
+- Caveat: the baseline counts are in-sample (the same 14 days set the bands), so they are an optimistic false-positive rate.

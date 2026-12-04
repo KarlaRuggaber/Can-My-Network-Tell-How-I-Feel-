@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from evaluation import compare, daily, scoring
+from evaluation import calibrate, compare, daily, scoring
 
 
 def test_cliffs_delta():
@@ -106,3 +106,33 @@ def test_peer_external_variant_counts_calls_as_upload():
     finally:
         for mod in (common, bf):
             mod.is_private_ip = original
+
+
+def test_calibrated_band_is_one_sided_and_open():
+    fn = scoring.load_page_functions({})
+    base = pd.Series([10.0, 11, 12, 13, 14, 15, 16, 17, 18, 19])
+    up = calibrate.band(base, +1, "median-p90")
+    mu = lambda x, mf: fn["mf_value"](x, mf["lo"], mf["mid"], mf["hi"], mf["invert"], mf["type"])
+    assert mu(base.median(), up) == 0.0 and mu(1_000.0, up) == pytest.approx(1.0, abs=1e-5)   # far beyond stays 1 (B4)
+    assert 0 < mu(16.0, up) < 1 and mu(5.0, up) == 0.0
+    down = calibrate.band(base, -1, "median-p90")
+    assert mu(base.median(), down) == 0.0 and mu(-1_000.0, down) == pytest.approx(1.0, abs=1e-5)
+    strict = calibrate.band(base, +1, "p90-sd")
+    assert strict["lo"] > up["lo"] and strict["mid"] > up["mid"]
+    assert calibrate.band(pd.Series([3.0] * 5), +1, "median-p90") is None          # constant baseline
+
+
+def test_build_config_drops_constant_metrics_and_keeps_weight_sum():
+    cols = {m: np.linspace(1, 14, 14) for ms in calibrate.SPEC.values() for m in ms}
+    cols["C6_F9_ActivationDelayVsBase28d"] = [np.nan] * 14
+    cfg = calibrate.build_config(pd.DataFrame(cols), "median-p90", "test")
+    assert list(cfg["C6"]) == ["C6_F8_FirstActivityMin"] and cfg["C6"]["C6_F8_FirstActivityMin"]["w"] == 1.0
+    assert "C4_F2_WakeAfter0400Min" not in cfg["C4"] and cfg["core_symptoms"] == ["C1", "C2"]
+    assert sum(s["w"] for s in cfg["C1"].values()) == pytest.approx(1.0)
+    assert cfg["C9"] == {} and "C6_F9_ActivationDelayVsBase28d" in cfg["_calibration"]["left_out"]
+
+
+def test_c9_flag_line_lists_hit_days_per_phase():
+    df = _daily("C9_F1_CrisisLineHits", [0, 0, 0], [0, 2, 0, 1])
+    line = compare.flag_line(df)
+    assert "baseline 0 days" in line and "clinical 2 days (10.11., 12.11.)" in line
