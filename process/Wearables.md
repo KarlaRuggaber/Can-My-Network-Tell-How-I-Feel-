@@ -159,12 +159,55 @@ asleep" (Detail tab / UI).
 
 ## 11. Apple Health (later, not part of this plan)
 
-Apple Health has no web API: the data only leaves the iPhone through an app on it. Options:
+### The difference from WHOOP
 
-- **"Health Auto Export":** its paid automations send JSON to our own endpoint by REST, which would be reachable
-  through the tailnet or the VPN.
-- **A one-off upload** of the "Export All Health Data" ZIP (one large XML file), read once.
-- **An aggregator** such as Terra or Thryve: paid, and the data goes through them.
+WHOOP keeps the data in its cloud and offers an official API, so the HP can fetch it. Apple Health keeps everything
+on the iPhone and has **no web API**: only an app running on the iPhone can read the data and send it. So instead of
+the HP fetching, **the phone has to send**.
+
+**One condition:** for sleep, Apple Health needs an Apple Watch (or another tracker that writes into Health). An
+iPhone alone records hardly any sleep.
+
+### Options
+
+1. **"Health Auto Export" app (recommended, if it should run continuously)**
+   - **How:** an iOS app that reads Apple Health. Its automations (paid Premium subscription) send the data as JSON to
+     an address we choose, on a schedule.
+   - **Our side:** a new endpoint, e.g. `POST /api/wearables/apple`, with one secret token per person (stored like
+     the WHOOP tokens, owner-only).
+   - **Reaching it:** the phone must reach the portal, through the Tailscale app or through the study VPN that some
+     phones already have (MobileDataVPN.md).
+   - **Limits:**
+     - iOS decides when apps may run in the background, so the data arrives irregularly, at the latest when the app
+       is opened.
+     - How it authenticates (a custom header, or a token in the URL) and its exact JSON format are not confirmed
+       from its docs; that needs a test export first.
+   - **Data:** sleep stages (from an Apple Watch), resting heart rate, HRV, steps and more.
+2. **One-off upload of the Health export (for a demo or a backfill)**
+   - **How:** in the Health app, "Export All Health Data" gives a ZIP with one large XML file. The portal reads it
+     once, through an upload in "My week", streaming the XML rather than loading it whole.
+   - **For:** no subscription and no extra app; it covers the full history.
+   - **Against:** manual only, large files, and the export cannot be limited to a date range.
+3. **An aggregator such as Terra or Thryve**
+   - **How:** their own app collects Apple Health, WHOOP, Garmin and others, and we get one API for all.
+   - **Against:** paid, and the health data goes through another company. More than a prototype needs.
+4. **Our own iOS app with HealthKit**
+   - The cleanest technically, but far too much work before the presentation.
+
+### What stays the same as for WHOOP
+
+- **Storage:** one file per person and night on the HP. Written for both sources from the start (a `source` field:
+  `whoop`, `apple`), so the rest of the portal does not care where a night came from.
+- **Display:** the "asleep" bar next to the quiet window and its tooltip, labelled "(Apple Watch)" instead of
+  "(WHOOP)".
+- **Thesis:** the comparison script (section 7) works on both.
+- **Privacy:** consent, owner-only storage, and a disconnect that deletes everything (here: the person's token and
+  their stored nights).
+
+### Effort
+
+About **one more day** on top of WHOOP, with option 1: the endpoint, per-person tokens, the JSON mapping after a test
+export, and tests. Option 2 (the upload) would be about another day.
 
 ## 12. Open questions
 
@@ -172,6 +215,8 @@ Apple Health has no web API: the data only leaves the iPhone through an app on i
 2. **Parents:** should they see the WHOOP sleep? And HRV and recovery?
 3. **Assistant:** may it get the WHOOP data, which then goes to Anthropic?
 4. **Phase 1:** only the sleep overlay in the quiet chart, with recovery and strain later? (Recommended.)
+5. **Apple Health:** add it after WHOOP with "Health Auto Export" (section 11), and does anyone in the study wear an
+   Apple Watch?
 
 ## 13. Sources
 
