@@ -555,3 +555,7 @@ button.pill-btn:hover { box-shadow: 0 0 0 1px var(--ink); }
 .suggest-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .suggest-list li { border-top: 1px solid var(--line); padding-top: 8px; }
 .suggest-actions { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+
+/* About the data: where the typical range comes from */
+.sources-terms { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 6px; }
+.sources-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 13px; }

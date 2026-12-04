@@ -272,7 +272,8 @@ function Charts({ tl, person, selectedDay, onSelectDay }: {
           {count(quietDifferent.size, "night")}
         </>}>
         <p className="sub">When the devices went quiet and came back online{person ? "" : " (longest stretch without use overlapping 00:00–06:00; a short check at night does not end it)"}.
-          Asleep, away or switched off look the same from the network: this is not sleep.</p>
+          Asleep, away or switched off look the same from the network: this is not sleep. And the reverse: someone can sleep
+          badly or lie awake without touching a device.</p>
         <QuietWindows tl={tl} days={days} person={person} different={quietDifferent} selectedDay={selectedDay} onSelectDay={onSelectDay} />
         <p className="sub band-key">
           <span><i className="key-bar" /> quiet: went quiet → back online</span>

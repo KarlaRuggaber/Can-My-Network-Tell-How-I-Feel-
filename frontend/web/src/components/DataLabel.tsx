@@ -5,17 +5,19 @@ import "./overview.css";
 type Item = { icon: IconName; text: string; detail?: string };
 
 const COLLECTED: Item[] = [
-  { icon: "clock", text: "When your devices are online", detail: "minute by minute, from your home Wi-Fi only" },
+  { icon: "clock", text: "When your devices are online", detail: "minute by minute, from your home Wi-Fi, and on mobile data only if your phone has the study's VPN" },
   { icon: "data", text: "How much they are used", detail: "the amount of traffic per hour, not what it contains" },
-  { icon: "globe", text: "Which sites, by name", detail: "e.g. youtube.com, not the pages or videos on it" },
+  { icon: "globe", text: "Which sites, by name", detail: "e.g. youtube.com, not the pages or videos on it; for AI chatbots like ChatGPT only the time on the site" },
 ];
 
 const NOT_COLLECTED: string[] = [
   "What you read, watch or write",
   "Messages and their content",
   "Search terms",
-  "Who you talk to",
+  "What you ask AI chatbots, and their answers",
+  "Who you talk to, also in games like Roblox and in forums",
   "Where you are",
+  "Whether you sleep: only whether your devices are quiet",
 ];
 
 const deviceIcon = (kind: string): IconName => (/laptop|computer|pc|mac/i.test(kind) ? "laptop" : "phone");

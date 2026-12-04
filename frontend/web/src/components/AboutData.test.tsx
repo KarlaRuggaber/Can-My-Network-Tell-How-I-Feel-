@@ -10,7 +10,8 @@ describe("AboutData", () => {
   it("says what the network cannot see and lists observability for C1–C9", () => {
     const cfg = { criterion_names: names, observability: obs } as unknown as Config;
     render(<AboutData cfg={cfg} focus={["C4"]} />);
-    for (const t of ["No search terms", "No page content", "No message content", "Home Wi-Fi only", "Quiet is not asleep"]) {
+    for (const t of ["No search terms", "No page content", "No message content", "Home Wi-Fi, and mobile data only with the VPN",
+      "Quiet is not asleep", "Not who someone talks to in games and forums", "Not what is asked of AI chatbots"]) {
       expect(screen.getByText(t)).toBeTruthy();
     }
     for (const c of CRIT_KEYS) expect(screen.getByText(`sees ${c}`)).toBeTruthy();

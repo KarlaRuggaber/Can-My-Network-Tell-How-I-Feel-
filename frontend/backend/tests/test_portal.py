@@ -433,3 +433,14 @@ def test_parents_get_no_away_suggestions(portal, monkeypatch):
         == ["bedtime", "wake", "week", "away_from", "away_to"]
     assert [s["field"] for s in got["doc"]["suggestions"]] == ["bedtime", "wake"]
     assert got["doc"]["notes"] == ["No complete days with data in the last four weeks yet."]
+
+
+def test_norms_list_for_clinicians_and_parents_only(portal):
+    doc = login(portal, "doc", "pw-doc")
+    r = doc.get("/api/norms").json()
+    entries = {e["id"]: e for e in r["entries"]}
+    assert entries["maslowsky2014_duration_by_age"]["track"] == "quiet_hours"
+    assert "upper bound" in entries["maslowsky2014_duration_by_age"]["proxy_note"]
+    assert r["sources"]["maslowsky2014"]["url"].startswith("https://") and "rows" not in entries["maslowsky2014_duration_by_age"]
+    assert r["age_band"] in r["age_bands"]
+    assert login(portal, "anna", "pw-anna").get("/api/norms").status_code == 403    # the person never sees typical ranges

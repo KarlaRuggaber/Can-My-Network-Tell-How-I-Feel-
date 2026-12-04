@@ -663,6 +663,17 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
     def me(user: auth.User = Depends(current_user)) -> dict[str, Any]:
         return user.public()
 
+    @app.get("/api/norms")
+    def norms_list(user: auth.User = Depends(multi_user)) -> dict[str, Any]:
+        """The published norms the typical range can be taken from (norms.json), for "About the data". Clinicians and
+        parents only: the person never sees the typical range."""
+        data = norms.load()
+        keep = ("id", "source", "track", "stat", "unit", "label", "location", "proxy_note", "age", "age_note")
+        return {"sources": {k: {f: v.get(f, "") for f in ("citation", "url", "population", "method")}
+                            for k, v in data.get("sources", {}).items()},
+                "entries": [{k: e.get(k) for k in keep} for e in data.get("entries", [])],
+                "age_bands": list(norms.AGE_BANDS), "age_band": norms.age_band()}
+
     @app.get("/api/config")
     def get_config(user: auth.User = Depends(current_user)) -> dict[str, Any]:
         labels, crit_of = _metric_labels(str(settings.app_dir))

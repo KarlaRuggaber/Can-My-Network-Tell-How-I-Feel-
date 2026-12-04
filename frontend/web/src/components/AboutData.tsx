@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import type { Config, CritKey } from "../api";
+import type { Config, CritKey, Observed, ObservedTrack } from "../api";
 import { Icon, type IconName } from "./Icon";
 import { ObservabilityTable } from "./ObservabilityCard";
+import { TypicalRangeSources } from "./TypicalRangeSources";
 
 type Item = { icon: IconName; title: string; text: ReactNode };
 
@@ -11,6 +12,7 @@ export const SEES: Item[] = [
   { icon: "moon", title: "When devices go quiet at night", text: "The longest stretch at night without active use, and when use starts again." },
   { icon: "globe", title: "Which sites and services, by name", text: "Hostnames such as “youtube.com” from DNS look-ups: the site, not the page or the video." },
   { icon: "chat", title: "Chat sessions", text: "Connections to messaging services and how long they last, not who is written to." },
+  { icon: "globe", title: "Time on AI chatbots", text: "That ChatGPT, Claude or Gemini is used and when, like any other site." },
   { icon: "alert", title: "Visits to crisis and self-harm help sites", text: "By hostname only; shown to the care team as a flag, never switched off." },
 ];
 
@@ -19,8 +21,10 @@ export const CANNOT_SEE: Item[] = [
   { icon: "lock", title: "No search terms", text: "What is typed into a search engine is encrypted (HTTPS) and never recorded." },
   { icon: "lock", title: "No page content", text: "No URLs or paths, no text, images or videos of a page; only the site's name." },
   { icon: "lock", title: "No message content", text: "Not what is written or said in chats, calls or e-mails, and not with whom." },
-  { icon: "data", title: "Home Wi-Fi only", text: "Nothing on mobile data, at school, at friends' or on other networks." },
-  { icon: "moon", title: "Quiet is not asleep", text: "A quiet device can mean asleep, away, reading, or the phone switched off; a phone used in bed shortens the quiet window." },
+  { icon: "lock", title: "Not who someone talks to in games and forums", text: "For Roblox, Discord or forums only that the site is used and when; never who someone writes or talks to, or what is said." },
+  { icon: "lock", title: "Not what is asked of AI chatbots", text: "For ChatGPT, Claude or Gemini only the time on the site; never the questions or the answers." },
+  { icon: "data", title: "Home Wi-Fi, and mobile data only with the VPN", text: "On a phone with the study's VPN also on mobile data; without it, nothing on mobile data, at school, at friends' or on other networks." },
+  { icon: "moon", title: "Quiet is not asleep", text: "A quiet device can mean asleep, away, reading, or the phone switched off; a phone used in bed shortens the quiet window. And the reverse: someone can sleep badly or lie awake without touching a device." },
   { icon: "person", title: "Not who is using a device", text: "A shared laptop or tablet counts for the person it is registered to." },
 ];
 
@@ -42,13 +46,16 @@ type Props = {
   /** Criteria in the care plan's focus (highlighted in the observability table). */
   focus?: CritKey[];
   onAsk?: (question: string, focus: string) => void;
+  /** The typical range in use for this person, and the track names (for "Where the typical range comes from"). */
+  reference?: Observed["reference"];
+  tracks?: ObservedTrack[];
 };
 
 /**
- * "About the data" tab: what the network sees and cannot see, and how well each DSM-5 criterion
- * C1–C9 can be observed from it. Mounted by App.tsx as its own tab (T3).
+ * "About the data" tab (clinicians and parents): what the network sees and cannot see, how well each DSM-5 criterion
+ * C1–C9 can be observed from it, and where the typical range comes from. Mounted by App.tsx as its own tab (T3).
  */
-export function AboutData({ cfg, focus = [], onAsk }: Props) {
+export function AboutData({ cfg, focus = [], onAsk, reference, tracks }: Props) {
   return (
     <>
       <section className="card">
@@ -87,6 +94,8 @@ export function AboutData({ cfg, focus = [], onAsk }: Props) {
           <ObservabilityTable cfg={cfg} focus={focus} onAsk={onAsk} />
         </section>
       )}
+
+      <TypicalRangeSources reference={reference} tracks={tracks} />
     </>
   );
 }
