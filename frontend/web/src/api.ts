@@ -153,6 +153,13 @@ export interface TypicalReference {
   // v2 fields, kept
   stats: Record<string, { mean: number; sd: number; n: number }>; n_days: number; people: string[];
 }
+/** Published norms for "About the data" (backend norms.json via /api/norms). */
+export interface NormSourceInfo { citation: string; url: string; population: string; method: string }
+export interface NormEntry {
+  id: string; source: string; track: string | null; stat: string; unit: string; label: string; location: string;
+  proxy_note: string; age?: number[] | null; age_note?: string | null;
+}
+export interface NormsList { sources: Record<string, NormSourceInfo>; entries: NormEntry[]; age_bands: AgeBand[]; age_band: AgeBand }
 /** v3 (K1): typical range per track as percentiles (P16–P84 = central 68 %). */
 export interface ReferenceTrack { p16: number; p50: number; p84: number; n?: number; citation?: string; proxy_note?: string }
 export interface Observed {
@@ -429,6 +436,7 @@ export const api = {
   logout: () => call<{ ok: boolean }>("POST", "/api/logout"),
   me: () => get<Me>("/api/me"),
   config: () => get<Config>("/api/config"),
+  norms: () => get<NormsList>("/api/norms"),
   profiles: () => get<ProfileListItem[]>("/api/profiles"),
   timeline: (id: string, ref?: { reference?: ReferenceSource; age_band?: AgeBand }) =>
     get<Timeline>(`/api/profiles/${enc(id)}${ref ? "?" + new URLSearchParams(ref as Record<string, string>).toString() : ""}`),

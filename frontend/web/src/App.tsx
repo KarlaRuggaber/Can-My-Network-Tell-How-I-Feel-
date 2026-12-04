@@ -416,7 +416,8 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
 
               {tl.status === "ready" && multi && tab === "about" && (
                 <>
-                  <AboutData cfg={cfg} focus={tl.care?.clinical?.criteria ?? []} onAsk={ask} />
+                  <AboutData cfg={cfg} focus={tl.care?.clinical?.criteria ?? []} onAsk={ask}
+                    reference={tl.observed?.reference} tracks={tl.observed?.tracks} />
                   <Assistant request={askReq} open={assistantOpen} onToggle={setAssistantOpen} onRequestHandled={clearAsk} onJump={jump} profileId={tl.profile.id} person={false}
                     focus="about the data" focusInfo={{}} />
                 </>
