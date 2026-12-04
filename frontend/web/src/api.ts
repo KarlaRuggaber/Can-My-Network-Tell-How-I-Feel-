@@ -124,8 +124,12 @@ export interface RiskFlag {
   kind?: "risk" | "change";       // v3 (K1): change = notable change in the other direction, "to discuss"
   icon?: string;                  // v3 (K1): one of the Icon names
   sensitivity?: string;
+  /** Crisis or self-harm flag, professionals only: the most visited sites behind it (expert call 03.12.). */
+  sites?: { host: string; visits: number }[];
 }
 export type FlagKind = "risk" | "change";
+/** A site marked as "not relevant" (no crisis or help site), for everyone; backend sites.NotRelevantStore. */
+export interface NotRelevantSite { host: string; by: string; at: string }
 export type ReferenceSource = "pooled" | "external";
 export type AgeBand = "15-18" | "19-24";
 
@@ -440,6 +444,9 @@ export const api = {
   me: () => get<Me>("/api/me"),
   config: () => get<Config>("/api/config"),
   norms: () => get<NormsList>("/api/norms"),
+  notRelevantSites: () => get<{ sites: NotRelevantSite[] }>("/api/sites/not-relevant"),
+  markNotRelevant: (host: string) => call<{ sites: NotRelevantSite[] }>("POST", "/api/sites/not-relevant", { host }),
+  unmarkNotRelevant: (host: string) => call<{ sites: NotRelevantSite[] }>("DELETE", `/api/sites/not-relevant/${enc(host)}`),
   profiles: () => get<ProfileListItem[]>("/api/profiles"),
   timeline: (id: string, ref?: { reference?: ReferenceSource; age_band?: AgeBand }) =>
     get<Timeline>(`/api/profiles/${enc(id)}${ref ? "?" + new URLSearchParams(ref as Record<string, string>).toString() : ""}`),

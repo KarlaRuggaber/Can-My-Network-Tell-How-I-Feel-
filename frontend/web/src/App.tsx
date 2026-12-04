@@ -13,6 +13,7 @@ import { AboutData } from "./components/AboutData";
 import { DataLabel } from "./components/DataLabel";
 import { AssistantSettings } from "./components/AssistantSettings";
 import { NotificationSettings } from "./components/NotificationSettings";
+import { NotRelevantSites } from "./components/NotRelevantSites";
 import { Login } from "./components/Login";
 import { Overview } from "./components/Overview";
 import { Timeline as TimelineView } from "./components/Timeline";
@@ -279,6 +280,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onChanged={(id) => { loadProfiles(id); if (id) { setPid(id); setTl(null); } }} />
           <AssistantSettings />
           <NotificationSettings />
+          <NotRelevantSites />
         </>
       )}
 
@@ -380,7 +382,8 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
                   {tab === "timeline"
                     ? <TimelineView tl={tl} person={false} notes={notes} onNotes={setNotes} selectedDay={day} onSelectDay={setDay}
                         onOpenDetails={(d) => { setDay(d); setTab("details"); }} onAsk={ask} />
-                    : <Overview tl={tl} person={false} selectedDay={day} onSelectDay={setDay} seen={seen} onSeen={onSeen} onAsk={ask} />}
+                    : <Overview tl={tl} person={false} selectedDay={day} onSelectDay={setDay} seen={seen} onSeen={onSeen} onAsk={ask}
+                      onSitesChanged={() => { api.timeline(tl.profile.id).then(setTl).catch(() => undefined); }} />}
                   <Assistant request={askReq} open={assistantOpen} onToggle={setAssistantOpen} onRequestHandled={clearAsk} onJump={jump} profileId={tl.profile.id} person={false}
                     focus={`${tab}${day ? `, day ${day}` : ""}`} focusInfo={{ day }} />
                 </>

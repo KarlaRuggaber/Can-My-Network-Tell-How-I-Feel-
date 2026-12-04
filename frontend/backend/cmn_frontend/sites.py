@@ -20,7 +20,7 @@ import json
 import os
 import re
 import tempfile
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -271,13 +271,83 @@ class SiteStore:
         return len(new)
 
 
-class Categories:
-    """Category of a (cleaned) hostname: fixed lists, public lists, then stored answers, then unknown."""
+class NotRelevantStore:
+    """<home>/site_not_relevant.json: sites a clinician marked as "not relevant" (no crisis or help site, e.g. a
+    sleep-help page the lists or the model counted as help; expert call 03.12.), for everyone: host -> {by, at}. A
+    marked host and every host under it count in no help group and as no help site. Like the stored answers it
+    shows which sites people visited: owner-only, never in git."""
 
-    def __init__(self, lists: dict[str, str], stored: dict[str, dict[str, Any]] | None = None, lookup: Any = None):
+    FILE = "site_not_relevant.json"
+
+    def __init__(self, home: Path):
+        self.path = Path(home) / self.FILE
+
+    def load(self) -> dict[str, dict[str, Any]]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        hosts = data.get("hosts") if isinstance(data, dict) else None
+        return hosts if isinstance(hosts, dict) else {}
+
+    def _save(self, hosts: dict[str, dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".tmp-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"hosts": hosts}, f, indent=1, sort_keys=True)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.path)
+
+    def add(self, host: str, by: str) -> dict[str, dict[str, Any]]:
+        clean = clean_host(host)
+        if not clean:
+            raise ValueError(f"not a hostname: {host!r}")
+        hosts = self.load()
+        hosts[clean] = {"by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        self._save(hosts)
+        return hosts
+
+    def remove(self, host: str) -> dict[str, dict[str, Any]]:
+        hosts = self.load()
+        if hosts.pop(host, None) is not None:
+            self._save(hosts)
+        return hosts
+
+
+_MARKED: dict[str, tuple[float, frozenset[str]]] = {}
+
+
+def not_relevant(home: Path | None) -> frozenset[str]:
+    """The hosts marked as not relevant (NotRelevantStore), read again when the file changes."""
+    if home is None:
+        return frozenset()
+    path = Path(home) / NotRelevantStore.FILE
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError:
+        return frozenset()
+    hit = _MARKED.get(str(path))
+    if hit is None or hit[0] != mtime:
+        hit = (mtime, frozenset(NotRelevantStore(home).load()))
+        _MARKED[str(path)] = hit
+    return hit[1]
+
+
+def is_marked(host: str, marked: frozenset[str]) -> bool:
+    """The host, or a domain it lies under, was marked as not relevant."""
+    return bool(marked) and bool({host, *_suffixes(host)} & marked)
+
+
+class Categories:
+    """Category of a (cleaned) hostname: fixed lists, public lists, then stored answers, then unknown. A host marked
+    as not relevant (NotRelevantStore) is "other": no help site, also not for the assistant."""
+
+    def __init__(self, lists: dict[str, str], stored: dict[str, dict[str, Any]] | None = None, lookup: Any = None,
+                 marked: frozenset[str] = frozenset()):
         self.lists = lists
         self.stored = stored or {}
         self.lookup = lookup                  # site_lists.Lookup, or None
+        self.marked = marked
 
     def listed(self, host: str) -> tuple[str | None, bool, bool]:
         """(category, final, flag) from the fixed lists, else from the public ones."""
@@ -294,7 +364,7 @@ class Categories:
         except (OSError, ValueError):
             stored = {}                       # the portal still works, with the fixed lists only
         from . import site_lists
-        return cls(fixed_lists(common), stored, site_lists.Lookup(Path(home) / site_lists.FILE))
+        return cls(fixed_lists(common), stored, site_lists.Lookup(Path(home) / site_lists.FILE), not_relevant(home))
 
     def info(self, host: str) -> dict[str, Any]:
         """{"category", "also" (a second kind or None), "service" (whose content server it is, or None),
@@ -321,6 +391,8 @@ class Categories:
         return out
 
     def of(self, host: str) -> str:
+        if is_marked(host, self.marked):
+            return "other"
         cat, final, _ = self.listed(host)
         if final and cat:
             return cat
@@ -395,8 +467,31 @@ def _suffixes(host: str) -> list[str]:
     return [".".join(parts[i:]) for i in range(1, len(parts) - 1)]
 
 
+def _groups_of(h: str, groups: dict[str, frozenset[str]], cats: Categories | None,
+               marked: frozenset[str]) -> list[str]:
+    """The help groups a host of the day counts in (see group_visits)."""
+    if is_marked(h, marked):
+        return []
+    under = {h, *_suffixes(h)}
+    in_groups = [g for g in HELP_GROUPS if under & groups[g]]
+    if not in_groups and cats is not None and list_category(h, cats.lists)[0] != "help" \
+            and cats.info(h)["category"] == "help":
+        return ["mental_health"]
+    return in_groups
+
+
+def group_hosts(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]], cats: Categories | None = None,
+                marked: frozenset[str] = frozenset()) -> dict[str, dict[str, int]]:
+    """Per help group, the day's hosts in it and their visits (as group_visits counts the group)."""
+    out: dict[str, dict[str, int]] = {}
+    for h, v in (sites or {}).items():
+        for g in _groups_of(h, groups, cats, marked):
+            out.setdefault(g, {})[h] = int((v or {}).get("visits") or 0)
+    return out
+
+
 def group_visits(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]],
-                 cats: Categories | None = None) -> dict[str, dict[str, Any]]:
+                 cats: Categories | None = None, marked: frozenset[str] = frozenset()) -> dict[str, dict[str, Any]]:
     """The day's visits per site group, counted from the sites of the day record (day_sites), in place of the
     export's daily.site_visits: sites in `groups` (help_groups), matched by the host or any domain it lies under,
     and with `cats` (professionals) also the help sites on no list (stored answers, public lists) under
@@ -407,13 +502,8 @@ def group_visits(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]]
     sites parents must not see (147.ch). Read when a page is shown: a change to help_sites.py needs no recomputing."""
     found: dict[str, list[dict[str, Any]]] = {}
     for h, v in (sites or {}).items():
-        under = {h, *_suffixes(h)}
-        in_groups = [g for g in HELP_GROUPS if under & groups[g]]
-        for g in in_groups:
+        for g in _groups_of(h, groups, cats, marked):       # a host marked as not relevant counts in none
             found.setdefault(g, []).append(v)
-        if not in_groups and cats is not None and list_category(h, cats.lists)[0] != "help" \
-                and cats.info(h)["category"] == "help":
-            found.setdefault("mental_health", []).append(v)
     return {g: join_visits(vs) for g, vs in found.items()}
 
 

@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import assistant, auth, care as care_mod, fasl, llm, norms, notify, observability, observed, orgs, routine_suggest, setup_assist, site_lists, sites, speech as speech_mod
+from . import assistant, auth, care as care_mod, fasl, llm, metric_names, norms, notify, observability, observed, orgs, routine_suggest, setup_assist, site_lists, sites, speech as speech_mod
 from . import sources as based_on   # the route function `sources` below would shadow the name
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
@@ -207,6 +207,10 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          device_cutoffs=rule["device_cutoffs"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
+    if help_sites is not None:                                   # professionals: which site it was
+        for f in obs["flags"]:
+            if f.get("id") == "sensitive_sites":
+                f["sites"] = crisis_flag_sites(f.get("days") or [], records, settings, help_sites)
     return {
         "profile": {**profile.to_json(), "has_plan": has_plan,
                     "phase_labels": {"baseline": "Baseline", "current": "Clinical" if has_plan else "Recent"}},
@@ -359,6 +363,7 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
     key = (repr(p.to_json()), n_files, newest,
            _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
            _mtime(settings.fasl_config), observed.active_packets(), repr(in_use_rule(p)),
+           _mtime(home / sites.NotRelevantStore.FILE),
            reference_source_default(), norms.age_band(),
            ref_sig if ref_sig is not None else reference_signature(settings), getattr(cats, "cache_key", None))
     hit = _ATTENTION_CACHE.get((p.id, professional))
@@ -411,7 +416,8 @@ def site_categories(settings: Settings) -> sites.Categories:
     """What is known about hostnames: the thesis lists, the public lists and the stored answers. Loaded
     again when the answers or the list file change, so new answers show without a restart."""
     home, app = Path(settings.home_dir), str(Path(settings.app_dir).resolve())
-    key = (str(home), app, _mtime_ns(home / sites.SiteStore.FILE), _mtime_ns(home / site_lists.FILE))
+    key = (str(home), app, _mtime_ns(home / sites.SiteStore.FILE), _mtime_ns(home / site_lists.FILE),
+           _mtime_ns(home / sites.NotRelevantStore.FILE))
     if key not in _CATS_CACHE:
         _CATS_CACHE.clear()               # one entry: the old lookup's connection closes with it
         cats = sites.Categories.load(home, _thesis_lists(settings))
@@ -434,8 +440,9 @@ def shown_site_visits(records: Any, settings: Settings, cats: sites.Categories |
     Kept per person, day and record (`who`: the person's cache name), so a page shown again does not walk the
     day's sites again; a new export of the day, a new help list or new model answers count afresh."""
     groups = sites.help_groups(_thesis_lists(settings), professional=cats is not None)
+    marked = sites.not_relevant(getattr(settings, "home_dir", None))     # for everyone, parents included
     keep = bool(who) and (cats is None or hasattr(cats, "cache_key"))
-    lists_key = (hash(tuple(sorted(groups.items()))), getattr(cats, "cache_key", None))
+    lists_key = (hash(tuple(sorted(groups.items()))), getattr(cats, "cache_key", None), marked)
     if len(_HELP_CACHE) > 20000:
         _HELP_CACHE.clear()
     out: list[dict[str, Any] | None] = []
@@ -447,11 +454,34 @@ def shown_site_visits(records: Any, settings: Settings, cats: sites.Categories |
         key = (who, d.isoformat(), rec.get("computed_at"), rec.get("last_packet"), lists_key)
         visits = _HELP_CACHE.get(key) if keep else None
         if visits is None:
-            visits = sites.group_visits(act["sites"], groups, cats)
+            visits = sites.group_visits(act["sites"], groups, cats, marked)
             if keep:
                 _HELP_CACHE[key] = visits
         out.append({**act, "site_visits": visits, "site_visits_from_sites": True})
     return out
+
+
+# The site groups behind the crisis or self-harm flag: those of the C9 metrics (crisis lines, therapy booking).
+C9_SITE_GROUPS = frozenset(g for k, g in metric_names.SITE_GROUP_OF.items() if k.startswith("C9_"))
+
+
+def crisis_flag_sites(flag_days: list[str], records: Any, settings: Settings, cats: sites.Categories,
+                      top: int = 3) -> list[dict[str, Any]]:
+    """The most visited sites behind the crisis or self-harm flag on its days, for professionals only (expert call
+    03.12.: "you can see which one it was"): [{host, visits}], most visits first. Sites marked as not relevant are
+    left out, as they are when the flag is counted."""
+    groups = sites.help_groups(_thesis_lists(settings), professional=True)
+    marked = sites.not_relevant(settings.home_dir)
+    days = set(flag_days)
+    count: dict[str, int] = {}
+    for d, rec in records:
+        if d.isoformat() not in days:
+            continue
+        for g, hosts in sites.group_hosts((rec.get("activity") or {}).get("sites"), groups, cats, marked).items():
+            if g in C9_SITE_GROUPS:
+                for h, n in hosts.items():
+                    count[h] = count.get(h, 0) + n
+    return [{"host": h, "visits": n} for h, n in sorted(count.items(), key=lambda x: (-x[1], x[0]))[:top]]
 
 
 def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
@@ -554,6 +584,10 @@ class AssistantSettingsBody(BaseModel):
     provider: str | None = None     # "anthropic" | "local"; None: keep the current one
     base_url: str | None = None     # local: OpenAI-compatible endpoint; None: keep
     fallback: bool | None = None    # local: Claude answers when the local model is unreachable; None: keep
+
+
+class SiteBody(BaseModel):
+    host: str
 
 
 class NotifyBody(BaseModel):
@@ -934,6 +968,31 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         else:   # the stored key only goes to the endpoint it was set up for, never to a URL typed here
             key = assistant_cfg.local_key_for(url)
         return llm.check_local(url, body.model.strip(), key, client=llm_client)
+
+    # ---- sites marked as not relevant (professionals; sites.NotRelevantStore, for everyone) ----
+
+    not_relevant_store = sites.NotRelevantStore(settings.home_dir)
+
+    def not_relevant_list() -> dict[str, Any]:
+        return {"sites": [{"host": h, **v} for h, v in sorted(not_relevant_store.load().items())]}
+
+    @app.get("/api/sites/not-relevant")
+    def sites_not_relevant(user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        return not_relevant_list()
+
+    @app.post("/api/sites/not-relevant")
+    def mark_not_relevant(body: SiteBody, user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        """A crisis or help site that is none (expert call 03.12.): it no longer counts as one, for everyone."""
+        try:
+            not_relevant_store.add(body.host, user.username)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return not_relevant_list()
+
+    @app.delete("/api/sites/not-relevant/{host}")
+    def unmark_not_relevant(host: str, user: auth.User = Depends(professional_user)) -> dict[str, Any]:
+        not_relevant_store.remove(host)
+        return not_relevant_list()
 
     # ---- email notifications (professionals only; notify.py) ----
 

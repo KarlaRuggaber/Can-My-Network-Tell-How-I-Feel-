@@ -815,3 +815,84 @@ def test_help_visits_are_kept_per_day_and_record(monkeypatch):
     assert len(calls) == 1
     shown_site_visits([(DAY, {**record, "computed_at": "t2"})], settings, None, "kept-test")
     assert len(calls) == 2                                                          # a new export counts afresh
+
+
+def test_a_site_marked_not_relevant_counts_in_no_group_for_anyone(tmp_path):
+    """Expert call 03.12.: a clinician marks a "crisis" hit as not relevant (e.g. a sleep-help page); it no longer
+    counts in any help group or as a help site, also not for parents, and the flag it alone caused goes away."""
+    from test_observed import _days
+    import cmn_frontend.observed as ob
+    days, acts = _days(10, 7, late_cur=0)
+    i = 11                                                       # C9_F1_CrisisLineHits 500 on this day
+    v = {"visits": 2, "minutes": 4, "packets": 30, "starts": ["10:00"], "spans": [[600, 604]]}
+    records = [(date.fromisoformat(d["date"]), {"activity": {**a, "sites": {"www.143.ch": v} if n == i else {}}})
+               for n, (d, a) in enumerate(zip(days, acts))]
+    base = {"C9_F1_CrisisLineHits": {"mean": 0.0, "sd": 0.0, "n": 10}}
+    settings = SimpleNamespace(app_dir=APP, home_dir=tmp_path)
+
+    def flags(cats):
+        out = ob.build([dict(d) for d in days], shown_site_visits(records, settings, cats), base)
+        return {f["id"]: f for f in out["flags"]}
+
+    assert "sensitive_sites" in flags(sites.Categories(LISTS, {})) and "sensitive_sites" in flags(None)
+    store = sites.NotRelevantStore(tmp_path)
+    store.add("www.143.ch", "doc")                                    # cleaned to the domain, which covers its hosts
+    assert set(store.load()) == {"143.ch"} and store.load()["143.ch"]["by"] == "doc"
+    assert stat.S_IMODE((tmp_path / sites.NotRelevantStore.FILE).stat().st_mode) == 0o600
+    marked = sites.not_relevant(tmp_path)
+    assert sites.is_marked("www.143.ch", marked) and not sites.is_marked("147.ch", marked)
+    assert "sensitive_sites" not in flags(sites.Categories(LISTS, {}, marked=marked))   # clinician
+    assert "sensitive_sites" not in flags(None)                                         # parent
+    assert sites.Categories(LISTS, {}, marked=marked).of("www.143.ch") == "other"      # no help site, also for the assistant
+    store.remove("143.ch")
+    assert sites.not_relevant(tmp_path) == frozenset() and "sensitive_sites" in flags(None)
+    with pytest.raises(ValueError):
+        store.add("not a host", "doc")
+
+
+def test_group_hosts_lists_the_sites_behind_a_group():
+    v1 = {"visits": 3, "minutes": 2, "packets": 1, "starts": []}
+    v2 = {"visits": 1, "minutes": 1, "packets": 1, "starts": []}
+    groups = sites.help_groups(COMMON)
+    got = sites.group_hosts({"www.147.ch": v1, "143.ch": v2, "nzz.ch": v1}, groups)
+    assert got == {"crisis": {"www.147.ch": 3, "143.ch": 1}}
+    assert sites.group_hosts({"www.147.ch": v1}, groups, marked=frozenset({"147.ch"})) == {}
+
+
+def test_the_crisis_flag_names_its_most_visited_sites_for_clinicians_only(tmp_path):
+    """The clinician's crisis flag lists the most visited crisis sites (expert call 03.12.); marking one as not
+    relevant (POST /api/sites/not-relevant, professionals only) removes it, and it can be undone."""
+    s = make_run(tmp_path)
+    export_dataset(DS, s)
+    store = DayStore(s.cache_dir)
+    first = sorted(store.days(DS))[0][0]
+    rec = store.load(DS, first)
+    rec["activity"]["sites"] = {"www.147.ch": {"visits": 3, "minutes": 5, "packets": 9, "starts": ["01:10"], "spans": [[70, 75]]},
+                                "143.ch": {"visits": 1, "minutes": 1, "packets": 2, "starts": ["01:30"], "spans": [[90, 90]]}}
+    store.save(DS, first, rec)
+    ProfileStore(s).upsert(Profile("tester", "Tester", DS, all_devices=True))
+    users = auth.UserStore(s.home_dir)
+    users.add("doc", "pw-doc", "multi", ["*"], professional=True)
+    users.add("mum", "pw-mum", "multi", ["*"])
+    app = create_app(s)
+
+    def client(name, pw):
+        c = TestClient(app)
+        assert c.post("/api/login", json={"username": name, "password": pw}).status_code == 200
+        return c
+
+    import cmn_frontend.api as api_mod
+    settings = s
+    records = list(DayStore(s.cache_dir).days(DS))
+    cats = api_mod.site_categories(settings)
+    assert api_mod.crisis_flag_sites([first.isoformat()], records, settings, cats) == \
+        [{"host": "www.147.ch", "visits": 3}, {"host": "143.ch", "visits": 1}]
+    doc, mum = client("doc", "pw-doc"), client("mum", "pw-mum")
+    assert mum.get("/api/sites/not-relevant").status_code == 403
+    assert mum.post("/api/sites/not-relevant", json={"host": "143.ch"}).status_code == 403
+    r = doc.post("/api/sites/not-relevant", json={"host": "www.147.ch"}).json()
+    assert [x["host"] for x in r["sites"]] == ["147.ch"] and r["sites"][0]["by"] == "doc"     # cleaned: the domain
+    cats = api_mod.site_categories(settings)                                # reloaded: the marks file changed
+    assert api_mod.crisis_flag_sites([first.isoformat()], records, settings, cats) == [{"host": "143.ch", "visits": 1}]
+    assert doc.delete("/api/sites/not-relevant/147.ch").json() == {"sites": []}
+    assert doc.post("/api/sites/not-relevant", json={"host": "no host"}).status_code == 422

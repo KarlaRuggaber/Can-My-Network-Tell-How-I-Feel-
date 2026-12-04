@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Day, RiskFlag, Timeline } from "../api";
 import { DataLabel } from "./DataLabel";
 import { Overview, referencePeople } from "./Overview";
@@ -116,6 +116,39 @@ describe("Overview, clinician view", () => {
     const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(titles.indexOf("Compared with the typical range")).toBeLessThan(titles.indexOf("Compared with Ben's usual weeks"));
     expect(screen.getByText(/typical 15–18 y, actigraphy/)).toBeTruthy();
+  });
+});
+
+describe("Overview: the sites behind the crisis flag (clinicians)", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it("names the most visited sites and marks one as not relevant after a confirmation", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ sites: [{ host: "sleep.example.org", by: "doc", at: "2026-12-04T10:00:00+00:00" }] }));
+    }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const changed = vi.fn();
+    const crisis = flag({ id: "sensitive_sites", title: "Crisis or self-harm sites", track: "sensitive_days", sensitive: true,
+      text: "Visits above the usual level.", sites: [{ host: "sleep.example.org", visits: 3 }, { host: "143.ch", visits: 1 }] });
+    render(<Overview tl={makeTl([crisis])} person={false} selectedDay={null} onSelectDay={noop} onSitesChanged={changed} />);
+    expect(screen.getByText(/Most visited/)).toBeTruthy();
+    expect(screen.getByText("sleep.example.org").parentElement!.textContent).toContain("(3 visits)");
+    const [first] = screen.getAllByRole("button", { name: "not relevant" });
+    fireEvent.click(first);                                    // cancelled: nothing sent
+    expect(calls).toHaveLength(0);
+    fireEvent.click(first);
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(confirm.mock.calls[1][0]).toContain("for every person");
+    expect(calls[0].url).toBe("/api/sites/not-relevant");
+    expect(JSON.parse(String(calls[0].init!.body))).toEqual({ host: "sleep.example.org" });
+  });
+
+  it("shows no sites where the flag has none (parents)", () => {
+    const crisis = flag({ id: "sensitive_sites", title: "Crisis or self-harm sites", track: "sensitive_days", sensitive: true });
+    render(<Overview tl={makeTl([crisis])} person={false} selectedDay={null} onSelectDay={noop} />);
+    expect(screen.queryByText(/Most visited/)).toBeNull();
   });
 });
 
