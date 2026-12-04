@@ -48,6 +48,8 @@ type Props = {
 /**
  * The app bar: wordmark, section links (tabs), person picker and account menu in one sticky row
  * (a second, scrollable row for the links on narrow screens), plus one small disclaimer line.
+ * Above 640px the links sit in a glass capsule with a sliding lens under the selected one, the same
+ * glass as the phones' tab bar below (shell.css).
  */
 export function AppBar(p: Props) {
   const strip = useRef<HTMLDivElement>(null);
@@ -59,6 +61,28 @@ export function AppBar(p: Props) {
     if (!s || !el) return;
     const left = el.offsetLeft - 16;
     if (left < s.scrollLeft || el.offsetLeft + el.offsetWidth > s.scrollLeft + s.clientWidth) s.scrollLeft = Math.max(0, left);
+  }, [p.tab, p.tabs]);
+
+  // the glass lens under the selected link: measured, since the links differ in width; it slides
+  // only after it has been placed once (no glide in from the left on the first paint)
+  const lens = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const s = strip.current, l = lens.current;
+    if (!s || !l) return;
+    const place = () => {
+      const el = refs.current[p.tab];
+      if (!el || !el.offsetWidth) { l.style.opacity = "0"; return; }
+      l.style.width = `${el.offsetWidth}px`;
+      l.style.transform = `translateX(${el.offsetLeft}px)`;
+      l.style.opacity = "1";
+      requestAnimationFrame(() => l.classList.add("placed"));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(s);
+    s.querySelectorAll(".appbar-tab").forEach((t) => ro.observe(t));
+    document.fonts?.ready.then(place).catch(() => undefined);
+    return () => ro.disconnect();
   }, [p.tab, p.tabs]);
 
   const onKey = (e: React.KeyboardEvent, i: number) => {
@@ -89,6 +113,7 @@ export function AppBar(p: Props) {
           <TooltipProvider delayDuration={400}>
             <nav className="appbar-nav" aria-label="Sections">
               <div className="appbar-tabs" role="tablist" aria-label="View" ref={strip}>
+                <span className="appbar-lens" aria-hidden="true" ref={lens} />
                 {p.tabs.map((t, i) => {
                   const active = p.tab === t.key;
                   const subId = `tabsub-${t.key}`;
@@ -101,7 +126,7 @@ export function AppBar(p: Props) {
                           ref={(el) => { refs.current[t.key] = el; }}
                           onClick={() => { if (!t.disabled) p.onTab(t.key); }} onKeyDown={(e) => onKey(e, i)}>
                           {t.icon && <Icon name={t.icon} size={16} />}
-                          <span>{t.label}</span>
+                          <span className="appbar-tab-label" data-label={t.label}>{t.label}</span>
                           {t.dot && <span className="tab-dot" role="img" aria-label="incomplete" title={t.dot} />}
                           <span id={subId} className="sr-only">{t.disabled ?? t.sub}</span>
                         </button>

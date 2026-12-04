@@ -135,6 +135,101 @@
   .appbar .pp-pop { right: auto; left: 0; }
 }
 
+/* ---- desktop and tablets: the app bar as Liquid Glass pills (same glass as the phones' tab bar) ----
+   The bar itself becomes a soft frosted edge that fades out downwards, so the page scrolls under it
+   instead of meeting a hard rule. On top float three glass capsules: the section links (selected one
+   on a sliding lens, measured in AppBar.tsx), the person picker and the account button. Only above
+   640px: phones keep the bottom tab bar and their top bar exactly as they are. */
+.appbar-lens { display: none; }
+@media (min-width: 641px) {
+  :root {
+    --glass-bg: linear-gradient(180deg, rgba(255,255,255,0.78), rgba(255,255,255,0.58));
+    --glass-sheen: radial-gradient(120% 140% at 30% -40%, rgba(255,255,255,0.9), rgba(255,255,255,0) 55%);
+    --glass-blur: blur(24px) saturate(180%);
+    --glass-edge: 1px solid rgba(255,255,255,0.75);
+    --glass-shadow: 0 6px 20px rgba(38,38,38,0.07), 0 1px 2px rgba(38,38,38,0.05),
+      inset 0 1px 0 rgba(255,255,255,0.95), inset 0 -1px 0 rgba(38,38,38,0.05), 0 0 0 0.5px rgba(38,38,38,0.14);
+    --glass-hover: rgba(38,38,38,0.045);
+    --glass-lens: rgba(38,38,38,0.075);
+    --glass-lens-shadow: inset 0 0 0 0.5px rgba(38,38,38,0.06), inset 0 1px 1px rgba(255,255,255,0.6);
+    --glass-spring: cubic-bezier(0.22, 1.2, 0.36, 1);
+  }
+  .appbar { height: 64px; }
+  /* the scroll edge: frosted at the top, gone 18px below the bar (replaces the ink rule) */
+  .appbar::before { left: -100vmax; right: -100vmax; bottom: -18px; box-shadow: none; clip-path: none;
+    background: linear-gradient(180deg, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.78) 62%, rgba(255,255,255,0) 100%);
+    -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
+    -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent); mask-image: linear-gradient(180deg, #000 70%, transparent); }
+  .appbar::after { display: none; }
+
+  /* section links: one capsule, the selected link on a lens */
+  .appbar-nav { align-items: center; }
+  .appbar-tabs { position: relative; isolation: isolate; align-items: center; gap: 2px; height: 42px; padding: 4px; border-radius: 999px;
+    background: var(--glass-sheen), var(--glass-bg); border: var(--glass-edge); box-shadow: var(--glass-shadow);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+  .appbar-lens { display: block; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 0; width: 0; opacity: 0; border-radius: 999px;
+    background: var(--glass-lens); box-shadow: var(--glass-lens-shadow); pointer-events: none; }
+  .appbar-lens.placed { transition: transform 380ms var(--glass-spring), width 380ms var(--glass-spring), opacity 160ms ease; }
+  .appbar-tab { height: 32px; padding: 0 14px; border-radius: 999px; color: var(--text2); letter-spacing: 0.005em;
+    transition: color 160ms ease, background-color 160ms ease, transform 160ms ease; }
+  .appbar-tab:hover:not(.disabled):not(.active) { color: var(--ink); background: var(--glass-hover); }
+  .appbar-tab.active { color: var(--ink); font-weight: 700; box-shadow: none; }
+  .appbar-tab:active:not(.disabled) { transform: scale(0.96); }
+  .appbar-tab .icon { flex: none; }
+  .appbar-tab.active .icon { stroke-width: 2.1; }
+  /* reserve the bold width, so the links do not shift when the selection moves */
+  .appbar-tab-label { display: inline-flex; flex-direction: column; }
+  .appbar-tab-label::after { content: attr(data-label); content: attr(data-label) / ""; height: 0; overflow: hidden; visibility: hidden;
+    font-weight: 700; pointer-events: none; user-select: none; }
+  .appbar-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 999px; }
+  .appbar .tab-dot { margin-left: -2px; }
+
+  /* person picker and account: matching glass pills */
+  .appbar .pp-trigger, .appbar-account, .appbar-back {
+    background: var(--glass-sheen), var(--glass-bg); border: var(--glass-edge); box-shadow: var(--glass-shadow);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+    transition: background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
+  .appbar .pp-trigger { height: 42px; padding: 4px 16px; border-radius: 999px; }
+  .appbar-account { height: 42px; padding: 4px 14px 4px 5px; }
+  .appbar-back { height: 36px; padding: 0 14px; border-radius: 999px; color: var(--ink); }
+  .appbar .pp-trigger:hover, .appbar-account:hover, .appbar-account[aria-expanded="true"], .appbar-back:hover,
+  .appbar .pp-trigger[aria-expanded="true"] {
+    background: linear-gradient(var(--glass-hover), var(--glass-hover)), var(--glass-sheen), var(--glass-bg); border-color: rgba(255,255,255,0.75); }
+  .appbar .pp-trigger:active, .appbar-account:active, .appbar-back:active { transform: scale(0.98); }
+  .appbar .pp-trigger:focus-visible, .appbar-account:focus-visible, .appbar-back:focus-visible,
+  .appbar-brand:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .appbar-avatar { width: 32px; height: 32px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.18); }
+
+  /* two rows (narrow page): the capsule sits on its own row, as wide as its links, scrolling if needed */
+  @container page (max-width: 1020px) {
+    .appbar { height: auto; gap: 0 10px; }
+    .appbar-brand { min-height: 60px; }
+    .appbar-nav { height: 56px; align-items: flex-start; }
+    .appbar-tabs { width: auto; max-width: 100%; }
+    .appbar-tab, .appbar-tab:first-child { padding: 0 12px; }
+    .appbar-settings { height: 52px; align-items: flex-start; }
+    .appbar::before { bottom: -14px; }
+  }
+}
+/* no backdrop blur (older browsers), or the person asked for less transparency or more contrast: solid pills */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  @media (min-width: 641px) {
+    :root { --glass-bg: linear-gradient(#fff, #fff); }
+    .appbar::before { background: linear-gradient(180deg, #fff 0%, #fff 70%, rgba(255,255,255,0) 100%); }
+  }
+}
+@media (min-width: 641px) and (prefers-reduced-transparency: reduce), (min-width: 641px) and (prefers-contrast: more) {
+  :root { --glass-bg: linear-gradient(#fff, #fff); --glass-sheen: linear-gradient(transparent, transparent);
+    --glass-edge: 1px solid var(--border); --glass-lens: var(--beige-soft); }
+  .appbar::before { background: linear-gradient(180deg, #fff 0%, #fff 70%, rgba(255,255,255,0) 100%); }
+  .appbar-tab { color: var(--ink); }
+}
+@media (min-width: 641px) and (prefers-reduced-motion: reduce) {
+  .appbar-lens.placed { transition: none; }
+  .appbar-tab, .appbar .pp-trigger, .appbar-account, .appbar-back { transition: none; }
+  .appbar-tab:active:not(.disabled), .appbar .pp-trigger:active, .appbar-account:active, .appbar-back:active { transform: none; }
+}
+
 /* ---- phones: floating glass tab bar at the bottom (iOS tab bar pattern) ----
    Glass: translucent white over a strong blur, a bright top edge, a soft ink shadow; the selected
    tab sits on a sliding lens. Ink for the selected tab (red is for alerts only). */
