@@ -533,9 +533,10 @@ def group_visits(sites: dict[str, Any] | None, groups: dict[str, frozenset[str]]
 def model_help_hits(day_sites: Iterable[tuple[str, dict[str, Any] | None]], groups: dict[str, frozenset[str]],
                     cats: Categories, marked: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """The sites that count as help only because the model or a public list says so (no fixed help list), over the
-    given days of any number of people: [{host, mark, source, visits, days, last_day}], most visits first. For the
-    clinicians' review in Settings (Thierry, PR 65: correct the classifier's recall in one place); no person is
-    named. `day_sites`: (ISO date, the day record's sites)."""
+    given days of any number of people: [{host, mark, source, visits, dates, last_day}], most visits first. `dates`
+    counts calendar dates: two people on the same day are one date (no person is counted or named). For the
+    clinicians' review in Settings (Thierry, PR 65: correct the classifier's recall in one place). `day_sites`:
+    (ISO date, the day record's sites)."""
     found: dict[str, dict[str, Any]] = {}
     for day, day_s in day_sites:
         for h, v in (day_s or {}).items():
@@ -546,11 +547,11 @@ def model_help_hits(day_sites: Iterable[tuple[str, dict[str, Any] | None]], grou
                 continue
             hit = found.setdefault(h, {"host": h, "mark": clean_host(h) or h,
                                        "source": "public list" if cats.listed(h)[0] == "help" else "model",
-                                       "visits": 0, "days": set(), "last_day": day})
+                                       "visits": 0, "dates": set(), "last_day": day})
             hit["visits"] += int((v or {}).get("visits") or 0)
-            hit["days"].add(day)
+            hit["dates"].add(day)
             hit["last_day"] = max(hit["last_day"], day)
-    out = [{**h, "days": len(h["days"])} for h in found.values()]
+    out = [{**h, "dates": len(h["dates"])} for h in found.values()]
     return sorted(out, key=lambda h: (-h["visits"], h["host"]))
 
 

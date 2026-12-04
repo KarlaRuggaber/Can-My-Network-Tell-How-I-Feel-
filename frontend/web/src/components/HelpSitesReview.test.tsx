@@ -10,14 +10,14 @@ describe("HelpSitesReview", () => {
       calls.push({ url, init });
       if (url === "/api/sites/help-review")
         return new Response(JSON.stringify({ window_days: 30, sites: [
-          { host: "www.sleep.example.org", mark: "sleep.example.org", source: "model", visits: 4, days: 2, last_day: "2026-12-03" }] }));
+          { host: "www.sleep.example.org", mark: "sleep.example.org", source: "model", visits: 4, dates: 2, last_day: "2026-12-03" }] }));
       return new Response(JSON.stringify({ sites: [] }));
     }));
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const changed = vi.fn();
     render(<HelpSitesReview onChanged={changed} />);
     expect(await screen.findByText("www.sleep.example.org")).toBeTruthy();
-    expect(screen.getByText(/4 visits on 2 days, last 03\/12, by the model/)).toBeTruthy();
+    expect(screen.getByText(/4 visits on 2 dates, last 03\/12, by the model/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "not relevant" }));
     await waitFor(() => expect(changed).toHaveBeenCalled());
     const post = calls.find((c) => c.init?.method === "POST")!;

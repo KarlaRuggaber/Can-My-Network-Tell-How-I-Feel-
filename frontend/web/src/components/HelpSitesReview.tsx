@@ -40,7 +40,7 @@ export function HelpSitesReview({ version = 0, onChanged }: { version?: number; 
           {data.sites.map((h) => (
             <li key={h.host}>
               <b>{h.host}</b>{" "}
-              <span className="muted">{h.visits === 1 ? "1 visit" : `${h.visits} visits`} on {h.days === 1 ? "1 day" : `${h.days} days`},
+              <span className="muted">{h.visits === 1 ? "1 visit" : `${h.visits} visits`} on {h.dates === 1 ? "1 date" : `${h.dates} dates`},
                 last {fmtDay(h.last_day)}, by the {h.source}</span>{" "}
               <button className="link small" disabled={busy !== null} onClick={() => mark(h)}
                 title={`Not a help site: stop counting ${h.mark} and the sites under it, for everyone`}>

@@ -928,9 +928,22 @@ def test_model_help_hits_are_the_sites_only_the_model_or_a_public_list_calls_hel
             ("2026-12-03", {"sleep.example.org": v(1)}),
             ("2026-12-02", None)]
     assert sites.model_help_hits(days, groups, cats) == [
-        {"host": "sleep.example.org", "mark": "sleep.example.org", "source": "model", "visits": 3, "days": 2,
+        {"host": "sleep.example.org", "mark": "sleep.example.org", "source": "model", "visits": 3, "dates": 2,
          "last_day": "2026-12-03"}]                                   # fixed help lists and other kinds left out
     assert sites.model_help_hits(days, groups, cats, frozenset({"example.org"})) == []   # marked already
+    two_people = [("2026-12-01", {"sleep.example.org": v(1)}), ("2026-12-01", {"sleep.example.org": v(1)})]
+    assert sites.model_help_hits(two_people, groups, cats)[0]["dates"] == 1          # one date, two visits
+    assert sites.model_help_hits(two_people, groups, cats)[0]["visits"] == 2
+
+
+def test_day_store_skips_older_files_before_reading_them(tmp_path):
+    store = DayStore(tmp_path)
+    for d in ("2026-11-01", "2026-12-01"):
+        store.save("ds", date.fromisoformat(d), {"metrics": {}})
+    (tmp_path / "ds" / "2026-10-01.json").write_text("not json")       # would be skipped as unreadable anyway
+    (tmp_path / "ds" / "2026-11-15.json").write_text("{}")
+    got = [d.isoformat() for d, _ in store.days("ds", date(2026, 11, 15))]
+    assert got == ["2026-11-15", "2026-12-01"]
 
 
 def test_help_review_lists_model_hits_for_professionals_without_naming_anyone(tmp_path, monkeypatch):
@@ -959,7 +972,7 @@ def test_help_review_lists_model_hits_for_professionals_without_naming_anyone(tm
     doc = client("doc", "pw-doc")
     r = doc.get("/api/sites/help-review").json()
     assert r["sites"] == [{"host": "sleep.example.org", "mark": "sleep.example.org", "source": "model", "visits": 4,
-                           "days": 1, "last_day": first.isoformat()}]
+                           "dates": 1, "last_day": first.isoformat()}]
     assert "Tester" not in json.dumps(r) and "tester" not in json.dumps(r)
     doc.post("/api/sites/not-relevant", json={"host": "sleep.example.org"})
     assert doc.get("/api/sites/help-review").json()["sites"] == []    # marked: gone from the review

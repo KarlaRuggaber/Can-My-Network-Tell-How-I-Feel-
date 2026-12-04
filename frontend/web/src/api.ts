@@ -131,7 +131,7 @@ export type FlagKind = "risk" | "change";
 /** A site behind the crisis flag: `mark` is the domain a "not relevant" mark covers; crisis-list sites are not markable. */
 export interface FlagSite { host: string; visits: number; mark: string; markable: boolean }
 /** Settings: a site only the model or a public list counted as help (backend sites.model_help_hits), over all people. */
-export interface HelpHit { host: string; mark: string; source: "model" | "public list"; visits: number; days: number; last_day: string }
+export interface HelpHit { host: string; mark: string; source: "model" | "public list"; visits: number; dates: number; last_day: string }
 /** A site marked as "not relevant" (no crisis or help site), for everyone; backend sites.NotRelevantStore. */
 export interface NotRelevantSite { host: string; by: string; at: string }
 export type ReferenceSource = "pooled" | "external";
