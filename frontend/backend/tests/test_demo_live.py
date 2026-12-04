@@ -35,7 +35,10 @@ def test_feed_lines_become_one_line_per_site_and_device():
     s = state()
     assert s.add_feed(feed("10.42.0.120", "www.instagram.com", 1000.0, "dns"))["kind"] == "social"
     assert s.add_feed(feed("10.42.0.120", "instagram.com", 1003.0, "sni")) is None   # the same site within 15 s
-    assert s.add_feed(feed("10.42.0.120", "instagram.com", 1020.0)) is not None      # later again: a new line
+    assert s.add_feed(feed("10.42.0.120", "instagram.com", 1012.0)) is None
+    assert s.add_feed(feed("10.42.0.120", "instagram.com", 1016.0)) is not None      # polled every few seconds: a
+    assert s.add_feed(feed("10.42.0.120", "instagram.com", 1024.0)) is None          # line every 15 s (review PR 72)
+    assert s.add_feed(feed("10.42.0.120", "instagram.com", 1032.0)) is not None
     assert s.add_feed(feed("10.42.0.121", "netflix.com"))["kind"] == "streaming"
     assert s.add_feed(feed("10.42.0.120", "1.0.42.10.in-addr.arpa", typ="dns")) is None   # reverse lookup
     assert s.add_feed(feed("10.42.0.120", "iPhone", typ="hostname")) is None             # a device name, not a site
@@ -67,6 +70,19 @@ def test_bytes_per_device_and_second_down_and_up():
     assert s.volumes() == {"Device 1": [1500, 300]}
 
 
+def test_the_access_point_and_broadcasts_are_no_devices():
+    """Review of PR 72: the AP (left out by its MAC only) and 10.42.0.255 got tiles through their volume."""
+    ap = "8c:30:66:00:00:01"
+    s = state(exclude_macs=frozenset({ap}))
+    assert s.add_feed(feed("10.42.0.23", "example.com", 999.0, "dns", mac=ap)) is None
+    s.add_bytes(999.0, "10.42.0.23", "10.42.0.1", 300, ap, "00:11:22:33:44:55")          # the AP to its controller
+    s.add_bytes(999.0, "10.42.0.1", "10.42.0.23", 300, "00:11:22:33:44:55", ap)
+    s.add_bytes(999.0, "10.42.0.50", "10.42.0.255", 120, "02:00:00:00:00:50", "ff:ff:ff:ff:ff:ff")   # a broadcast
+    s.add_bytes(999.0, "10.42.2.21", "10.42.2.255", 80)                                   # wg0: no MACs
+    assert sorted(s.devices) == ["10.42.0.50", "10.42.2.21"]
+    assert not s.is_demo("10.42.0.0") and not s.is_demo("10.42.2.0")
+
+
 def test_the_screen_names_a_site_only_where_the_visitor_switched_it_on():
     s = state()
     ev = s.add_feed(feed("10.42.0.120", "147.ch"))
@@ -94,15 +110,16 @@ def ipv4(src: str, dst: str, length: int) -> bytes:
 
 
 def test_ip_header_reads_only_addresses_and_length():
-    eth = bytes(12) + b"\x08\x00" + ipv4("10.42.0.120", "1.1.1.1", 1400) + b"payload never read"
-    assert dl.ip_header(eth, dl.ARPHRD_ETHER) == ("10.42.0.120", "1.1.1.1", 1400)
-    assert dl.ip_header(ipv4("10.42.2.21", "1.1.1.1", 80), 65534) == ("10.42.2.21", "1.1.1.1", 80)   # wg0: no Ethernet
-    vlan = bytes(12) + b"\x81\x00" + b"\x00\x32" + b"\x08\x00" + ipv4("10.42.0.120", "1.1.1.1", 60)
-    assert dl.ip_header(vlan, dl.ARPHRD_ETHER) == ("10.42.0.120", "1.1.1.1", 60)
+    macs = bytes.fromhex("001122334455") + bytes.fromhex("0200000000aa")       # destination, source
+    eth = macs + b"\x08\x00" + ipv4("10.42.0.120", "1.1.1.1", 1400) + b"payload never read"
+    assert dl.ip_header(eth, dl.ARPHRD_ETHER) == ("10.42.0.120", "1.1.1.1", 1400, "02:00:00:00:00:aa", "00:11:22:33:44:55")
+    assert dl.ip_header(ipv4("10.42.2.21", "1.1.1.1", 80), 65534) == ("10.42.2.21", "1.1.1.1", 80, "", "")   # wg0
+    vlan = macs + b"\x81\x00" + b"\x00\x32" + b"\x08\x00" + ipv4("10.42.0.120", "1.1.1.1", 60)
+    assert dl.ip_header(vlan, dl.ARPHRD_ETHER)[:3] == ("10.42.0.120", "1.1.1.1", 60)
     assert dl.ip_header(bytes(12) + b"\x08\x06" + bytes(28), dl.ARPHRD_ETHER) is None                 # ARP
     v6 = bytes([0x60, 0, 0, 0]) + struct.pack("!H", 100) + bytes(2) + socket.inet_pton(socket.AF_INET6, "fd00::1") \
         + socket.inet_pton(socket.AF_INET6, "2001:db8::1")
-    assert dl.ip_header(v6, 65534) == ("fd00::1", "2001:db8::1", 140)
+    assert dl.ip_header(v6, 65534) == ("fd00::1", "2001:db8::1", 140, "", "")
 
 
 def test_follow_feed_reads_new_lines_only(tmp_path):
@@ -121,6 +138,37 @@ def test_follow_feed_reads_new_lines_only(tmp_path):
         time.sleep(0.1)
     stop.set(); t.join(2)
     assert [e["host"] for e in s.devices["10.42.0.120"].events] == ["instagram.com"]   # not the old line
+
+
+def test_follow_feed_reads_a_replaced_file_from_its_start(tmp_path):
+    f = tmp_path / "feed.ndjson"
+    f.write_text("")
+    s = state()
+    stop = threading.Event()
+    t = threading.Thread(target=dl.follow_feed, args=(f, s, stop), daemon=True)
+    t.start()
+    time.sleep(0.3)
+    new = tmp_path / "feed.new"
+    new.write_text(json.dumps(feed("10.42.0.120", "netflix.com", time.time())) + "\n")
+    new.replace(f)                                     # a new inode, as a rewrite by the wipe script would give
+    for _ in range(30):
+        if s.devices.get("10.42.0.120"):
+            break
+        time.sleep(0.1)
+    stop.set(); t.join(2)
+    assert [e["host"] for e in s.devices["10.42.0.120"].events] == ["netflix.com"]
+
+
+def test_main_stops_when_an_interface_cannot_be_opened(monkeypatch, tmp_path, capsys):
+    """Review of PR 72: a missing wg0 at the venue must stop the start, not lose its volume silently."""
+    def no_iface(name):
+        raise OSError(19, "No such device")
+    monkeypatch.setattr(dl, "open_iface", no_iface)
+    monkeypatch.setattr(dl, "_categorizer", lambda: (lambda h: "unknown", clean))
+    ran = []
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: ran.append(1))
+    assert dl.main(["--feed", str(tmp_path / "feed.ndjson"), "--iface", "wg0"]) == 1
+    assert "cannot count bytes on wg0" in capsys.readouterr().err and not ran
 
 
 @pytest.fixture

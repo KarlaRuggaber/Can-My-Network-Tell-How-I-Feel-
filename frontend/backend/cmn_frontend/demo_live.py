@@ -17,7 +17,7 @@ Two pages, pushed by Server-Sent Events:
   or the tailnet.
 
     python -m cmn_frontend.demo_live --feed /data/feed.ndjson --iface eno1 --iface wg0 \\
-        --exclude-devices /data/devices.real.csv [--include 10.42.2.21] [--port 80]
+        --exclude-devices /data/devices.real.csv [--exclude-mac <the AP's MAC>] [--include 10.42.2.21] [--port 80]
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ REPEAT_S = 15                   # the same site of the same device within this m
 RECENT_ON_OPEN = 200            # lines a page gets when it opens
 DEVICE_NETS = (ipaddress.ip_network("10.42.0.0/24"), ipaddress.ip_network("10.42.2.0/24"))   # WiFi, VPN
 GATEWAY_IPS = frozenset({"10.42.0.1", "10.42.2.1"})
+NOT_DEVICES = GATEWAY_IPS | frozenset(str(a) for n in DEVICE_NETS for a in (n.network_address, n.broadcast_address))
 SCREEN_NETS = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("100.64.0.0/10"),   # the HP, the tailnet
                ipaddress.ip_network("::1/128"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
@@ -114,7 +115,7 @@ class State:
     def is_demo(self, ip: str, mac: str = "") -> bool:
         if ip in self.include_ips:
             return True
-        if ip in GATEWAY_IPS or not in_nets(ip, DEVICE_NETS):
+        if ip in NOT_DEVICES or not in_nets(ip, DEVICE_NETS):
             return False
         return ip not in self.exclude_ips and (mac or "").lower() not in self.exclude_macs
 
@@ -139,8 +140,7 @@ class State:
         with self.lock:
             d = self._device(ip, mac)
             if ts - d.last_seen.get(host, -1e9) < REPEAT_S:
-                d.last_seen[host] = ts
-                return None
+                return None                     # shown less than REPEAT_S ago: at most one line per REPEAT_S
             d.last_seen[host] = ts
             ev = {"ts": ts, "host": host, "kind": self.categorize(host)}
             d.events.append(ev)
@@ -149,10 +149,12 @@ class State:
         return ev
 
     # ---- volume from the packet sockets ----
-    def add_bytes(self, ts: float, src: str, dst: str, length: int) -> None:
+    def add_bytes(self, ts: float, src: str, dst: str, length: int, src_mac: str = "", dst_mac: str = "") -> None:
+        """One packet. The MACs come from the Ethernet header (none on wg0), so devices left out only by their MAC
+        (e.g. the access point, which gets its address by DHCP) are left out here too."""
         sec = int(ts)
-        for ip, slot in ((src, 1), (dst, 0)):           # from a device: up; to a device: down
-            if self.is_demo(ip):
+        for ip, mac, slot in ((src, src_mac, 1), (dst, dst_mac, 0)):   # from a device: up; to a device: down
+            if self.is_demo(ip, mac):
                 with self.lock:
                     d = self._device(ip)
                     if sec not in d.volume and sec % 60 == 0:
@@ -268,13 +270,19 @@ ETH_P_ALL = 0x0003
 ARPHRD_ETHER = 1
 
 
-def ip_header(frame: bytes, hatype: int) -> tuple[str, str, int] | None:
-    """(source, destination, length) of an IPv4 or IPv6 packet in a captured frame; None for anything else. Only
-    the IP header is read, never the content."""
-    off = 0
+def _mac(b: bytes) -> str:
+    return ":".join(f"{x:02x}" for x in b)
+
+
+def ip_header(frame: bytes, hatype: int) -> tuple[str, str, int, str, str] | None:
+    """(source, destination, length, source MAC, destination MAC) of an IPv4 or IPv6 packet in a captured frame;
+    None for anything else. The MACs are "" without an Ethernet header (wg0). Only the headers are read, never the
+    content."""
+    off, smac, dmac = 0, "", ""
     if hatype == ARPHRD_ETHER:
         if len(frame) < 14:
             return None
+        dmac, smac = _mac(frame[0:6]), _mac(frame[6:12])
         etype = struct.unpack("!H", frame[12:14])[0]
         off = 14
         if etype == 0x8100 and len(frame) >= 18:              # VLAN tag
@@ -287,19 +295,29 @@ def ip_header(frame: bytes, hatype: int) -> tuple[str, str, int] | None:
     version = frame[off] >> 4
     if version == 4 and len(frame) >= off + 20:
         length = struct.unpack("!H", frame[off + 2:off + 4])[0]
-        return socket.inet_ntoa(frame[off + 12:off + 16]), socket.inet_ntoa(frame[off + 16:off + 20]), length
+        return socket.inet_ntoa(frame[off + 12:off + 16]), socket.inet_ntoa(frame[off + 16:off + 20]), length, smac, dmac
     if version == 6 and len(frame) >= off + 40:
         length = struct.unpack("!H", frame[off + 4:off + 6])[0] + 40
         return (socket.inet_ntop(socket.AF_INET6, frame[off + 8:off + 24]),
-                socket.inet_ntop(socket.AF_INET6, frame[off + 24:off + 40]), length)
+                socket.inet_ntop(socket.AF_INET6, frame[off + 24:off + 40]), length, smac, dmac)
     return None
 
 
-def count_bytes(iface: str, state: State, stop: threading.Event) -> None:
-    """Bytes per device and second on one interface (raw socket, needs CAP_NET_RAW)."""
+def open_iface(iface: str) -> socket.socket:
+    """A raw packet socket on one interface (needs CAP_NET_RAW). Raises OSError if the interface is missing or down,
+    so main() can stop before the demo starts instead of losing that interface's volume silently."""
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
-    s.bind((iface, 0))
+    try:
+        s.bind((iface, 0))
+    except OSError:
+        s.close()
+        raise
     s.settimeout(0.5)
+    return s
+
+
+def count_bytes(s: socket.socket, state: State, stop: threading.Event) -> None:
+    """Bytes per device and second on one interface's raw socket (open_iface)."""
     while not stop.is_set():
         try:
             frame, addr = s.recvfrom(128)             # the headers are enough
@@ -600,6 +618,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--feed", default="/var/lib/tapcap/meta/feed.ndjson")
     ap.add_argument("--iface", action="append", default=[], help="interface to count bytes on (repeatable)")
     ap.add_argument("--exclude-devices", help="devices.real.csv: the study devices, left out")
+    ap.add_argument("--exclude-mac", action="append", default=[],
+                    help="a MAC to leave out as well, e.g. the access point (repeatable)")
     ap.add_argument("--include", action="append", default=[], help="an address to show anyway (e.g. a test phone)")
     ap.add_argument("--listen", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=80)
@@ -607,14 +627,22 @@ def main(argv: list[str] | None = None) -> int:
     ips, macs = study_devices(Path(a.exclude_devices) if a.exclude_devices else None)
     include = frozenset(x for v in a.include for x in v.replace(",", " ").split() if x)
     categorize, clean = _categorizer()
+    macs = macs | {m.strip().lower() for v in a.exclude_mac for m in v.replace(",", " ").split() if m.strip()}
+    socks = []
+    for iface in a.iface:
+        try:
+            socks.append(open_iface(iface))
+        except OSError as e:
+            print(f"demo-live: cannot count bytes on {iface}: {e}. Is it up? Stopping.", file=sys.stderr)
+            return 1
     state = State(categorize, clean, ips - include, macs, include)
     stop = threading.Event()
     threading.Thread(target=follow_feed, args=(Path(a.feed), state, stop), daemon=True).start()
-    for iface in a.iface:
-        threading.Thread(target=count_bytes, args=(iface, state, stop), daemon=True).start()
+    for sock in socks:
+        threading.Thread(target=count_bytes, args=(sock, state, stop), daemon=True).start()
     import uvicorn
-    print(f"demo-live: feed {a.feed}, interfaces {a.iface or 'none'}, {len(ips)} study addresses left out, "
-          f"shown anyway: {sorted(include) or 'none'}", file=sys.stderr)
+    print(f"demo-live: feed {a.feed}, interfaces {a.iface or 'none'}, "
+          f"{len(ips)} study addresses and {len(macs)} MACs left out, shown anyway: {sorted(include) or 'none'}", file=sys.stderr)
     uvicorn.run(create_app(state), host=a.listen, port=a.port, log_level="warning")
     stop.set()
     return 0
