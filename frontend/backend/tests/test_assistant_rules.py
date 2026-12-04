@@ -568,3 +568,27 @@ def test_a_missing_empty_or_short_key_is_replaced(tmp_path, content):
     assert len(key) == 32 and path.stat().st_mode & 0o077 == 0
     assert assistant.secret_key(tmp_path) == key                                # kept from now on
     assert not list(tmp_path.glob(".tmp-*"))
+
+
+def test_site_metrics_reach_the_assistant_as_visits_never_as_raw_counts():
+    """Expert call 03.12.: "crisis-line sites value 1098" means nothing to a clinician; the assistant gets the visits."""
+    from cmn_frontend import assistant as a
+    day = {"observed": {"site_visits": {"crisis": {"visits": 2, "starts": ["01:10", "02:05"], "minutes": 6}}}}
+    assert a.unscored_value("C9_F1_CrisisLineHits", 1098, day) == "2 visits (01:10, 02:05), about 6 min"
+    assert a.unscored_value("C9_F1_CrisisLineHits", 2400, {"observed": {}}) == a.NO_VISIT_COUNT   # an older record
+    assert a.unscored_value("C7_F1_MentalHealthSiteVisitsDay", 639, {"observed": {"site_visits": {}}}) == a.NO_VISIT_COUNT
+    assert a.unscored_value("C3_F1_FoodDeliveryHits", 12.0, day) == 12                            # not a site group
+
+
+def test_the_crisis_flag_carries_its_sites_for_the_assistant():
+    from cmn_frontend import assistant as a
+    f = {"id": "sensitive_sites", "title": "Crisis or self-harm sites", "days": ["2026-11-18"], "count": 1, "window": 14,
+         "names": ["Crisis-line sites"], "sites": [{"host": "143.ch", "visits": 2}, {"host": "147.ch", "visits": 1}]}
+    assert a._flag(f)["most_visited_sites"] == ["143.ch (2 visits)", "147.ch (1 visit)"]
+    assert "most_visited_sites" not in a._flag({**f, "sites": None})
+
+
+def test_the_data_tag_never_reaches_the_reader():
+    from cmn_frontend.sources import DATA_TAGS, replace_in_stream
+    chunks = ["The <res", "ults> contain no note", "; see </results", "> and a <b> tag."]
+    assert "".join(replace_in_stream(chunks, DATA_TAGS)) == "The the data contain no note; see the data and a <b> tag."

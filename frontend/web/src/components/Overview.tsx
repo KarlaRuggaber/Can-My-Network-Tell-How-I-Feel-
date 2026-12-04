@@ -83,6 +83,17 @@ export function Overview(props: Props) {
   );
 }
 
+/** The question behind a flag's "explain" link. The crisis flag asks for visits, times and sites, not "values against
+ *  a range": its values are raw counts of the model that mean nothing to a clinician (expert call 03.12.). */
+export function explainQuestion(f: RiskFlag, title: string): string {
+  if (f.sensitive) {
+    return `Explain the flag "${title}": on which days, how many visits and at what times, which sites, and what else ` +
+      "could explain it (routine, away periods, notes)?";
+  }
+  return `Explain the flag "${title}" (${f.basis === "reference" ? "compared with the typical range" : "compared with the usual weeks"}): ` +
+    "which days and values led to it, against which range, and what else could explain it (routine, away periods, notes)?";
+}
+
 /** Clinicians and parents: flag tiles with icons, grouped by comparison, ordered by the care-plan purpose. */
 function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus, onSitesChanged }: Props & { onFocus?: OnFocus }) {
   const obs = tl.observed!;
@@ -116,9 +127,8 @@ function Flags({ tl, selectedDay, onSelectDay, seen, onSeen, onAsk, onFocus, onS
               <button key={d} className={`chip ${d === selectedDay ? "chip-on" : ""}`}
                 onClick={() => (onFocus ? onFocus(f.track, d) : onSelectDay(d))} title="Show this day in the chart">{fmtDay(d)}</button>
             ))}
-            {onAsk && <button className="link small explain-link" onClick={() => onAsk(
-              `Explain the flag "${title}" (${f.basis === "reference" ? "compared with the typical range" : "compared with the usual weeks"}): which days and values led to it, against which range, and what else could explain it (routine, away periods, notes)?`,
-              `flag ${f.id}`)}><Icon name="explain" size={14} /> explain</button>}
+            {onAsk && <button className="link small explain-link" onClick={() => onAsk(explainQuestion(f, title), `flag ${f.id}`)}>
+              <Icon name="explain" size={14} /> explain</button>}
           </div>
           {onSeen && (
             <div className="flag-actions">

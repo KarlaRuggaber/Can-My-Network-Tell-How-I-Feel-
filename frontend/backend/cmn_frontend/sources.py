@@ -426,6 +426,31 @@ def sources_record(hidden: str | None, ctx: dict[str, Any], person_view: bool, f
     return {"items": focus_items(focus, ix), "fallback": True, "no_data": False}
 
 
+# The prompt's name for the data never reaches a reader, also when the model writes it anyway (expert call 03.12.).
+DATA_TAGS = {"<results>": "the data", "</results>": "the data"}
+
+
+def replace_in_stream(chunks: Iterable[str], table: dict[str, str]) -> Iterator[str]:
+    """Replace every key of `table` in a stream of text chunks, also where a key is split across chunks: the last few
+    characters that could start a key are held back until the next chunk."""
+    keep = max(len(k) for k in table) - 1
+    buf = ""
+    for c in chunks:
+        buf += c
+        for k, v in table.items():
+            buf = buf.replace(k, v)
+        cut = len(buf)
+        for i in range(max(0, len(buf) - keep), len(buf)):
+            if any(k.startswith(buf[i:]) for k in table):
+                cut = i
+                break
+        if cut:
+            yield buf[:cut]
+        buf = buf[cut:]
+    if buf:
+        yield buf
+
+
 def answer_stream(chunks: Iterable[str], ctx: dict[str, Any], person_view: bool, focus: str | None = None,
                   labels: dict[str, str] | None = None, guard: Any = None,
                   sign: Any = None) -> Iterator[str]:
@@ -435,13 +460,15 @@ def answer_stream(chunks: Iterable[str], ctx: dict[str, Any], person_view: bool,
     sp = BasedOnSplitter()
 
     def visible() -> Iterator[str]:
-        for c in chunks:
-            t = sp.feed(c)
+        def split() -> Iterator[str]:
+            for c in chunks:
+                t = sp.feed(c)
+                if t:
+                    yield t
+            t = sp.finish()
             if t:
                 yield t
-        t = sp.finish()
-        if t:
-            yield t
+        yield from replace_in_stream(split(), DATA_TAGS)
 
     shown = []
     for t in (guard(visible()) if guard else visible()):
