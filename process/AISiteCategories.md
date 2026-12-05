@@ -355,6 +355,7 @@ in the clinical phase (d +0.34, expected unchanged; the persona studies more).
 - **Result:** the site kinds no longer harm the criteria when they count for the networks only; they do not improve
   detection on the personas either (C1 ±1 baseline day, no episode changes). Productivity from the site kinds harms C2
   and is not used. The code is now this version (F1/F2 only).
-- **Recommendation:** may be switched on for the real people, where networks on no thesis list (Bluesky, Threads
-  and Discord's media, all classified "social" for the personas) would otherwise be invisible to F1; for the personas it changes nothing that matters.
-  Off by default until decided.
+- **Decision (05.12.):** on for the real people (`frontend/deploy/portal-export-real`), where networks on no thesis
+  list (Bluesky, Threads and Discord's media, all classified "social" for the personas) would otherwise be invisible
+  to F1. The simulated people keep the thesis lists: their records come from the evaluation tables, and the portal
+  shows them as the thesis computes them. The code's default stays off.
