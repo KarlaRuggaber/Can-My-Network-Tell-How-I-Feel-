@@ -646,8 +646,8 @@ def test_scoring_config_and_planned_dates_stay_out():
     tl["gate"]["phases"]["baseline"].update(planned_first="2026-11-01", planned_last="2026-11-14")
     doc = assistant.build_context(tl, CFG, False, {})
     metrics = [m for c in doc["metric_scoring"].values() for m in c.values()]
-    assert metrics and all(set(m) == {"weight_percent", "risk_when"} for m in metrics)
-    assert {m["risk_when"] for m in metrics} == {"higher", "lower"}          # the config has inverted metrics
+    assert metrics and all("weight_percent" in m and set(m) <= {"weight_percent", "risk_when"} for m in metrics)
+    assert {m.get("risk_when") for m in metrics} == {"higher", "lower", None}   # inverted and peaked bands too
     assert doc["periods"]["Baseline"]["planned"] == ["2026-11-01", "2026-11-14"]
     assert "planned" not in assistant.build_context(tl, CFG, True, {})["periods"]["Baseline"]
 
@@ -663,7 +663,8 @@ def test_typical_reference_gives_night_times_as_clock_times_only():
 def test_clinician_prompt_never_rates_suicide_risk_treatment_or_computes():
     c = assistant.SYSTEM_CLINICIAN
     assert "Never assess, rate or rule out suicide risk" in c and "No treatment, medication" in c
-    assert "Do not compute averages" in assistant.SYSTEM_COMMON
+    assert "Do not compute your own averages" in assistant.SYSTEM_COMMON
+    assert "may be quoted as they are" in assistant.SYSTEM_COMMON       # the baseline in the data (review of PR 78)
 
 
 @pytest.mark.parametrize("text, want", [
@@ -688,3 +689,44 @@ def test_person_gets_no_raw_metric_values_and_both_get_the_last_day_with_data():
     doc = assistant.build_context(tl, CFG, False, {})
     assert person["last_day_with_data"] == doc["last_day_with_data"] == tl["days"][-2]["date"]
     assert "1.57" not in json.dumps(person["days"]) and "today" in person
+
+
+@pytest.mark.parametrize("mf, want", [
+    ({"lo": -1e9, "mid": 11, "hi": 14}, "lower"),                      # calibrated: lower side open (#76)
+    ({"lo": 3, "mid": 12, "hi": 1e9}, "higher"),                       # calibrated: upper side open
+    ({"lo": 20, "mid": 80, "hi": 80}, "higher"),                       # thesis band, mid = hi
+    ({"lo": 0, "mid": 100, "hi": 100, "invert": True}, "lower"),       # thesis band, inverted
+    ({"lo": 0, "mid": 0.08, "hi": 0.16}, None),                        # peaked: riskiest in the middle
+    ({"lo": "-inf", "mid": 5, "hi": "inf"}, None),                     # open on both sides
+    ({"type": "exp_ramp", "lo": 1, "mid": 2, "hi": 3}, "higher"),
+    ({"type": "exp_ramp", "lo": 1, "mid": 2, "hi": 3, "invert": True}, "lower"),
+])
+def test_risk_direction_comes_from_the_band_not_only_from_invert(mf, want):
+    assert assistant.risk_direction(mf) == want
+
+
+@pytest.mark.parametrize("text, question, want", [
+    ("Ab dem 13. November mehr Depression.", "", "DE"),
+    ("Das wirkt wie Burnout.", "", "DE"),
+    ("Montag: eher niedergeschlagen.", "", "DE"),
+    ("Peut-être une dépression.", "", "FR"),
+    ("Maybe insomnia.", "Warum bin ich so oft nachts wach? Bitte antworte auf Deutsch.", "DE"),
+    ("Maybe insomnia.", "Pourquoi mes nuits sont courtes? Réponds en français.", "FR"),
+    ("Maybe insomnia.", "Why are my nights short?", "EN"),
+])
+def test_replacement_language_from_short_sentences_the_answer_so_far_and_the_question(text, question, want):
+    expected = {"DE": assistant.PERSON_REPLACEMENT_DE, "FR": assistant.PERSON_REPLACEMENT_FR,
+                "EN": assistant.PERSON_REPLACEMENT}[want]
+    assert "".join(assistant.guard_person([text], question=question)) == expected
+    # the answer so far counts too: a German answer, then a short clinical sentence
+    if want == "DE" and not question:
+        out = "".join(assistant.guard_person(["Ihre Geräte waren am Montag länger online. " + text]))
+        assert out.endswith(assistant.PERSON_REPLACEMENT_DE)
+
+
+def test_person_gets_no_baseline_means_and_sds():
+    tl = timeline()
+    tl["baseline_stats"] = {k: {"mean": 56451.0, "sd": 13734.0, "n": 14}
+                            for c in CFG.criteria.values() for k in (c or {})}
+    assert "baseline_mean_sd_of_metrics" not in assistant.build_context(tl, CFG, True, {})
+    assert assistant.build_context(tl, CFG, False, {})["baseline_mean_sd_of_metrics"]

@@ -301,8 +301,9 @@ day, how a period compares with the usual weeks, and how the scoring works. Rule
   about "the last day" or "yesterday", use "last_day_with_data" (today's date is "today") and say
   which day it is. A value that
   is missing from a day was not measured: say so in words, never write "null" or "none".
-- Do not compute averages, standard deviations, sums, trends or forecasts over days, also not when
-  asked: say that the portal does not give that figure, then give the days' values (at most 7).
+- Do not compute your own averages, standard deviations, sums, trends or forecasts over days, also not
+  when asked: say that you cannot work out new figures, then give the days' values (at most 7). Means
+  and SDs that are in the data (the usual weeks, the baseline of a metric) may be quoted as they are.
 - Do not diagnose, do not predict a condition, and do not recommend treatment.
 - Do not add an unrequested part on what the data can or cannot imply, caveats or disclaimers; the
   portal explains its limits elsewhere. Answer only what was asked.
@@ -676,6 +677,45 @@ def sites_context(records: list[tuple[Any, dict[str, Any]]], cats: sites.Categor
     return out or None
 
 
+OPEN_EDGE = 1e8          # calibrated configs leave a side open with lo -1e9 / hi 1e9 (review of PR 78)
+
+
+def _edge(v: Any, sign: int) -> float | None:
+    """A band edge as a number; None when it is open (missing, infinite, or beyond OPEN_EDGE on its side:
+    sign -1 for lo, +1 for hi, 0 for mid)."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if not math.isfinite(x) or (sign and x * sign >= OPEN_EDGE) else x
+
+
+def risk_direction(mf: dict[str, Any]) -> str | None:
+    """"higher" or "lower": which side of a metric raises its risk degree (fasl.mf_value), or None for a
+    band that is riskiest in the middle. From the band's shape, not only from invert: a band open below
+    (lo -1e9) rises towards low values, a thesis band with mid = hi rises towards hi; invert flips it."""
+    kind = str(mf.get("type") or "tri").lower()
+    if kind in {"tri", "triangle", "triangular"}:
+        lo, mid, hi = _edge(mf.get("lo"), -1), _edge(mf.get("mid"), 0), _edge(mf.get("hi"), 1)
+        if lo is None and hi is None:
+            return None
+        if lo is None:
+            d = "lower"
+        elif hi is None:
+            d = "higher"
+        elif mid is not None and mid >= hi:
+            d = "higher"
+        elif mid is not None and mid <= lo:
+            d = "lower"
+        else:
+            return None          # peaked band (e.g. 0 / 0.08 / 0.16): riskiest in the middle
+    else:
+        d = "higher"             # exp_ramp and clip rise with the value
+    if mf.get("invert"):
+        d = "lower" if d == "higher" else "higher"
+    return d
+
+
 def has_data(d: dict[str, Any]) -> bool:
     """Did the network see this day at all? (The observed layer's verdict, else any packets kept.)"""
     obs = d.get("observed")
@@ -751,12 +791,13 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
         "rule_for_present": {"threshold_percent": _pct(gate["params"]["theta"]), "days_needed": gate["params"]["N"],
                              "out_of_last_days": gate["params"]["M"]},
         "periods": periods,
-        "baseline_mean_sd_of_metrics": baseline,
+        # raw means and SDs (ratios, SD units, bps) only for professionals (review of PR 78)
+        **({} if person_view else {"baseline_mean_sd_of_metrics": baseline}),
         "days": days,
         # weights and direction only: the membership ranges are raw units nobody can read (red-team 05.12.)
         "metric_scoring": {
             name_of(c): {metric_labels.get(k, k): {"weight_percent": _pct(s.get("w")),
-                                                   "risk_when": "lower" if s.get("mf", {}).get("invert") else "higher"}
+                                                   **({"risk_when": d} if (d := risk_direction(s.get("mf") or {})) else {})}
                          for k, s in (cfg.criteria.get(c) or {}).items()}
             for c in configured
         },
@@ -876,19 +917,24 @@ PERSON_REPLACEMENT_FR = ("Vos données montrent quand vos appareils étaient uti
 # German words of an answer (not of a question, see _GERMAN): none of them is also an English word
 _GERMAN_TEXT = re.compile(r"\b(der|das|den|dem|ein|eine|einer|eines|kein|keine|keinen|auf|oder|nach|und|ist|nicht|"
                           r"Ihre?|Ihnen|Sie|wurden?|sind|zeigen|Daten|Geräte|gibt|nur|auch|bei|mit|sich|wie|wenn|aber|"
-                          r"klingt|Hinweise?)\b")
-_FRENCH = re.compile(r"\b(je|vous|vos|votre|les|des|est|pas|que|qui|une|sont|dans|avec|pour|données|appareils)\b",
+                          r"klingt|wirkt|Hinweise?|eher|mehr|sehr|ab|Tage?n?|Nacht|Nächte|Woche|Montag|Dienstag|"
+                          r"Mittwoch|Donnerstag|Freitag|Samstag|Sonntag|ich|bin|bitte|warum|mich|mir|habe|antworte|"
+                          r"Deutsch)\b", re.IGNORECASE)
+_FRENCH = re.compile(r"\b(je|vous|vos|votre|les|des|est|pas|que|qui|une|sont|dans|avec|pour|données|appareils|"
+                     r"peut|être|plutôt|semble|nuit|jour|semaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|"
+                     r"dimanche|pourquoi|mes|réponds|français)\b",          # not "mon": English "Mon" (Monday)
                      re.IGNORECASE)
 
 
-def replacement_for(sentence: str) -> str:
-    """The safety-net sentence in the language of the sentence it replaces (red-team 05.12.: an English
-    sentence stood in a German answer)."""
-    if len(_GERMAN_TEXT.findall(sentence)) >= 2:
-        return PERSON_REPLACEMENT_DE
-    if len(_FRENCH.findall(sentence)) >= 2:
-        return PERSON_REPLACEMENT_FR
-    return PERSON_REPLACEMENT
+def replacement_for(sentence: str, context: str = "") -> str:
+    """The safety-net sentence in the language of the answer: the sentence it replaces, the answer so far
+    and the question (`context`). The guard often catches a short sentence on its own ("Das wirkt wie
+    Burnout."), so one sentence alone says too little (review of PR 78)."""
+    text = f"{context} {sentence}"
+    de, fr = len(_GERMAN_TEXT.findall(text)), len(_FRENCH.findall(text))
+    if max(de, fr) < 2:
+        return PERSON_REPLACEMENT
+    return PERSON_REPLACEMENT_DE if de >= fr else PERSON_REPLACEMENT_FR
 _B64_RE = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}")
 _SPELLED_RE = re.compile(r"\b(?:[^\W\d_][\s.\-·_*/|]+){3,}[^\W\d_]\b")
 
@@ -921,25 +967,29 @@ _NOT_AN_END = re.compile(r"(?:(?<![\w.:])\d{1,2}|\b(?:Jan|Feb|Mär|Mar|Apr|Jun|J
 _LIST_MARK = re.compile(r"^(\s*(?:[-*•]|\d+\.)\s+)")
 
 
-def _guard_sentence(sentence: str, sep: str, state: dict[str, int]) -> str:
+def _guard_sentence(sentence: str, sep: str, state: dict[str, Any]) -> str:
     line_start = state.get("line_start", 1)
     state["line_start"] = int("\n" in sep)
+    context = state.get("context", "")           # the answer before this sentence, and the question
+    state["context"] = (context + " " + sentence)[-2000:]
     if not _clinical(sentence) or _EMERGENCY_RE.search(sentence):
         return sentence + sep
     state["replaced"] += 1
     sep = sep.lstrip("\"')]*")           # closing bold or quotes of the replaced sentence would dangle
     if state["replaced"] == 1:
         mark = _LIST_MARK.match(sentence)
-        return (mark.group(1) if mark else "") + replacement_for(sentence) + sep
+        return (mark.group(1) if mark else "") + replacement_for(sentence, context) + sep
     if "\n" not in sep:
         return ""
     return "" if line_start else sep      # a whole dropped line goes; a dropped line end keeps the break
 
 
-def guard_person(chunks: Iterable[str], state: dict[str, int] | None = None) -> Iterator[str]:
-    """The answer stream for the person, sentence by sentence, without clinical terms."""
+def guard_person(chunks: Iterable[str], state: dict[str, Any] | None = None, question: str = "") -> Iterator[str]:
+    """The answer stream for the person, sentence by sentence, without clinical terms. `question` only
+    helps to pick the language of the replacement sentence."""
     state = state if state is not None else {}
     state.setdefault("replaced", 0)
+    state.setdefault("context", question[-2000:])
     buf = ""
 
     for chunk in chunks:

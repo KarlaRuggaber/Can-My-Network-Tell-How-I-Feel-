@@ -1133,7 +1133,7 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         # Safety net: no clinical terms reach the person, whatever the model writes (visible text only),
         # and the emergency numbers when the person asks about hurting themself.
         question = body.messages[-1].content if body.messages else ""
-        guard = (lambda c: assistant.with_crisis_help(assistant.guard_person(c), question)) if person else None
+        guard = (lambda c: assistant.with_crisis_help(assistant.guard_person(c, question=question), question)) if person else None
         chunks = based_on.answer_stream(chunks, ctx, person, body.focus, labels, guard=guard,
                                        sign=lambda text: assistant.answer_signature(answer_key(), scope, text))
         return StreamingResponse(chunks, media_type="text/plain; charset=utf-8",
