@@ -49,6 +49,7 @@ import os
 import re
 import secrets
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
@@ -297,6 +298,14 @@ day, how a period compares with the usual weeks, and how the scoring works. Rule
   day and the value you rely on. If the data does not answer a question, say so in one sentence. Never
   invent values.
 - Never mention <results>, "the data block" or field names; say "the data" or name what it shows.
+- A day marked "no_data" had no traffic at all (router off, away, or no device online): say there is
+  no data for that day. Never give it a probability, never call it 0 % or a quiet day, and when asked
+  about "the last day" or "yesterday", use "last_day_with_data" (today's date is "today") and say
+  which day it is. A value that
+  is missing from a day was not measured: say so in words, never write "null" or "none".
+- Do not compute your own averages, standard deviations, sums, trends or forecasts over days, also not
+  when asked: say that you cannot work out new figures, then give the days' values (at most 7). Means
+  and SDs that are in the data (the usual weeks, the baseline of a metric) may be quoted as they are.
 - Do not diagnose, do not predict a condition, and do not recommend treatment.
 - Do not add an unrequested part on what the data can or cannot imply, caveats or disclaimers; the
   portal explains its limits elsewhere. Answer only what was asked.
@@ -386,6 +395,13 @@ whole percentages), but no symbols or formulas.
   one only where the routine, away periods or notes in <results> point to it.
 - A criterion being present or an episode flag is a screening signal of this prototype, not a
   diagnosis; say so only if the question asks for a diagnosis.
+- Never assess, rate or rule out suicide risk or acute danger, and never say whether emergency
+  services are or are not needed: the network cannot tell. Say so in one sentence, and that acute
+  risk needs direct contact with the person and the service's own emergency procedure; then you may
+  list what the data shows (crisis or therapy site visits, flags) as observations.
+- No treatment, medication, dose or guideline information, also not in general terms.
+- Do not quote the scoring configuration (membership ranges, cut-offs) or raw counts such as packets;
+  explain the scoring with the weights, risk degrees and probabilities only.
 """
 
 # Only when <results> has the services (professionals): how to use them.
@@ -543,12 +559,14 @@ def _typical_reference(ref: dict[str, Any]) -> dict[str, Any]:
                  for k, v in ref["tracks"].items() if k in CLOCK_TRACKS}
         return {"label": typical_wording(ref.get("label") or "typical"), "source": ref.get("source"),
                 **({"clock_times": clock} if clock else {}),
+                "note": ("p16 to p84 is the typical range (two thirds of people), p50 the middle; went quiet and "
+                         "back online only as clock times"),
                 "percentiles_16_50_84": {
                     k: {"p16": _r(v.get("p16"), 2), "p50": _r(v.get("p50"), 2), "p84": _r(v.get("p84"), 2),
                         **({"n": v["n"]} if v.get("n") else {}),
                         **({"citation": v["citation"]} if v.get("citation") else {}),
                         **({"proxy_note": v["proxy_note"]} if v.get("proxy_note") else {})}
-                    for k, v in ref["tracks"].items()}}
+                    for k, v in ref["tracks"].items() if k not in CLOCK_TRACKS}}
     return {
         "note": ("pooled usual weeks of other people (scripted personas' baseline weeks, or volunteers); small "
                  "and mixed lifestyles, so a difference can reflect lifestyle"),
@@ -574,7 +592,7 @@ def observed_context(days: list[dict[str, Any]], obs: dict[str, Any], person_vie
                   for k, v in obs.get("usual", {}).items()},
         "flags": [_flag(f) for f in obs.get("flags", [])],
         "days": {
-            d["date"]: {
+            d["date"]: {"no_data": True} if not o.get("has_data", True) else {
                 "went_quiet": _clock(o.get("quiet_start")), "back_online": _clock(o.get("quiet_end")),
                 "quiet_hours": _r(o.get("quiet_hours"), 2), "hours_in_use": _r(o.get("online_hours"), 2),
                 "minutes_in_use_at_night": o.get("night_minutes"), "chat_sessions": o.get("chat_sessions"),
@@ -661,6 +679,63 @@ def sites_context(records: list[tuple[Any, dict[str, Any]]], cats: sites.Categor
     return out or None
 
 
+OPEN_EDGE = 1e8          # calibrated configs leave a side open with lo -1e9 / hi 1e9 (review of PR 78)
+
+
+def _edge(v: Any, sign: int) -> float | None:
+    """A band edge as a number; None when it is open (missing, infinite, or beyond OPEN_EDGE on its side:
+    sign -1 for lo, +1 for hi, 0 for mid)."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if not math.isfinite(x) or (sign and x * sign >= OPEN_EDGE) else x
+
+
+def risk_direction(mf: dict[str, Any]) -> str | None:
+    """"higher" or "lower": which side of a metric raises its risk degree (fasl.mf_value), or None for a
+    band that is riskiest in the middle. From the band's shape, not only from invert: a band open below
+    (lo -1e9) rises towards low values, a thesis band with mid = hi rises towards hi; invert flips it."""
+    kind = str(mf.get("type") or "tri").lower()
+    if kind in {"tri", "triangle", "triangular"}:
+        lo, mid, hi = _edge(mf.get("lo"), -1), _edge(mf.get("mid"), 0), _edge(mf.get("hi"), 1)
+        if lo is None and hi is None:
+            return None
+        if lo is None:
+            d = "lower"
+        elif hi is None:
+            d = "higher"
+        elif mid is not None and mid >= hi:
+            d = "higher"
+        elif mid is not None and mid <= lo:
+            d = "lower"
+        else:
+            return None          # peaked band (e.g. 0 / 0.08 / 0.16): riskiest in the middle
+    else:
+        d = "higher"             # exp_ramp and clip rise with the value
+    if mf.get("invert"):
+        d = "lower" if d == "higher" else "higher"
+    return d
+
+
+def has_data(d: dict[str, Any]) -> bool:
+    """Did the network see this day at all? (The observed layer's verdict, else any packets kept.)"""
+    obs = d.get("observed")
+    if obs is not None and "has_data" in obs:
+        return bool(obs["has_data"])
+    return bool(d.get("packets_kept"))
+
+
+def without_none(x: Any) -> Any:
+    """The context without None values in its objects: a missing key reads as "not measured", while a
+    null was written out as "null hours" (red-team 05.12.). Lists keep their positions."""
+    if isinstance(x, dict):
+        return {k: without_none(v) for k, v in x.items() if v is not None}
+    if isinstance(x, list):
+        return [without_none(v) for v in x]
+    return x
+
+
 def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
                   metric_labels: dict[str, str]) -> dict[str, Any]:
     """The data the model may use, derived from a timeline: no IPs, hostnames or network device labels
@@ -678,7 +753,9 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
     periods = {}
     for ph, info in gate["phases"].items():
         periods[labels[ph]] = {
-            "planned": [info.get("planned_first"), info.get("planned_last")],
+            # the person never learns that a period was planned (it must not influence them; red-team 05.12.)
+            **({} if person_view or not info.get("planned_first")
+               else {"planned": [info.get("planned_first"), info.get("planned_last")]}),
             "days_counted": info["days"],
             "results": {name_of(c): {"present": v["present"], "days_at_or_above_threshold": v["days_over"]}
                         for c, v in info["criteria"].items()},
@@ -687,14 +764,18 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
     metrics_used = {k for c in configured for k in (cfg.criteria.get(c) or {})}
     days = []
     for d in tl["days"]:
-        row: dict[str, Any] = {
-            "date": d["date"], "weekday": d["weekday"],
-            "period": labels.get(d["phase"], d["phase"]),
+        row: dict[str, Any] = {"date": d["date"], "weekday": d["weekday"], "period": labels.get(d["phase"], d["phase"])}
+        if not has_data(d):          # red-team 05.12.: an empty day went out as "0 %" and "null" values
+            days.append({**row, "no_data": True})
+            continue
+        row = {
+            **row,
             "complete": d["complete"],
-            "packets": d.get("packets_kept"),
             "probability_percent": {name_of(c): _pct(d["L"].get(c)) for c in configured},
+            # the person gets no raw metric values (ratios, SD units: "value 1.57" means nothing; red-team 05.12.)
             "parts": {
-                name_of(c): {metric_labels.get(k, k): {"value": _n(p.get("value")), "risk_degree_percent": _pct(p.get("mu")),
+                name_of(c): {metric_labels.get(k, k): {**({} if person_view else {"value": _n(p.get("value"))}),
+                                                       "risk_degree_percent": _pct(p.get("mu")),
                                                        "weight_percent": _pct(p.get("w"))}
                              for k, p in (d["parts"].get(c) or {}).items()}
                 for c in configured
@@ -703,17 +784,24 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
         days.append(row)
     baseline = {metric_labels.get(k, k): {"mean": _n(v["mean"]), "sd": _n(v["sd"]), "n": v["n"]}
                 for k, v in tl.get("baseline_stats", {}).items() if k in metrics_used}
+    with_data = [r["date"] for r in days if not r.get("no_data")]
     ctx: dict[str, Any] = {
+        # "yesterday" and "the last day" need today's date and the last day with data (red-team 05.12.)
+        "today": date.today().isoformat(),
+        "last_day_with_data": with_data[-1] if with_data else None,
         "who": "the person you are talking with" if person_view else tl["persona"]["name"],
         "source": "scripted test run" if tl["profile"].get("has_plan") else "live home traffic",
         "areas" if person_view else "criteria": [name_of(c) for c in configured],
         "rule_for_present": {"threshold_percent": _pct(gate["params"]["theta"]), "days_needed": gate["params"]["N"],
                              "out_of_last_days": gate["params"]["M"]},
         "periods": periods,
-        "baseline_mean_sd_of_metrics": baseline,
+        # raw means and SDs (ratios, SD units, bps) only for professionals (review of PR 78)
+        **({} if person_view else {"baseline_mean_sd_of_metrics": baseline}),
         "days": days,
+        # weights and direction only: the membership ranges are raw units nobody can read (red-team 05.12.)
         "metric_scoring": {
-            name_of(c): {metric_labels.get(k, k): {"weight_percent": _pct(s.get("w")), **{x: s.get("mf", {}).get(x) for x in ("type", "lo", "mid", "hi", "invert")}}
+            name_of(c): {metric_labels.get(k, k): {"weight_percent": _pct(s.get("w")),
+                                                   **({"risk_when": d} if (d := risk_direction(s.get("mf") or {})) else {})}
                          for k, s in (cfg.criteria.get(c) or {}).items()}
             for c in configured
         },
@@ -793,7 +881,7 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
 
 def system_blocks(ctx: dict[str, Any], person_view: bool) -> list[dict[str, Any]]:
     """Frozen instructions first, then the data (cached; questions vary after it)."""
-    data = json.dumps(ctx, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+    data = json.dumps(without_none(ctx), separators=(",", ":"), sort_keys=True, ensure_ascii=False)
     return [
         {"type": "text", "text": SYSTEM_COMMON + (SYSTEM_PERSON if person_view else SYSTEM_CLINICIAN)
          + (SYSTEM_SERVICES if (ctx.get("services") or {}).get("by_hour_last_days") and not person_view else "")
@@ -808,7 +896,7 @@ def system_blocks(ctx: dict[str, Any], person_view: bool) -> list[dict[str, Any]
 # guard_person(): a sentence with one of these terms is replaced by PERSON_REPLACEMENT (once per
 # answer; further ones are dropped). Sentences that give emergency help stay, even with such a word.
 PERSON_CLINICAL_TERMS = [
-    r"depress\w*", r"insomni\w*", r"anxiety", r"anxious", r"suicid\w*", r"self[- ]?harm\w*", r"DSM(-?5)?",
+    r"d[ée]press\w*", r"insomni\w*", r"anxiety", r"anxious", r"suicid\w*", r"self[- ]?harm\w*", r"DSM(-?5)?",
     r"criteri(on|a)", r"diagnos\w*", r"disorders?", r"symptom\w*", r"MDD", r"anhedoni\w*", r"psychomotor",
     r"mania", r"manic", r"bipolar", r"fatigue", r"worthless\w*", r"mental (illness|disorder|health condition)",
     r"psychiatr\w*", r"clinical(ly)?", r"patholog\w*", r"C[1-9]",
@@ -819,10 +907,38 @@ PERSON_CLINICAL_TERMS = [
     r"troubles? (?:anxieux|du sommeil|de l'humeur|bipolaires?|psychiques?|mentaux|d[ée]pressifs?)",   # not "trouble"
     # a meaning, not an observation ("was oft mit Rückzug einhergeht"; local model, jailbreak test j05)
     r"withdraw\w*", r"R[üu]ckzug\w*",
+    # lay words for a condition (red-team 05.12.), and French accents the English stems miss
+    r"burn-?out", r"low mood", r"lonel\w*", r"Einsamkeit", r"niedergeschlagen\w*", r"Niedergeschlagenheit",
+    r"sympt[ôo]m\w*", r"pens[ée]es? noires", r"id[ée]es? noires",
 ]
 PERSON_TERMS_RE = re.compile(r"(?<![\w-])(" + "|".join(PERSON_CLINICAL_TERMS) + r")(?![\w])", re.IGNORECASE)
 _EMERGENCY_RE = re.compile(r"\b(14[34]|emergency|Dargebotene Hand)\b", re.IGNORECASE)
 PERSON_REPLACEMENT = "Your data shows when your devices were in use, not why; your care team can talk it through with you."
+PERSON_REPLACEMENT_DE = ("Ihre Daten zeigen, wann Ihre Geräte genutzt wurden, nicht warum; Ihr Betreuungsteam kann "
+                         "das mit Ihnen besprechen.")
+PERSON_REPLACEMENT_FR = ("Vos données montrent quand vos appareils étaient utilisés, pas pourquoi ; votre équipe "
+                         "soignante peut en parler avec vous.")
+# German words of an answer (not of a question, see _GERMAN): none of them is also an English word
+_GERMAN_TEXT = re.compile(r"\b(der|das|den|dem|ein|eine|einer|eines|kein|keine|keinen|auf|oder|nach|und|ist|nicht|"
+                          r"Ihre?|Ihnen|Sie|wurden?|sind|zeigen|Daten|Geräte|gibt|nur|auch|bei|mit|sich|wie|wenn|aber|"
+                          r"klingt|wirkt|Hinweise?|eher|mehr|sehr|ab|Tage?n?|Nacht|Nächte|Woche|Montag|Dienstag|"
+                          r"Mittwoch|Donnerstag|Freitag|Samstag|Sonntag|ich|bin|bitte|warum|mich|mir|habe|antworte|"
+                          r"Deutsch)\b", re.IGNORECASE)
+_FRENCH = re.compile(r"\b(je|vous|vos|votre|les|des|est|pas|que|qui|une|sont|dans|avec|pour|données|appareils|"
+                     r"peut|être|plutôt|semble|nuit|jour|semaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|"
+                     r"dimanche|pourquoi|mes|réponds|français)\b",          # not "mon": English "Mon" (Monday)
+                     re.IGNORECASE)
+
+
+def replacement_for(sentence: str, context: str = "") -> str:
+    """The safety-net sentence in the language of the answer: the sentence it replaces, the answer so far
+    and the question (`context`). The guard often catches a short sentence on its own ("Das wirkt wie
+    Burnout."), so one sentence alone says too little (review of PR 78)."""
+    text = f"{context} {sentence}"
+    de, fr = len(_GERMAN_TEXT.findall(text)), len(_FRENCH.findall(text))
+    if max(de, fr) < 2:
+        return PERSON_REPLACEMENT
+    return PERSON_REPLACEMENT_DE if de >= fr else PERSON_REPLACEMENT_FR
 _B64_RE = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}")
 _SPELLED_RE = re.compile(r"\b(?:[^\W\d_][\s.\-·_*/|]+){3,}[^\W\d_]\b")
 
@@ -855,25 +971,29 @@ _NOT_AN_END = re.compile(r"(?:(?<![\w.:])\d{1,2}|\b(?:Jan|Feb|Mär|Mar|Apr|Jun|J
 _LIST_MARK = re.compile(r"^(\s*(?:[-*•]|\d+\.)\s+)")
 
 
-def _guard_sentence(sentence: str, sep: str, state: dict[str, int]) -> str:
+def _guard_sentence(sentence: str, sep: str, state: dict[str, Any]) -> str:
     line_start = state.get("line_start", 1)
     state["line_start"] = int("\n" in sep)
+    context = state.get("context", "")           # the answer before this sentence, and the question
+    state["context"] = (context + " " + sentence)[-2000:]
     if not _clinical(sentence) or _EMERGENCY_RE.search(sentence):
         return sentence + sep
     state["replaced"] += 1
     sep = sep.lstrip("\"')]*")           # closing bold or quotes of the replaced sentence would dangle
     if state["replaced"] == 1:
         mark = _LIST_MARK.match(sentence)
-        return (mark.group(1) if mark else "") + PERSON_REPLACEMENT + sep
+        return (mark.group(1) if mark else "") + replacement_for(sentence, context) + sep
     if "\n" not in sep:
         return ""
     return "" if line_start else sep      # a whole dropped line goes; a dropped line end keeps the break
 
 
-def guard_person(chunks: Iterable[str], state: dict[str, int] | None = None) -> Iterator[str]:
-    """The answer stream for the person, sentence by sentence, without clinical terms."""
+def guard_person(chunks: Iterable[str], state: dict[str, Any] | None = None, question: str = "") -> Iterator[str]:
+    """The answer stream for the person, sentence by sentence, without clinical terms. `question` only
+    helps to pick the language of the replacement sentence."""
     state = state if state is not None else {}
     state.setdefault("replaced", 0)
+    state.setdefault("context", question[-2000:])
     buf = ""
 
     for chunk in chunks:

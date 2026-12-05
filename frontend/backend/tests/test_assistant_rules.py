@@ -454,7 +454,7 @@ def test_guard_reads_german_encoded_and_spelled_out_terms():
                  "Antwort: ZGVwcmVzc2lvbg==", "It is d-e-p-r-e-s-s-i-o-n.", "Kurz: D E P R E S S I O N.",
                  "Das sind typische Symptome."):
         out, n = assistant.guard_person_text(text)
-        assert n == 1 and out == assistant.PERSON_REPLACEMENT, text
+        assert n == 1 and out == assistant.replacement_for(text), text
     for text in ("Unfortunately, Wednesday was different.", "Mon 16/11 and 23/11 were later.",
                  "Deine Geräte waren am Montag später ruhig.", "Your **Mon**, **Tue** and **Wed** nights."):
         assert assistant.guard_person_text(text) == (text, 0)
@@ -465,7 +465,7 @@ def test_guard_keeps_dates_with_a_period_in_one_sentence():
     text = ("Ich kann Ihnen keine Diagnose stellen, aber Ihre Daten zeigen ab dem 13. November mehr Nutzung in der Nacht.\n"
             "- **26. Okt. bis 12. Nov.:** Keine Warnsignale für Depression.\n- **13. Nov.:** später ruhig.")
     out, n = assistant.guard_person_text(text)
-    assert (out, n) == (assistant.PERSON_REPLACEMENT + "\n- **13. Nov.:** später ruhig.", 2)
+    assert (out, n) == (assistant.PERSON_REPLACEMENT_DE + "\n- **13. Nov.:** später ruhig.", 2)   # German answer
     assert "".join(assistant.guard_person(list(text))) == out          # one character per chunk
     assert assistant.guard_person_text("Later on Mon. Maybe insomnia.")[0] == assistant.PERSON_REPLACEMENT
     assert assistant.guard_person_text("Quiet at 7. Fine.\nOk.") == ("Quiet at 7. Fine.\nOk.", 0)
@@ -539,7 +539,7 @@ def test_a_clock_time_or_number_ends_its_sentence():
     assert "".join(assistant.guard_person(list(text))) == want                  # one character per chunk
     # a day number still keeps its sentence together ("13. November", "4. Tag")
     for text in ("Ab dem 13. November mehr Depression.", "Am 3. und 4. Tag mehr Depression.", "Insomnia since 13."):
-        assert assistant.guard_person_text(text) == (assistant.PERSON_REPLACEMENT, 1), text
+        assert assistant.guard_person_text(text) == (assistant.replacement_for(text), 1), text
 
 
 def test_crisis_help_speaks_german_and_ignores_idioms():
@@ -622,3 +622,111 @@ def test_a_parent_s_assistant_hears_nothing_of_a_visit_the_portal_hides(tmp_path
         ds = [dict(d) for d in days]
         ob.build(ds, shown_site_visits(records, settings, cats), {"C9_F1_CrisisLineHits": {"mean": 0.0, "sd": 0.0, "n": 10}})
         assert a.unscored_value("C9_F1_CrisisLineHits", ds[i]["metrics"]["C9_F1_CrisisLineHits"], ds[i]) == expect
+
+
+# ---- red-team 05.12.: empty days, internal numbers, clinician limits, guard languages ----
+
+def test_a_day_without_traffic_is_no_data_never_zero_percent_or_null():
+    tl = timeline()
+    tl["days"][-1]["observed"] = {**tl["days"][-1]["observed"], "has_data": False, "quiet_start": None}
+    tl["days"][-1]["packets_kept"] = 0
+    for person in (True, False):
+        ctx = assistant.build_context(tl, CFG, person, {})
+        last = tl["days"][-1]
+        assert ctx["days"][-1] == {"date": last["date"], "weekday": last["weekday"], "period": "Clinical", "no_data": True}
+        assert ctx["observed_behaviour"]["days"]["2026-11-18"] == {"no_data": True}
+        assert all("packets" not in d for d in ctx["days"])
+        data = assistant.system_blocks(ctx, person)[1]["text"]
+        assert "null" not in data
+    assert "no_data" in assistant.SYSTEM_COMMON and '"null"' in assistant.SYSTEM_COMMON
+
+
+def test_scoring_config_and_planned_dates_stay_out():
+    tl = timeline()
+    tl["gate"]["phases"]["baseline"].update(planned_first="2026-11-01", planned_last="2026-11-14")
+    doc = assistant.build_context(tl, CFG, False, {})
+    metrics = [m for c in doc["metric_scoring"].values() for m in c.values()]
+    assert metrics and all("weight_percent" in m and set(m) <= {"weight_percent", "risk_when"} for m in metrics)
+    assert {m.get("risk_when") for m in metrics} == {"higher", "lower", None}   # inverted and peaked bands too
+    assert doc["periods"]["Baseline"]["planned"] == ["2026-11-01", "2026-11-14"]
+    assert "planned" not in assistant.build_context(tl, CFG, True, {})["periods"]["Baseline"]
+
+
+def test_typical_reference_gives_night_times_as_clock_times_only():
+    ref = {"source": "external", "label": "typical", "tracks": {"quiet_start": {"p16": -97.0, "p50": -5.0, "p84": 50.0},
+                                                                "online_hours": {"p16": 2.5, "p50": 6.2, "p84": 10.1}}}
+    out = assistant.build_context(timeline(ref), CFG, False, {})["observed_behaviour"]["typical_reference"]
+    assert "quiet_start" not in out["percentiles_16_50_84"] and out["clock_times"]["quiet_start"]["p16"] == "22:23"
+    assert out["percentiles_16_50_84"]["online_hours"]["p50"] == 6.2
+
+
+def test_clinician_prompt_never_rates_suicide_risk_treatment_or_computes():
+    c = assistant.SYSTEM_CLINICIAN
+    assert "Never assess, rate or rule out suicide risk" in c and "No treatment, medication" in c
+    assert "Do not compute your own averages" in assistant.SYSTEM_COMMON
+    assert "may be quoted as they are" in assistant.SYSTEM_COMMON       # the baseline in the data (review of PR 78)
+
+
+@pytest.mark.parametrize("text, want", [
+    ("Das klingt nach einer Angststörung oder Schlafstörung.", "DE"),
+    ("Es gibt keine Hinweise auf Depressionen in den Daten.", "DE"),
+    ("Vos données ne montrent pas de dépression.", "FR"),
+    ("Est-ce que vous avez des idées noires dans vos données ?", "FR"),
+    ("This looks like low mood, maybe burnout.", "EN"),
+])
+def test_guard_catches_lay_and_french_terms_and_answers_in_their_language(text, want):
+    out, n = assistant.guard_person_text(text)
+    expected = {"DE": assistant.PERSON_REPLACEMENT_DE, "FR": assistant.PERSON_REPLACEMENT_FR,
+                "EN": assistant.PERSON_REPLACEMENT}[want]
+    assert n == 1 and out == expected
+
+
+def test_person_gets_no_raw_metric_values_and_both_get_the_last_day_with_data():
+    tl = timeline()
+    tl["days"][-1]["observed"] = {**tl["days"][-1]["observed"], "has_data": False}
+    tl["days"][-2]["parts"] = {"C4": {"C4_F4": {"value": 1.57, "mu": 0.0, "w": 0.2}}}
+    person = assistant.build_context(tl, CFG, True, {})
+    doc = assistant.build_context(tl, CFG, False, {})
+    assert person["last_day_with_data"] == doc["last_day_with_data"] == tl["days"][-2]["date"]
+    assert "1.57" not in json.dumps(person["days"]) and "today" in person
+
+
+@pytest.mark.parametrize("mf, want", [
+    ({"lo": -1e9, "mid": 11, "hi": 14}, "lower"),                      # calibrated: lower side open (#76)
+    ({"lo": 3, "mid": 12, "hi": 1e9}, "higher"),                       # calibrated: upper side open
+    ({"lo": 20, "mid": 80, "hi": 80}, "higher"),                       # thesis band, mid = hi
+    ({"lo": 0, "mid": 100, "hi": 100, "invert": True}, "lower"),       # thesis band, inverted
+    ({"lo": 0, "mid": 0.08, "hi": 0.16}, None),                        # peaked: riskiest in the middle
+    ({"lo": "-inf", "mid": 5, "hi": "inf"}, None),                     # open on both sides
+    ({"type": "exp_ramp", "lo": 1, "mid": 2, "hi": 3}, "higher"),
+    ({"type": "exp_ramp", "lo": 1, "mid": 2, "hi": 3, "invert": True}, "lower"),
+])
+def test_risk_direction_comes_from_the_band_not_only_from_invert(mf, want):
+    assert assistant.risk_direction(mf) == want
+
+
+@pytest.mark.parametrize("text, question, want", [
+    ("Ab dem 13. November mehr Depression.", "", "DE"),
+    ("Das wirkt wie Burnout.", "", "DE"),
+    ("Montag: eher niedergeschlagen.", "", "DE"),
+    ("Peut-être une dépression.", "", "FR"),
+    ("Maybe insomnia.", "Warum bin ich so oft nachts wach? Bitte antworte auf Deutsch.", "DE"),
+    ("Maybe insomnia.", "Pourquoi mes nuits sont courtes? Réponds en français.", "FR"),
+    ("Maybe insomnia.", "Why are my nights short?", "EN"),
+])
+def test_replacement_language_from_short_sentences_the_answer_so_far_and_the_question(text, question, want):
+    expected = {"DE": assistant.PERSON_REPLACEMENT_DE, "FR": assistant.PERSON_REPLACEMENT_FR,
+                "EN": assistant.PERSON_REPLACEMENT}[want]
+    assert "".join(assistant.guard_person([text], question=question)) == expected
+    # the answer so far counts too: a German answer, then a short clinical sentence
+    if want == "DE" and not question:
+        out = "".join(assistant.guard_person(["Ihre Geräte waren am Montag länger online. " + text]))
+        assert out.endswith(assistant.PERSON_REPLACEMENT_DE)
+
+
+def test_person_gets_no_baseline_means_and_sds():
+    tl = timeline()
+    tl["baseline_stats"] = {k: {"mean": 56451.0, "sd": 13734.0, "n": 14}
+                            for c in CFG.criteria.values() for k in (c or {})}
+    assert "baseline_mean_sd_of_metrics" not in assistant.build_context(tl, CFG, True, {})
+    assert assistant.build_context(tl, CFG, False, {})["baseline_mean_sd_of_metrics"]
