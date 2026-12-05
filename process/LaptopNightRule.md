@@ -245,6 +245,15 @@ Two carry-over cases and two smaller points, all fixed:
   entries are now read with the old profile's `all_devices`, so such an entry is reported as dropped
   (or follows the address under its name when the new list picks it).
 
+## Approval (Thierry, 05.12.) and two last notes
+
+Approved at 765bb83. Fixed before merging:
+
+- **Clearing a profile's device list** kept the old names on the night list, although the export then
+  names devices itself (devices.csv for the source, else by IP). A listed device is now carried over to
+  those keys (`karla_laptop` becomes `10.42.0.22`; real people are not in devices.csv, so it's the IP).
+- The profile form's doc comment is back on the component (`savedMessage` had ended up between them).
+
 ## Decisions (Thierry's review, 04.12.)
 
 | Question | Decision |

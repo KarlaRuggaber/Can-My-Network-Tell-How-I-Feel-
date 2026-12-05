@@ -209,23 +209,38 @@ def resolve_devices(entries: Any, devices: list[dict[str, Any]],
 
 
 def carry_in_use(in_use: dict[str, Any] | None, old_devices: list[Device], new_devices: list[Device],
-                 all_devices: bool = True, profile_id: str = "",
-                 old_all_devices: bool | None = None) -> tuple[dict[str, Any] | None, list[str]]:
+                 all_devices: bool = True, profile_id: str = "", old_all_devices: bool | None = None,
+                 source_names: dict[str, str] | None = None) -> tuple[dict[str, Any] | None, list[str]]:
     """in_use kept from the old profile when the form saves it (the form cannot edit in_use), with the
     laptop night rule's devices carried over: a listed device follows its addresses (renamed: the rule
     moves with it; one of a phone's two addresses removed: it stays), a device that is gone leaves the
     list instead of blocking the save; a device that keeps its name but gets a new address keeps the
     rule. A profile that gets its first device list keeps the entries that match it. The old entries are
     read with the old profile's `old_all_devices`, so an entry the new settings no longer allow is
-    reported, not lost. Returns (in_use, the entries left out), so the form can say what was dropped."""
+    reported, not lost. When the device list is cleared, the export names the devices itself (by
+    `source_names`, the source's names in devices.csv, else by IP), so a listed device is carried over
+    to those keys. Returns (in_use, the entries left out), so the form can say what was dropped."""
     if not in_use or not in_use.get("night_isolated_devices"):
         return in_use, []
     old = [{"ip": d.ip, "label": d.label} for d in old_devices]
     new = [{"ip": d.ip, "label": d.label} for d in new_devices]
     keys, _ = resolve_devices(in_use["night_isolated_devices"], old,
                               all_devices if old_all_devices is None else old_all_devices)
-    if not new:          # no device list now: entries are names from devices.csv or IPs, kept as they are
-        return in_use, []
+    if not new:
+        if not old:      # no device list before or now: names from devices.csv or IPs, kept as they are
+            return in_use, []
+        # the list was cleared: the records now name each device as the export does without one
+        names = source_names or {}
+        ips_by_key: dict[str, set[str]] = {}
+        for d in old_devices:
+            ips_by_key.setdefault(d.label.strip() or d.ip.strip(), set()).add(d.ip.strip())
+        carried: list[str] = []
+        for k in keys:
+            for ip in sorted(ips_by_key.get(k, {k})):
+                nk = names.get(ip) or ip
+                if nk not in carried:
+                    carried.append(nk)
+        return {**in_use, "night_isolated_devices": carried}, []
     new_key = {d.ip.strip(): (d.label.strip() or d.ip.strip()) for d in new_devices}
     new_names = {d.label.strip() for d in new_devices if d.label.strip()}
     ips_of: dict[str, set[str]] = {}

@@ -1185,7 +1185,10 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
         devices = [Device(d.ip.strip(), d.label.strip()) for d in body.devices]
         # in_use is set by calibrate.py, not by the form: kept while the source stays the same; the laptop
         # night rule's devices follow their addresses, and the ones that no longer match are reported
-        in_use, dropped = (carry_in_use(old.in_use, old.devices, devices, body.all_devices, pid, old.all_devices)
+        source_names = {ip: d["device"] for ip, d in load_devices(settings.devices_csv).items()
+                        if d.get("dataset") == body.source and d.get("device")}       # as export_dataset
+        in_use, dropped = (carry_in_use(old.in_use, old.devices, devices, body.all_devices, pid, old.all_devices,
+                                        source_names)
                            if old and old.source == body.source else (None, []))
         p = Profile(id=pid, name=body.name.strip(), source=body.source, all_devices=body.all_devices,
                     devices=devices,

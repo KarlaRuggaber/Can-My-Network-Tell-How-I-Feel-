@@ -431,3 +431,28 @@ def test_the_form_passes_the_old_setting(tmp_path):
                                            "devices": [{"ip": "10.42.0.21", "label": "karla_phone"}]})
     assert r.status_code == 200, r.text
     assert r.json()["night_isolated_dropped"] == ["10.42.0.22"]
+
+
+# ── approval notes (05.12.): clearing the device list ──
+
+def test_clearing_the_device_list_carries_the_rule_to_the_exports_keys():
+    """Without a device list the export names devices from devices.csv for the source, else by IP."""
+    from cmn_frontend.profiles import carry_in_use
+    in_use = {"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["karla_laptop"]}
+    out, dropped = carry_in_use(in_use, [Device("10.42.0.22", "karla_laptop")], [], True, "karla", True)
+    assert out["night_isolated_devices"] == ["10.42.0.22"] and dropped == []
+    out, _ = carry_in_use(in_use, [Device("10.42.0.22", "karla_laptop")], [], True, "karla", True,
+                          {"10.42.0.22": "anna_a_laptop"})
+    assert out["night_isolated_devices"] == ["anna_a_laptop"]
+    phone = {"night_isolated_devices": ["phone"]}
+    out, _ = carry_in_use(phone, [Device("10.42.0.21", "phone"), Device("10.8.0.2", "phone")], [], True, "k", True)
+    assert out["night_isolated_devices"] == ["10.42.0.21", "10.8.0.2"]
+
+
+def test_clearing_the_device_list_in_the_form(tmp_path):
+    from cmn_frontend.profiles import ProfileStore
+    s, c, ds = _client(tmp_path, [Device("10.42.0.22", "karla_laptop")], ["karla_laptop"])
+    r = c.put("/api/profiles/karla", json={"name": "Karla", "source": ds, "all_devices": True, "devices": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["night_isolated_dropped"] == []
+    assert ProfileStore(s).get("karla").in_use["night_isolated_devices"] == ["10.42.0.22"]
