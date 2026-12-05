@@ -14,7 +14,9 @@ created (all devices of its source, so its numbers stay those of the evaluation)
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
+import logging
 import os
 import re
 import tempfile
@@ -26,6 +28,8 @@ from .groundtruth import load_devices
 from .partitions import list_datasets
 from .personas import PERSONAS
 from .settings import Settings
+
+log = logging.getLogger(__name__)
 
 REFERENCE_MODES = ("none", "baseline", "all")
 IN_USE_RULES = ("packets", "orgs")
@@ -94,6 +98,18 @@ class Profile:
         d["reference_mode"] = self.reference_mode
         return d
 
+    @property
+    def resolved_in_use(self) -> dict[str, Any] | None:
+        """in_use with night_isolated_devices as the keys of the day records (resolve_devices); entries
+        that match no device are left out with a warning (a hand-edited profiles.json is not validated)."""
+        if not self.in_use or not self.in_use.get("night_isolated_devices"):
+            return self.in_use
+        keys, unmatched = resolve_devices(self.in_use["night_isolated_devices"],
+                                          [{"ip": d.ip, "label": d.label} for d in self.devices])
+        if unmatched:
+            log.warning("profile %s: night_isolated_devices %s match no device and are ignored", self.id, unmatched)
+        return {**self.in_use, "night_isolated_devices": keys}
+
     @classmethod
     def from_json(cls, d: dict[str, Any]) -> "Profile":
         devs = [Device(**x) if isinstance(x, dict) else Device(str(x)) for x in d.get("devices") or []]
@@ -137,10 +153,43 @@ def validate(p: Profile, sources: list[str]) -> None:
         raise ValueError(f"reference must be one of {', '.join(REFERENCE_MODES)}")
     if p.in_use is not None:
         validate_in_use(p.in_use)
+        _, unmatched = resolve_devices(p.in_use.get("night_isolated_devices"),
+                                       [{"ip": d.ip, "label": d.label} for d in p.devices])
+        if unmatched:
+            raise ValueError(f"in_use.night_isolated_devices: {', '.join(unmatched)} matches no device of this "
+                             "profile (use the device's name, or the IP of a device without a name)")
     if bool(p.baseline_first) != bool(p.baseline_last):
         raise ValueError("baseline needs a first and a last day")
     if p.baseline_first and p.baseline_last and p.baseline_first > p.baseline_last:
         raise ValueError("baseline: first day after last day")
+
+
+def resolve_devices(entries: Any, devices: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Device names or IPs as the keys of the day records' per-device counts: a device the profile
+    names is counted under its name, any other device under its IP (orgs.device_names). An IP of a
+    named device becomes its name; entries are stripped and deduplicated. Returns (keys, unmatched)."""
+    by_ip = {str(d.get("ip") or ""): str(d.get("label") or "") for d in devices or []}
+    names = {n for n in by_ip.values() if n}
+    keys: list[str] = []
+    unmatched: list[str] = []
+    for raw in entries or []:
+        e = str(raw).strip()
+        if not e:
+            continue
+        if e in names:
+            key = e
+        elif by_ip.get(e):
+            key = by_ip[e]
+        else:
+            try:
+                ipaddress.ip_address(e)
+                key = e
+            except ValueError:
+                unmatched.append(e)
+                continue
+        if key not in keys:
+            keys.append(key)
+    return keys, unmatched
 
 
 def validate_in_use(in_use: dict[str, Any]) -> None:

@@ -33,7 +33,7 @@ from . import sources as based_on   # the route function `sources` below would s
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
 from .personas import PHASE_LABEL, persona_meta
-from .profiles import Device, Profile, ProfileStore, attention_summary
+from .profiles import Device, Profile, ProfileStore, attention_summary, resolve_devices
 from .settings import PRODUCT_NAME, Settings, load_settings
 from .store import DayStore
 
@@ -128,7 +128,7 @@ def in_use_rule(p: Profile) -> dict[str, Any]:
         return packets
     return {"rule": "orgs", "cutoff": cutoff, "version": orgs.signature(iu.get("exclude") or ()),
             "hostless": int(iu.get("hostless") or 0), "device_cutoffs": iu.get("device_cutoffs") or None,
-            "night_isolated": iu.get("night_isolated_devices") or None}
+            "night_isolated": (p.resolved_in_use or {}).get("night_isolated_devices") or None}
 
 
 def orgs_cutoff(p: Profile) -> int:
@@ -505,11 +505,13 @@ def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
     return {k: f"Device {i + 1}" for i, k in enumerate(dict.fromkeys(order))}
 
 
-def in_use_device_keys(in_use: dict[str, Any] | None) -> list[str]:
-    """The devices a person's in-use settings name (their own cutoff, the laptop night rule): numbered
-    right after the profile's devices by person_device_names, in every view alike."""
+def in_use_device_keys(in_use: dict[str, Any] | None, devices: list[dict[str, Any]]) -> list[str]:
+    """The devices a person's in-use settings name (their own cutoff, the laptop night rule, resolved to
+    the day records' keys): numbered right after the profile's devices by person_device_names, the same
+    way in every view (overview, person list, day view)."""
     iu = in_use or {}
-    return sorted(set(iu.get("device_cutoffs") or {}) | set(iu.get("night_isolated_devices") or []))
+    night, _ = resolve_devices(iu.get("night_isolated_devices"), devices)
+    return sorted(set(iu.get("device_cutoffs") or {}) | set(night))
 
 
 def person_devices(profile_devices: list[dict[str, Any]], cutoff_keys: Any = ()) -> list[dict[str, str]]:
@@ -541,7 +543,7 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
                      "baseline_profile": None, "expected": {}, "episode": None}
     # in_use names the devices and holds the hosts learned on the calibration night (the rule
     # itself is in observed.params), so it stays with clinicians and parents
-    cutoff_keys = in_use_device_keys(tl["profile"].get("in_use"))
+    cutoff_keys = in_use_device_keys(tl["profile"].get("in_use"), tl["profile"].get("devices") or [])
     tl["profile"] = {**tl["profile"], "persona": None, "has_plan": False, "source": "", "in_use": None,
                      "devices": person_devices(tl["profile"].get("devices") or [], cutoff_keys),
                      "phase_labels": {"baseline": "Usual weeks", "current": "Recent"}}
@@ -754,7 +756,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             cfg_json = p.to_json()
             if person:     # source and device names of scripted runs name the condition
                 cfg_json.update(source="", persona=None, in_use=None,
-                                devices=person_devices(cfg_json.get("devices") or [], in_use_device_keys(p.in_use)))
+                                devices=person_devices(cfg_json.get("devices") or [],
+                                                       in_use_device_keys(p.in_use, cfg_json.get("devices") or [])))
             out.append({"id": p.id, "name": p.name, "condition": "" if person else meta["condition"],
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,
@@ -922,8 +925,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
                                         [k for key in PER_DEVICE_FIELDS for k in activity.get(key) or {}],
-                                        cutoff_keys=sorted(set(in_use_rule(p)["device_cutoffs"] or {})
-                                                           | set(in_use_rule(p)["night_isolated"] or [])))
+                                        cutoff_keys=in_use_device_keys(p.in_use, [{"ip": d.ip, "label": d.label}
+                                                                                  for d in p.devices]))
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
             for key in PER_DEVICE_FIELDS[1:]:
                 if key in activity:

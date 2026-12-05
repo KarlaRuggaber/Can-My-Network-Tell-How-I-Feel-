@@ -2,13 +2,15 @@
 00:00 and 06:00 does not count. Open browser tabs on a laptop that did not sleep refresh about once an
 hour and reach just enough organisations for one slot (Karla, night of 01./02.12.)."""
 
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
 from cmn_frontend import api, daily
 from cmn_frontend import inuse_eval as ev
 from cmn_frontend import observed as ob
-from cmn_frontend.profiles import validate_in_use
+from cmn_frontend.profiles import Device, Profile, resolve_devices, validate, validate_in_use
 
 BINS = ob.BINS_PER_DAY
 
@@ -158,6 +160,37 @@ def test_profile_setting_is_validated():
             validate_in_use(bad)
 
 
+def test_listed_devices_are_resolved_to_the_record_keys():
+    """The day records name a device by the profile's name for it, any other device by its IP. An IP of a
+    named device, stray spaces and doubles still reach the right device; an unknown name is rejected."""
+    devs = [Device("10.42.0.21", "karla_phone"), Device("10.42.0.22", "karla_laptop")]
+    as_dicts = [{"ip": d.ip, "label": d.label} for d in devs]
+    keys, unmatched = resolve_devices([" karla_laptop", "10.42.0.22", "10.42.0.99", "karla_tablet", ""], as_dicts)
+    assert keys == ["karla_laptop", "10.42.0.99"] and unmatched == ["karla_tablet"]
+    p = Profile("karla", "Karla", "gw_karla_a", devices=devs,
+                in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["10.42.0.22 "]})
+    assert p.resolved_in_use["night_isolated_devices"] == ["karla_laptop"]
+    assert api.in_use_rule(p)["night_isolated"] == ["karla_laptop"]
+    validate(p, ["gw_karla_a"])
+    bad = Profile("karla", "Karla", "gw_karla_a", devices=devs,
+                  in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["karla_mac"]})
+    with pytest.raises(ValueError, match="karla_mac matches no device"):
+        validate(bad, ["gw_karla_a"])
+    assert bad.resolved_in_use["night_isolated_devices"] == []          # a hand-edited file: ignored
+
+
+def test_the_export_gets_the_resolved_list(tmp_path, monkeypatch):
+    from cmn_frontend import export
+    from cmn_frontend.profiles import ProfileStore
+    devs = [Device("10.42.0.22", "karla_laptop")]
+    p = Profile("karla", "Karla", "gw_karla_a", devices=devs,
+                in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["10.42.0.22"]})
+    monkeypatch.setattr(ProfileStore, "all", lambda self: [p])
+    task = export.tasks(SimpleNamespace(processed_dir=tmp_path, home_dir=tmp_path), ["gw_karla_a"])[0]
+    assert task[4]["night_isolated_devices"] == ["karla_laptop"]
+    assert daily.InUseOptions.of(task[4]).night_isolated == ("karla_laptop",)
+
+
 def test_switching_it_on_recomputes_only_that_person():
     base = {"rule": "orgs", "cutoff": 7, "device_cutoffs": {"karla_laptop": 7}}
     plain = daily.InUseOptions.of(base)
@@ -171,9 +204,8 @@ def test_switching_it_on_recomputes_only_that_person():
 
 
 def test_in_use_rule_passes_the_list_on():
-    from cmn_frontend.profiles import Profile
-    p = Profile("karla", "Karla", "gw_karla_a", in_use={"rule": "orgs", "cutoff": 7,
-                                                         "night_isolated_devices": ["karla_laptop"]})
+    p = Profile("karla", "Karla", "gw_karla_a", devices=[Device("10.42.0.22", "karla_laptop")],
+                in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["karla_laptop"]})
     assert api.in_use_rule(p)["night_isolated"] == ["karla_laptop"]
     assert api.in_use_rule(Profile("x", "X", "gw_x"))["night_isolated"] is None
 
@@ -193,6 +225,21 @@ def test_the_person_sees_device_numbers_not_names():
     assert [d["label"] for d in out["profile"]["devices"]] == ["Device 1", "Device 2"]
 
 
+def test_every_view_numbers_the_devices_the_same_way():
+    """Overview, person list and day view take their numbers from one place (in_use_device_keys): an
+    entry by IP is the named laptop, and an entry that matches nothing adds no extra device."""
+    devs = [{"ip": "10.42.0.21", "label": "karla_phone"}, {"ip": "10.42.0.22", "label": "karla_laptop"}]
+    for night in (["karla_laptop"], ["10.42.0.22"], [" karla_laptop ", "karla_mac"]):
+        in_use = {"rule": "orgs", "cutoff": 7, "device_cutoffs": {"karla_phone": 6}, "night_isolated_devices": night}
+        keys = api.in_use_device_keys(in_use, devs)
+        assert keys == ["karla_laptop", "karla_phone"]
+        names = api.person_device_names(devs, ["karla_laptop", "karla_phone"], cutoff_keys=keys)
+        assert names == {"karla_phone": "Device 1", "karla_laptop": "Device 2"}
+    # the day view no longer depends on whether the rule is active (packet fallback): same numbers
+    packets = {"rule": "packets", "device_cutoffs": {"karla_phone": 6}, "night_isolated_devices": ["karla_laptop"]}
+    assert api.in_use_device_keys(packets, devs) == ["karla_laptop", "karla_phone"]
+
+
 # ── the evaluation (inuse_eval) ──────────────────────────────────────────────────────────────
 
 def test_eval_looks_up_neighbours_by_slot_not_by_row():
@@ -203,8 +250,29 @@ def test_eval_looks_up_neighbours_by_slot_not_by_row():
         "device": ["laptop", "laptop", "laptop", "laptop", "phone", "laptop"],
         "slot": [slot("01:00"), slot("02:05"), slot("02:10"), slot("03:45"), slot("03:50"), slot("09:00")],
         "orgs": [7, 7, 8, 9, 9, 7]})
-    hit = ev.drop_isolated_night_rows(feat, feat["orgs"] >= 7)
-    assert hit.tolist() == [False, True, True, False, False, True]   # the phone row is not listed but also lone
+    hit = ev.drop_isolated_night_rows(feat, feat["orgs"] >= 7, {"laptop"})
+    assert hit.tolist() == [False, True, True, False, True, True]    # the phone is not listed: its 03:50 stays
+
+
+def test_eval_applies_the_rule_only_to_its_devices():
+    """As in the portal: a phone's real check at 3 am is never dropped. With several devices in the
+    features the rule needs to be told which ones it is for, otherwise it is not scored."""
+    feat = pd.DataFrame({"date": ["2026-12-02"] * 2, "device": ["laptop", "phone"],
+                         "slot": [slot("01:00"), slot("03:00")], "orgs": [7, 7],
+                         **{f: [0, 0] for f in ev.FEATURES if f != "orgs"}})
+    grid = ev.grid_of(["2026-12-02"])
+    rule = next(r for r in ev.candidate_rules() if r.name == "orgs >= 7, lone night slots dropped")
+    with pytest.raises(ValueError, match="--night-devices"):
+        ev.predict(feat, rule, grid)
+    pred = ev.predict(feat, rule, grid, ["laptop"])
+    assert not pred[("2026-12-02", slot("01:00"))] and pred[("2026-12-02", slot("03:00"))]
+    minutes = pd.Series([0, 0, 0, 5], index=pd.MultiIndex.from_tuples(
+        [("2026-12-02", h) for h in (0, 1, 2, 3)], names=["date", "hour"]))
+    plain = ev.score_hours(feat, minutes)
+    assert not any(plain["rule"].str.contains("lone night"))         # skipped, not scored wrongly
+    named = ev.score_hours(feat, minutes, night_devices=["laptop"]).set_index("rule")
+    assert named.loc["orgs >= 7, lone night slots dropped", "false_alarm_hours"] == 0
+    assert named.loc["orgs >= 7", "false_alarm_hours"] == 1
 
 
 def test_eval_has_the_rule_as_a_candidate():

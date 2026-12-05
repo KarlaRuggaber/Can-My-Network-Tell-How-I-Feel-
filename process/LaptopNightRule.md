@@ -182,12 +182,30 @@ window ("back online"), so the morning is the part worth a second look.
      looks up `(date, device, slot ± 1)` for each row instead of taking the next row, and a missing
      row counts as not in use.
    - Each candidate rule there uses one cutoff for all devices, so the MacBook is scored on its own
-     (`--devices` with its address only) with the cutoff 7, with and without the rule.
+     (`--devices` with its address only) with the cutoff 7, with and without the rule. With several
+     devices in the features, `--night-devices` names the ones the rule is for (as in the portal, a
+     phone's lone night slots then stay); without it the rule is not scored.
    - Karla's existing Screen Time covers 23.11.–01.12. only, so for the new nights she sends the
      MacBook's Screen Time for 02.–04.12. (hourly bars, as in `process/inuse/`).
 6. **Switch on for Karla** on the HP: back up `profiles.json`, add the list, let the days recompute,
    check 02.12. and 03.12. in the portal.
 7. **Document** it as a short section in `BackgroundTraffic.md` (rule, reason, result).
+
+## Second review (Thierry, 05.12.)
+
+Four minor points on the implementation, all fixed:
+
+- **A listed device that matches nothing was ignored silently.** The day records name a device by the
+  profile's name for it, any other device by its IP. Entries are now resolved to those keys
+  (`profiles.resolve_devices`: stripped, deduplicated, an IP of a named device becomes its name), saving
+  a profile with an entry that matches no device fails, and a hand-edited entry that matches nothing is
+  ignored with a warning instead of becoming an extra "Device 3".
+- **`inuse_eval` applied the rule to every device.** It now applies to the devices named with
+  `--night-devices` (or the only device in the features); with several devices and none named, the
+  rule is not scored instead of dropping a phone's real night checks.
+- **Device numbering in the day view came from the active rule**, the other views from the profile. All
+  views now use `api.in_use_device_keys`.
+- **The explanation always named a laptop.** For other devices it now says "a device left on at night".
 
 ## Decisions (Thierry's review, 04.12.)
 

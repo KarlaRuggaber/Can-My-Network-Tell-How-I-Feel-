@@ -614,7 +614,8 @@ use between 00:00 and 06:00 counts only when the slot right before or after it, 
 in use too. Neighbours are looked up over the whole day (05:55 stays when 06:00 is in use), never in the
 day before. It runs per device after the hostless packets, in the portal (`observed._orgs_active`, the
 day view in `DayDetail.tsx`) and in the export (`daily.active_slots`) alike, and is a candidate in
-`inuse_eval.py` ("orgs >= k, lone night slots dropped"; score a laptop on its own with `--devices`).
+`inuse_eval.py` ("orgs >= k, lone night slots dropped", applied only to the devices named with
+`--night-devices`, or to the only device in the features; otherwise not scored).
 
 On Karla's records it would drop all three slots on 02.12. and the lone 04:00 slot on 03.12., and keep
 the real use just after midnight on 03.12. Against the MacBook's Screen Time for 02.–04.12. (49 hours

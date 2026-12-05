@@ -43,9 +43,12 @@ export function inUseExplanation(rule: InUseRule, activePackets: number, activeO
     const perDevice = own.length
       ? ` Some devices have their own cutoff, measured on a night they lay untouched: ${own.map(([d, c]) => `${deviceRole(d)} ${c}`).join(", ")}.`
       : "";
+    const allLaptops = !!nightIsolated?.length && nightIsolated.every((d) => deviceRole(d) === "laptop");
     const night = nightIsolated?.length
       ? ` For ${nightIsolated.map((d) => (deviceRole(d) === d ? d : `the ${deviceRole(d)}`)).join(" and ")}, a single 5 minutes between 00:00 and 06:00 with no use `
-        + "right before or after does not count: open browser tabs refresh by themselves on a laptop that did not sleep."
+        + "right before or after does not count: "
+        + (allLaptops ? "open browser tabs refresh by themselves on a laptop that did not sleep."
+          : "open pages and apps refresh by themselves on a device left on at night.")
       : "";
     return `A device counts as in use for 5 minutes when it exchanged traffic with at least ${activeOrgs} different `
       + "organisations (sites and apps with the services they load). Mail and calendar sync, the phone's own system "

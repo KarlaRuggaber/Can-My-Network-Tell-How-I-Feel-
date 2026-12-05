@@ -46,6 +46,12 @@ describe("in use per device", () => {
     expect(kept(dropIsolatedNight(at("00:00"), 5))).toEqual([]);                  // no look into the day before
     const text = inUseExplanation("orgs", 50, 7, "ok", undefined, { karla_laptop: 7 }, ["karla_laptop"]);
     expect(text).toContain("For the laptop, a single 5 minutes between 00:00 and 06:00");
-    expect(inUseExplanation("orgs", 50, 7, "ok", undefined, undefined, ["Device 2"])).toContain("For Device 2,");
+    const person = inUseExplanation("orgs", 50, 7, "ok", undefined, undefined, ["Device 2"]);
+    expect(person).toContain("For Device 2,");
+    expect(person).toContain("a device left on at night");     // not every listed device is a laptop
+    expect(person).not.toContain("laptop");
+    const desktop = inUseExplanation("orgs", 50, 7, "ok", undefined, undefined, ["family_desktop"]);
+    expect(desktop).toContain("For family_desktop,");
+    expect(desktop).not.toContain("laptop");
   });
 });
