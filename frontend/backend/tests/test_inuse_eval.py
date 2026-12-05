@@ -32,6 +32,23 @@ def test_slot_features():
     assert f["top_org_packets"] == 4 and f["top_org_down"] == 6000
 
 
+def test_features_leave_out_the_persons_own_hosts(monkeypatch):
+    """`features --exclude` must reach the count: a person's calibrated hosts (an awake MacBook's
+    WhatsApp, Spotify, GitHub pollers) do not count in the portal either."""
+    from types import SimpleNamespace
+
+    from cmn_frontend import partitions, settings
+    rows = [_row("03:00:01", PHONE, "8.8.4.4", "a.example.com"), _row("03:00:02", PHONE, "8.8.4.5", "alive.github.com")]
+    monkeypatch.setattr(settings, "load_settings", lambda: SimpleNamespace(app_dir=None, processed_dir=None))
+    monkeypatch.setattr(partitions, "partitions_by_day", lambda *_: {DAY: ["x.parquet"]})
+    monkeypatch.setattr(daily, "load_metric_code", lambda *_: None)
+    monkeypatch.setattr(daily, "read_traffic", lambda *_: pd.DataFrame(rows))
+    monkeypatch.setattr(daily, "prepare_day", lambda df, *_: df)
+    f = ev.features("gw_test", DAY, DAY, [PHONE], ["alive.github.com"]).set_index("slot").loc[36]
+    assert f["orgs"] == 1
+    assert ev.features("gw_test", DAY, DAY, [PHONE]).set_index("slot").loc[36]["orgs"] == 2
+
+
 def test_interval_labels():
     grid = ev.grid_of(["2026-11-29"])
     iv = pd.DataFrame({"start": ["2026-11-29 21:00", "2026-11-29 21:00"], "end": ["2026-11-29 21:30", "2026-11-29 21:10:30"],

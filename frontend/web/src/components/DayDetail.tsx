@@ -25,6 +25,8 @@ type Props = {
   activeHostless?: number;
   /** Organisation rule: a device's own cutoff (by device name), e.g. a laptop left on at night. */
   activeDeviceCutoffs?: Record<string, number>;
+  /** Organisation rule: devices whose lone 5 minutes between 00:00 and 06:00 do not count (laptop night rule). */
+  activeNightIsolated?: string[];
   /** Why the organisation rule is (not) used (params.active_rule_reason). */
   ruleReason?: string;
 };
@@ -32,7 +34,7 @@ type Props = {
 /** The "How is in use counted?" text for the rule the overview used. */
 export function inUseExplanation(rule: InUseRule, activePackets: number, activeOrgs: number | undefined,
                                  reason: string | undefined, activeHostless?: number,
-                                 deviceCutoffs?: Record<string, number>): string {
+                                 deviceCutoffs?: Record<string, number>, nightIsolated?: string[]): string {
   if (rule === "orgs") {
     const calls = activeHostless
       ? ` Calls and games, which go to addresses without a hostname, count from ${activeHostless} such packets.`
@@ -41,10 +43,17 @@ export function inUseExplanation(rule: InUseRule, activePackets: number, activeO
     const perDevice = own.length
       ? ` Some devices have their own cutoff, measured on a night they lay untouched: ${own.map(([d, c]) => `${deviceRole(d)} ${c}`).join(", ")}.`
       : "";
+    const allLaptops = !!nightIsolated?.length && nightIsolated.every((d) => deviceRole(d) === "laptop");
+    const night = nightIsolated?.length
+      ? ` For ${nightIsolated.map((d) => (deviceRole(d) === d ? d : `the ${deviceRole(d)}`)).join(" and ")}, a single 5 minutes between 00:00 and 06:00 with no use `
+        + "right before or after does not count: "
+        + (allLaptops ? "open browser tabs refresh by themselves on a laptop that did not sleep."
+          : "open pages and apps refresh by themselves on a device left on at night.")
+      : "";
     return `A device counts as in use for 5 minutes when it exchanged traffic with at least ${activeOrgs} different `
       + "organisations (sites and apps with the services they load). Mail and calendar sync, the phone's own system "
       + "services and content-delivery networks do not count, and devices are counted one by one. Use of a single "
-      + `app (a chat, music) can stay below this, so short or single-app use may be missing.${perDevice}${calls}`;
+      + `app (a chat, music) can stay below this, so short or single-app use may be missing.${perDevice}${night}${calls}`;
   }
   const base = `A device counts as in use for 5 minutes when it sends at least ${activePackets} packets in them; `
     + "background syncing alone does not count.";
@@ -67,8 +76,16 @@ export function orgsInUse(orgs: number[], cutoff: number, hostless?: number[], h
   return orgs.map((v, i) => (v >= cutoff || (!!hostlessCutoff && (hostless?.[i] ?? 0) >= hostlessCutoff) ? 1 : 0));
 }
 
+/** Laptop night rule (as observed.drop_isolated_night): a slot in use between 00:00 and 06:00 counts only when
+ *  the slot right before or after it is in use too; neighbours over the whole day, never the day before. */
+export function dropIsolatedNight(slots: number[], binMin: number): number[] {
+  const until = Math.min(slots.length, (6 * 60) / binMin);
+  return slots.map((v, i) => (i < until && v && !(i > 0 && slots[i - 1]) && !(i + 1 < slots.length && slots[i + 1]) ? 0 : v));
+}
+
 export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phaseLabels, activePackets = 50,
-                            activeRule = "packets", activeOrgs, activeHostless, activeDeviceCutoffs, ruleReason }: Props) {
+                            activeRule = "packets", activeOrgs, activeHostless, activeDeviceCutoffs, activeNightIsolated,
+                            ruleReason }: Props) {
   const [detail, setDetail] = useState<DD | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [onlyClinical, setOnlyClinical] = useState(false);
@@ -95,9 +112,13 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
     const act = detail.activity;
     const binMin = act.bin_minutes;
     const zeros = Array<number>(act.total.length).fill(0);
+    const orgSlots = (d: string) => {
+      const slots = orgsInUse(act.orgs_devices![d] ?? zeros, activeDeviceCutoffs?.[d] ?? activeOrgs!,
+                              act.orgs_hostless_devices?.[d], activeHostless);
+      return activeNightIsolated?.includes(d) ? dropIsolatedNight(slots, binMin) : slots;
+    };
     const perDevice = (d: string) => byOrgs
-      ? hourlyInUse(orgsInUse(act.orgs_devices![d] ?? zeros, activeDeviceCutoffs?.[d] ?? activeOrgs!,
-                              act.orgs_hostless_devices?.[d], activeHostless), 1, binMin)
+      ? hourlyInUse(orgSlots(d), 1, binMin)
       : hourlyInUse(act.devices[d], activePackets, binMin);
     const series = devices.filter((d) => act.devices[d] || (byOrgs && act.orgs_devices![d])).map((d, i) => ({
       name: deviceRole(d), type: "bar", barGap: "10%", barCategoryGap: "30%",
@@ -121,7 +142,7 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
       },
       series,
     };
-  }, [detail, devices, activePackets, activeOrgs, activeHostless, activeDeviceCutoffs, byOrgs]);
+  }, [detail, devices, activePackets, activeOrgs, activeHostless, activeDeviceCutoffs, activeNightIsolated, byOrgs]);
 
   const activityOption = useMemo(() => {
     if (!detail?.activity) return null;
@@ -171,7 +192,7 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
           <summary>How is "in use" counted?</summary>
           <p>
             {inUseExplanation(byOrgs ? "orgs" : "packets", activePackets, activeOrgs, ruleReason, activeHostless,
-                              activeDeviceCutoffs)} A day runs from
+                              activeDeviceCutoffs, activeNightIsolated)} A day runs from
             midnight to midnight, so a late evening can show up on the next day.
           </p>
         </details>
