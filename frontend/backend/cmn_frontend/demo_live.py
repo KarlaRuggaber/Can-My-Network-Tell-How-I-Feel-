@@ -641,7 +641,7 @@ html, body { height:100%; }
 <h1>Live: what the router sees</h1>
 <div class="join">
 <div class="step"><div class="no">1</div><div><div class="lbl">Join the WiFi</div><div class="big" id="ssid">Meanwhile Demo</div>
-<div class="sub" id="pw-line">Password: <b id="pw"></b></div></div></div>
+<div id="pw-line"><div class="lbl" style="margin-top:10px">Password</div><div class="big" id="pw"></div></div></div></div>
 <div class="step"><div class="no">2</div><div><div class="lbl">Open in your browser</div><div class="big" id="url">10.42.0.1</div>
 <div class="sub">Turn off any VPN on your phone first.</div></div></div>
 <div class="step"><div class="no">3</div><div><div class="lbl">See only your phone</div>
@@ -697,7 +697,7 @@ async function start() {
   const j = s.join || {};
   if (j.wifi) document.getElementById('ssid').textContent = j.wifi;
   if (j.password) document.getElementById('pw').textContent = j.password;
-  else document.getElementById('pw-line').textContent = 'No password needed.';
+  else { const l = document.getElementById('pw-line'); l.className = 'sub'; l.textContent = 'No password needed.'; }
   if (j.url) document.getElementById('url').textContent = j.url.replace(/^https?:[/][/]/, '').replace(/[/]$/, '');
   if (s.names_default) document.getElementById('names-note').textContent =
     "Each phone's site names appear here; its owner can switch them off on the phone, then only the kind of site.";
