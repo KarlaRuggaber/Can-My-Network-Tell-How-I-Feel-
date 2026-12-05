@@ -1,6 +1,6 @@
 import type { Config, CritKey, Expectation, PhaseKey, Timeline } from "../api";
 import { CRIT_KEYS } from "../api";
-import { fmtDay } from "../lib/format";
+import { fmtDay, fmtPct } from "../lib/format";
 import type { GateParams, PhaseGate } from "../lib/gate";
 import { C } from "../theme";
 
@@ -137,7 +137,7 @@ export function CriteriaSummary({ tl, cfg, phases, gate, selected, onSelect }: P
               <th>Criterion</th>
               {hasExpect && <th>Expected</th>}
               {order.map((ph) => (
-                <th key={ph}>{title[ph]} <span className="muted">, days with score ≥ {gate.theta.toFixed(2)}</span></th>
+                <th key={ph}>{title[ph]} <span className="muted">, days with score ≥ {fmtPct(gate.theta)}</span></th>
               ))}
               {hasExpect && <th>Match</th>}
             </tr>
@@ -190,8 +190,8 @@ export function CriteriaSummary({ tl, cfg, phases, gate, selected, onSelect }: P
       <details className="howto">
         <summary>How is this decided?</summary>
         <p>
-          Every day, each criterion gets a score between 0 and 1 from the network measures behind it (how far they are from the
-          person's usual range). A criterion counts as <b>present</b> in a period when its score is at least {gate.theta.toFixed(2)} on
+          Every day, each criterion gets a score between 0 and 100 % from the network measures behind it (how far they are from the
+          person's usual range). A criterion counts as <b>present</b> in a period when its score is at least {fmtPct(gate.theta)} on
           {" "}{gate.N} or more of that period's last {gate.M} days, so a single unusual day never decides it. Like the DSM-5, an
           <b> episode</b> needs at least {gate.minPresent} present criteria, one of them a core criterion
           ({cfg.core.join(", ")}).{!episodePossible(cfg, gate) && <> The model scores only {scored.length} criteria so far, so an

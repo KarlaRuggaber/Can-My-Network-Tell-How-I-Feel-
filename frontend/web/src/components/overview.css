@@ -42,6 +42,7 @@ span.wt-day { cursor: default; }
 .key-typical { width: 16px; height: 10px; border-radius: 2px; border: 1px dashed var(--t1-typical, #6f6862); }
 .key-shade { width: 16px; height: 10px; background: var(--t1-baseline, rgba(120,110,100,0.08)); border: 1px solid var(--line); }
 .key-nodata { width: 16px; height: 10px; border: 1px dotted var(--muted); }
+.key-empty-hour { width: 14px; height: 10px; border-radius: 2px; background: #f3f0ec; border: 1px solid var(--line); }
 .key-night-cols { width: 16px; height: 10px; border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); }
 .key-bar { width: 8px; height: 12px; border-radius: 3px; background: var(--t1-bar, #d3cbc2); }
 .key-bar-diff { box-shadow: inset 0 0 0 2px var(--t1-alert, #b3243a); background: #fff; }
@@ -106,20 +107,13 @@ span.wt-day { cursor: default; }
 .day-by-day-head { margin-top: 18px; display: flex; align-items: baseline; gap: 14px; }
 .day-by-day-head .chart-title { margin: 0; }
 
-/* --- day × hour grid (Day and night): one row per day, one cell per hour --- */
-.dh { display: flex; flex-direction: column; gap: 1px; max-width: 780px; margin: 8px 0 4px; }
-.dh-row { display: grid; grid-template-columns: 92px repeat(24, minmax(6px, 1fr)) 46px; gap: 1px; align-items: center; cursor: pointer; border-radius: 3px; }
-.dh-row:not(.dh-head):hover .dh-label { text-decoration: underline; }
-.dh-head { cursor: default; padding-bottom: 2px; }
-.dh-h { font-size: 10px; color: var(--text2); line-height: 1; padding-bottom: 3px; }
-.dh-label { font: inherit; font-size: 12px; text-align: left; background: none; border: none; padding: 0 6px 0 4px; cursor: pointer; color: var(--text); white-space: nowrap; border-radius: 3px; }
-.dh-baseline .dh-label { background: var(--t1-baseline, rgba(120,110,100,0.08)); }
-.dh-c { height: 14px; border-radius: 2px; }
-.dh-c.dh-edge { border-left: 2px solid var(--ink); border-radius: 0 2px 2px 0; }
-.dh-head .dh-edge { border-left: 2px solid var(--ink); padding-left: 2px; }
-.dh-nodata { grid-column: span 24; height: 14px; border: 1px dotted var(--muted); border-radius: 2px; font-size: 10px; color: var(--muted); line-height: 12px; padding-left: 6px; }
-.dh-total { font-size: 11px; color: var(--text2); text-align: right; white-space: nowrap; }
-.dh-week { margin-top: 4px; }
-.dh-selected { outline: 1.5px solid var(--ink); outline-offset: 1px; }
-.dh-selected .dh-label { font-weight: 700; }
-@media (max-width: 560px) { .dh-row { grid-template-columns: 70px repeat(24, minmax(5px, 1fr)) 38px; } .dh-label { font-size: 11px; padding: 0 2px; } }
+
+/* --- Day and night: the day labels beside the chart are buttons (keyboard), one 20 px row per day --- */
+.dh-chart { position: relative; }
+.dh-days { position: absolute; left: 0; z-index: 1; display: flex; flex-direction: column; }
+.dh-day { height: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 2px; font: inherit; font-size: 10px; color: var(--text2); background: none; border: none; border-radius: 3px; cursor: pointer; white-space: nowrap; }
+.dh-day:hover { color: var(--text); text-decoration: underline; }
+.dh-day:focus-visible { outline: 2px solid var(--ink); outline-offset: -1px; }
+.dh-day-on { color: var(--text); font-weight: 700; }
+.dh-base { background: var(--t1-baseline, rgba(120,110,100,0.08)); color: var(--ink); padding: 2px 4px; border-radius: 3px; }
+.dh-sofar { font-size: 9px; }

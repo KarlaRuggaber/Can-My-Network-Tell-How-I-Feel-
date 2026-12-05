@@ -10,8 +10,10 @@ import { Icon } from "./Icon";
 import { metricUnit } from "./MetricTrends";
 import { metricName, SITE_GROUP_OF, visitText } from "../lib/metrics";
 
-type Props = { tl: Timeline; cfg: Config; selectedDay: string | null; onSelectDay: (d: string) => void; step: number;
-  onAsk?: (question: string, focus: string) => void };
+type Props = { tl: Timeline; cfg: Config; selectedDay: string | null; onSelectDay: (d: string) => void;
+  onAsk?: (question: string, focus: string) => void;
+  /** Draw its own card (no "Why" section to sit in); with nothing to show, no empty card either. */
+  card?: boolean };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -37,8 +39,9 @@ export function c9Days(tl: Timeline): { date: string; metrics: string[] }[] {
     .filter((x) => x.metrics.length > 0);
 }
 
-/** Metrics the thesis code computes for criteria the configuration does not score (no likelihood). */
-export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk }: Props) {
+/** Metrics the thesis code computes for criteria the configuration does not score (no likelihood).
+ * A collapsible part at the end of section 3 ("Why"), not a section of its own; it opens by itself on a C9 signal. */
+export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, onAsk, card = false }: Props) {
   const unscored = CRIT_KEYS.filter((c) => Object.keys(cfg.criteria[c] ?? {}).length === 0);
   const byCrit = useMemo(() => {
     const out: Partial<Record<CritKey, string[]>> = {};
@@ -62,13 +65,15 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
   const missing = metrics.filter((k) => !varying.includes(k) && tl.days.every((d) => num(d.metrics[k]) === null));   // not 0: unknown
   const zero = metrics.filter((k) => !varying.includes(k) && !missing.includes(k));
 
-  return (
-    <section className="card">
-      <div className="card-head">
-        <h2><span className="step">{step}</span>Other criteria (not scored)</h2>
-        <p className="sub">These criteria are measured every day but are not part of the model's scoring yet, so they have no daily
-          score and never count as present. Shown as measured, for review.</p>
-      </div>
+  const part = (
+    // the key reopens it when a C9 signal appears later (a reloaded timeline keeps the page mounted)
+    <Collapsible key={flags.length > 0 ? "flag" : "none"} label="charts of the other criteria" defaultOpen={flags.length > 0} className="other-criteria"
+      head={<>
+        <h3 className="chart-title">Other criteria (not scored)</h3>
+        <span className="muted small">{crits.map((c) => `${c} ${cfg.criterion_names[c]}`).join(", ")}</span>
+        {flags.length > 0 && <span className="pill pill-alert"><Icon name="alert" size={14} /> {cfg.criterion_names.C9}: more than usual</span>}
+      </>}>
+      <p className="sub" style={{ marginBottom: 10 }}>Measured every day, but not part of the model's scoring yet: no daily score, never counted as present.</p>
 
       {flags.length > 0 && (
         <div className="flag-box" role="note" style={{ background: C.alertSoft, borderColor: C.alert }}>
@@ -90,7 +95,6 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
         </div>
       )}
 
-      <Collapsible label="charts of the other criteria" head={<span className="muted small">Daily values of {crits.join(", ")}</span>}>
       <div className="seg" role="tablist">
         {crits.map((c) => (
           <button key={c} role="tab" aria-selected={c === active} className={c === active ? "active" : ""} onClick={() => setTab(c)}>
@@ -115,9 +119,9 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, step, onAsk
           {tl.days.some((d) => d.phase === "baseline") && <span className="key"><i style={{ display: "inline-block", width: 16, height: 10, background: C.baselineShade, borderRadius: 2, marginRight: 5, verticalAlign: -1 }} />{BAND_LABELS.baseline}</span>}
         </div>
       )}
-      </Collapsible>
-    </section>
+    </Collapsible>
   );
+  return card ? <section className="card">{part}</section> : part;
 }
 
 function RawMetric({ tl, metric, label, selectedDay, onSelectDay }: { tl: Timeline; metric: string; label: string; selectedDay: string | null; onSelectDay: (d: string) => void }) {

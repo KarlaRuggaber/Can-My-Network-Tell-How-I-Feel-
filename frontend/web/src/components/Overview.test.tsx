@@ -250,13 +250,30 @@ describe("Overview charts: click to expand, red for clearly different", () => {
     expect(screen.getByRole("button", { name: "Close all" })).toBeTruthy();
     expect(rowToggles().every((b) => b.classList.contains("chip-on"))).toBe(true);
   });
-  it("shows day and night as a day × hour grid, one row per day", () => {
+  it("shows day and night as a day × hour grid, one row per day, with the legend instead of an explanation", () => {
+    render(<Overview tl={makeTl([])} person={false} selectedDay="2026-11-10" onSelectDay={noop} />);
+    expect(screen.getByRole("img", { name: "Minutes in use per hour, one row per day" })).toBeTruthy();
+    const opt = chartOptions.get("Minutes in use per hour, one row per day") as unknown as {
+      series: { data: number[][] }[]; yAxis: { data: string[] }; tooltip: { formatter: (p: unknown) => string };
+    };
+    expect(opt.series[0].data).toHaveLength(48);                       // 2 days × 24 hours
+    expect(opt.yAxis.data).toEqual(["2026-11-09", "2026-11-10"]);
+    expect(opt.tooltip.formatter({ data: [9, 1, 30] })).toContain("09:00–10:00: 30 min in use");
+    expect(screen.getByText(/fewer minutes in use/)).toBeTruthy();
+    expect(screen.getByText(/night 22–06/)).toBeTruthy();
+    expect(screen.queryByText(/One row per day/)).toBeNull();
+  });
+  it("lets a day of the day × hour grid be picked with the keyboard: one button per day", () => {
     const onSelectDay = vi.fn();
-    const { container } = render(<Overview tl={makeTl([])} person={false} selectedDay="2026-11-10" onSelectDay={onSelectDay} />);
-    expect(container.querySelectorAll(".dh-row:not(.dh-head)")).toHaveLength(2);
-    expect(container.querySelectorAll(".dh-c")).toHaveLength(48);
-    expect(container.querySelector(".dh-selected")?.textContent).toContain("10/11");
-    fireEvent.click(screen.getByRole("button", { name: /^Mon 09\/11/ }));
+    const tl = makeTl([]);
+    tl.days[1] = { ...tl.days[1], complete: false };
+    render(<Overview tl={tl} person={false} selectedDay="2026-11-10" onSelectDay={onSelectDay} />);
+    const first = screen.getByRole("button", { name: /^Mon 09\/11: 5 h in use$/ });
+    expect(first.getAttribute("aria-pressed")).toBe("false");
+    const today = screen.getByRole("button", { name: /^Mon 10\/11: .* in use, still being recorded$/ });
+    expect(today.getAttribute("aria-pressed")).toBe("true");
+    expect(today.textContent).toContain("so far");
+    fireEvent.click(first);
     expect(onSelectDay).toHaveBeenCalledWith("2026-11-09");
   });
   it("gives the person no red: a dark dot and a neutral count", () => {

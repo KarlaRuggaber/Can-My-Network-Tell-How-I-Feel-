@@ -575,3 +575,5 @@ button.pill-btn:hover { box-shadow: 0 0 0 1px var(--ink); }
 /* Crisis flag: the most visited sites behind it (professionals) */
 .flag-sites { margin-top: 4px; }
 .flag-site b { font-weight: 700; }
+/* "Other criteria (not scored)": a collapsible part at the end of section 3 ("Why"), under the metric charts */
+.other-criteria .chart-title { margin: 0; font-size: 16px; }

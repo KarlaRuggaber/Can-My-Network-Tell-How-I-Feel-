@@ -130,7 +130,7 @@ describe("C9 flag", () => {
 
   it("says that self-harm forums have no value, not that they are always 0", () => {
     const days = tl.days.map((d) => ({ ...d, metrics: { C9_F1_CrisisLineHits: 0, C9_F4_SelfHarmForumVisits: null } }));
-    render(<UnscoredMetrics tl={{ ...tl, days }} cfg={cfg} selectedDay={null} onSelectDay={() => undefined} step={5} />);
+    render(<UnscoredMetrics tl={{ ...tl, days }} cfg={cfg} selectedDay={null} onSelectDay={() => undefined} />);
     const closed = screen.queryByRole("button", { name: /Show charts of the other criteria/ });   // collapsed in newer views
     if (closed) fireEvent.click(closed);
     const zero = screen.getByText(/^Always 0:/), missing = screen.getByText(/^No value/);

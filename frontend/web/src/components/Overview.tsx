@@ -4,7 +4,7 @@ import { axisName, baselineMarkArea, mergeMarkAreas, typicalBand, usualBand } fr
 import { fmtDay, fmtNum } from "../lib/format";
 import { visitText } from "../lib/metrics";
 import {
-  carePurpose, clearlyDifferent, EMPTY_HOUR, flagIcon, flagKind, flagSentence, fmtClock, fmtHours, fmtTrack, hourColor,
+  carePurpose, clearlyDifferent, flagIcon, flagKind, flagSentence, fmtClock, fmtHours, fmtTrack, hourColor,
   inRange, percentileText, trackAxis, trackIcon, typicalRange, typicalWording, usualRange, type RangeKey, type Typical,
 } from "../lib/observed";
 import { C } from "../theme";
@@ -389,18 +389,16 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
 
       <Collapsible defaultOpen label="day and night grid" className="chart-section"
         head={<h3 className="chart-title"><Icon name="clock" /> Day and night</h3>}>
-        <p className="sub">One row per day, one cell per hour: the darker, the more minutes in use. Empty cells mean no use:
-          asleep, away or devices off look the same from the network.</p>
-        <DayHourGrid days={days} selectedDay={selectedDay} onSelectDay={onSelectDay} />
         <p className="sub band-key strip-key">
-          <span className="strip-ramp" aria-hidden="true">
-            {[EMPTY_HOUR, ...C.intensity].map((c) => <i key={c} style={{ background: c }} />)}
+          <span title="Neutral scale, lightness only">
+            fewer minutes in use <span className="strip-ramp" aria-hidden="true">{C.intensity.map((c) => <i key={c} style={{ background: c }} />)}</span> more
           </span>
-          <span>empty = no use, light to dark = a few minutes to the whole hour</span>
+          <span><i className="key-empty-hour" /> no use (asleep, away or devices off look the same)</span>
           <span><i className="key-night-cols" /> night 22–06 (outside the lines)</span>
           {baselineKey}
           <span><i className="key-nodata" /> no data</span>
         </p>
+        <DayHourGrid days={days} selectedDay={selectedDay} onSelectDay={onSelectDay} />
       </Collapsible>
 
       <Collapsible id={anchor("quiet")} open={quietOpen} onOpenChange={setQuietOpen} label="quiet window chart" className="chart-section"
@@ -409,10 +407,9 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
           {uStart && uEnd && <span className="muted small">usually {fmtClock(uStart.mid)} → {fmtClock(uEnd.mid)}</span>}
           {count(quietDifferent.size, "night")}
         </>}>
-        <p className="sub">When the devices went quiet and came back online{person ? "" : " (longest stretch without use overlapping 00:00–06:00; a short check at night does not end it)"}.
+        <p className="sub">{person ? "" : "The longest stretch without use overlapping 00:00–06:00; a short check at night does not end it. "}
           Asleep, away or switched off look the same from the network: this is not sleep. And the reverse: someone can sleep
           badly or lie awake without touching a device.</p>
-        <QuietWindows tl={tl} days={days} person={person} different={quietDifferent} selectedDay={selectedDay} onSelectDay={onSelectDay} />
         <p className="sub band-key">
           <span><i className="key-bar" /> quiet: went quiet → back online</span>
           {rangeKeys(purpose === "assessment")}
@@ -420,6 +417,7 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
           <span><i className="kdot kdot-night" /> use during the quiet window</span>
           {!person && <span><i className="key-bar key-bar-diff" /> clearly different from the usual{hasRef ? " or typical" : ""} range</span>}
         </p>
+        <QuietWindows tl={tl} days={days} person={person} different={quietDifferent} selectedDay={selectedDay} onSelectDay={onSelectDay} />
       </Collapsible>
 
       <div className="day-by-day-head">
@@ -488,42 +486,93 @@ const AXIS_LABEL = { color: C.text2, fontSize: 10 };
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hh = (h: number) => String(h).padStart(2, "0");
 
-/** Day × hour grid (actogram style, replaces the long line chart): one row per day, oldest at the top,
- * one cell per hour, darker = more minutes in use. Nights sit outside the lines at 06 and 22; a click
- * on a row selects the day. */
+/** Day × hour grid (actogram style, the design of the former Details chart "When the devices were online"):
+ * one row per day, oldest at the top, one cell per hour, darker = more minutes in use; lines at 06 and 22 mark the night,
+ * a thin line above each Monday the weeks.
+ * The day labels are buttons beside the chart (one 20 px row each), so a day can be picked with the keyboard too. */
 export function DayHourGrid({ days, selectedDay, onSelectDay }: {
   days: Day[]; selectedDay: string | null; onSelectDay: (d: string) => void;
 }) {
+  const option = useMemo(() => {
+    const sel = selectedIndex(days, selectedDay);
+    const weekStart = new Set(days.map((d, y) => (y > 0 && new Date(`${d.date}T12:00:00`).getDay() === 1 ? y : -1)).filter((y) => y > 0));
+    // [hour, row, minutes in use]; a day without data has its cells outlined only (minutes -1)
+    const data = days.flatMap((d, y) => {
+      const a = d.observed?.has_data ? d.observed.active_hourly : null;
+      return HOURS.map((h) => [h, y, a ? a[h] : -1]);
+    });
+    return {
+      animation: false,
+      grid: { left: DH_LABEL_W, right: 12, top: DH_TOP, bottom: 44 },
+      tooltip: {
+        formatter: (p: { data: number[] }) => {
+          const [h, y, m] = p.data;
+          const d = days[y];
+          const o = d.observed;
+          const head = `<b>${d.weekday} ${fmtDay(d.date)}</b>${d.phase === "baseline" ? ", baseline" : ""}${d.complete ? "" : ", still being recorded"}`;
+          if (m < 0 || !o) return `${head}<br/>no data`;
+          return `${head}<br/>${hh(h)}:00–${hh(h + 1)}:00: ${m} min in use<br/>in use that day: ${fmtHours(o.online_hours)}${d.complete ? "" : " so far"}`;
+        },
+      },
+      xAxis: {
+        type: "category", data: HOURS.map(hh),
+        ...axisName("clock time", "hour of day"), nameRotate: 0, nameGap: 26,
+        axisLabel: AXIS_LABEL, axisTick: { show: false }, axisLine: { show: false },
+      },
+      // the day labels are the buttons beside the chart
+      yAxis: { type: "category", inverse: true, data: days.map((d) => d.date), axisLabel: { show: false }, axisTick: { show: false }, axisLine: { show: false } },
+      series: [{
+        type: "custom", data, encode: { x: 0, y: 1, tooltip: [2] },
+        renderItem: (_: unknown, api: { value: (i: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
+          const [cx, cy] = api.coord([api.value(0), api.value(1)]);
+          const [w, h] = api.size([1, 1]);
+          const hour = api.value(0);
+          const m = api.value(2);
+          const isSel = api.value(1) === sel;
+          const cell = {
+            type: "rect",
+            shape: { x: cx - w / 2 + 1, y: cy - h / 2 + 1, width: w - 2, height: h - 2, r: 3 },
+            style: m < 0
+              ? { fill: "rgba(0,0,0,0)", stroke: isSel ? C.text : C.muted, lineWidth: 1, lineDash: isSel ? null : [1, 2] }
+              : { fill: hourColor(m, C.intensity), stroke: isSel ? C.text : null, lineWidth: isSel ? 1 : 0 },
+          };
+          const x0 = cx - w / 2, y0 = cy - h / 2;
+          const lines: object[] = [];
+          // night: before the line at 06 and after the line at 22 (one line through all rows)
+          if (hour === 6 || hour === 22) lines.push({ type: "line", shape: { x1: x0, y1: y0, x2: x0, y2: y0 + h }, style: { stroke: C.ink, lineWidth: 1.5 }, silent: true });
+          // a new week: a thin line above each Monday (the rows keep the 20 px of the day buttons)
+          if (weekStart.has(api.value(1))) lines.push({ type: "line", shape: { x1: x0, y1: y0, x2: x0 + w, y2: y0 }, style: { stroke: C.muted, lineWidth: 1 }, silent: true });
+          return lines.length ? { type: "group", children: [cell, ...lines] } : cell;
+        },
+      }],
+    };
+  }, [days, selectedDay]);
+  if (!days.length) return null;
   return (
-    <div className="dh" aria-label="Minutes in use per hour, one row per day">
-      <div className="dh-row dh-head" aria-hidden="true">
-        <span className="dh-label" />
-        {HOURS.map((h) => <span key={h} className={`dh-h ${h < 6 || h >= 22 ? "dh-night" : ""} ${h === 6 || h === 22 ? "dh-edge" : ""}`}>{h % 3 === 0 ? hh(h) : ""}</span>)}
-        <span className="dh-total">in use</span>
-      </div>
-      {days.map((d) => {
-        const o = d.observed;
-        const a = o?.has_data ? o.active_hourly : null;
-        const monday = new Date(`${d.date}T12:00:00`).getDay() === 1;
-        const name = `${d.weekday} ${fmtDay(d.date)}`;
-        return (
-          <div key={d.date} className={`dh-row ${d.date === selectedDay ? "dh-selected" : ""} ${d.phase === "baseline" ? "dh-baseline" : ""} ${monday ? "dh-week" : ""}`}
-            onClick={() => onSelectDay(d.date)}>
-            <button className="dh-label" aria-pressed={d.date === selectedDay}
-              aria-label={`${name}: ${a ? `${fmtHours(o!.online_hours)} in use` : "no data"}${d.complete ? "" : ", still being recorded"}`}>
-              {name}{!d.complete && <span className="muted"> so far</span>}
+    <div className="dh-chart">
+      <div className="dh-days" style={{ top: DH_TOP, width: DH_LABEL_W - 4 }}>
+        {days.map((d) => {
+          const o = d.observed;
+          const name = `${d.weekday} ${fmtDay(d.date)}`;
+          const on = d.date === selectedDay;
+          return (
+            <button key={d.date} type="button" className={`dh-day${on ? " dh-day-on" : ""}`} aria-pressed={on}
+              aria-label={`${name}: ${o?.has_data ? `${fmtHours(o.online_hours)} in use` : "no data"}${d.complete ? "" : ", still being recorded"}`}
+              onClick={() => onSelectDay(d.date)}>
+              {!d.complete && <span className="dh-sofar">so far</span>}
+              <span className={d.phase === "baseline" ? "dh-base" : ""}>{d.weekday.slice(0, 2)} {fmtDay(d.date)}</span>
             </button>
-            {a ? a.map((m, h) => (
-              <span key={h} className={`dh-c ${h === 6 || h === 22 ? "dh-edge" : ""}`} style={{ background: hourColor(m, C.intensity) }}
-                title={`${name}, ${hh(h)}:00–${hh(h + 1)}:00: ${m} min in use`} />
-            )) : <span className="dh-nodata">no data</span>}
-            <span className="dh-total">{a ? fmtHours(o!.online_hours) : ""}</span>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
+      <Chart option={option} height={DH_TOP + 44 + days.length * DH_ROW} ariaLabel="Minutes in use per hour, one row per day"
+        onClick={(p) => { const y = (p.data as number[])?.[1]; if (days[y]) onSelectDay(days[y].date); }} />
     </div>
   );
 }
+const DH_LABEL_W = 110;   // the day buttons' column
+const DH_TOP = 8;
+const DH_ROW = 20;        // one day; the buttons have the same height, so they line up with the rows
 
 /** Percentile line for tooltips (clinicians): "later than 85 % of reference nights". */
 function pctLine(d: Day, key: string): string {
