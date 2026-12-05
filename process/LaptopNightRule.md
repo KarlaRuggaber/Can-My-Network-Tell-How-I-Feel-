@@ -207,6 +207,21 @@ Four minor points on the implementation, all fixed:
   views now use `api.in_use_device_keys`.
 - **The explanation always named a laptop.** For other devices it now says "a device left on at night".
 
+## Third review (Thierry, 05.12.)
+
+One blocking point and four smaller ones, all fixed:
+
+- **Renaming or removing the laptop in the profile form failed** (422), because the form keeps the
+  old in_use and the new check rejected the old name. The listed devices now follow their address
+  (`profiles.carry_in_use`): a renamed laptop keeps the rule, a removed one leaves the list.
+- **Any IP passed.** With a device list, only its names and addresses count; a typo such as `.23` for
+  `.22` is rejected.
+- **A profile without a device list** (all devices of a source, named by `devices.csv` in the export)
+  takes names and IPs as they are, instead of rejecting every name.
+- **The warning for a bad hand-edited entry** comes once per profile, not on every overview load.
+- **`inuse_eval --night-devices`** stops with an error when a name is not in the features (they name
+  devices by IP), instead of quietly scoring the plain cutoff.
+
 ## Decisions (Thierry's review, 04.12.)
 
 | Question | Decision |

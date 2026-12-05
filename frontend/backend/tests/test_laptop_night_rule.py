@@ -165,8 +165,8 @@ def test_listed_devices_are_resolved_to_the_record_keys():
     named device, stray spaces and doubles still reach the right device; an unknown name is rejected."""
     devs = [Device("10.42.0.21", "karla_phone"), Device("10.42.0.22", "karla_laptop")]
     as_dicts = [{"ip": d.ip, "label": d.label} for d in devs]
-    keys, unmatched = resolve_devices([" karla_laptop", "10.42.0.22", "10.42.0.99", "karla_tablet", ""], as_dicts)
-    assert keys == ["karla_laptop", "10.42.0.99"] and unmatched == ["karla_tablet"]
+    keys, unmatched = resolve_devices([" karla_laptop", "10.42.0.22", "10.42.0.23", "karla_tablet", ""], as_dicts)
+    assert keys == ["karla_laptop"] and unmatched == ["10.42.0.23", "karla_tablet"]   # .23: a typo for .22
     p = Profile("karla", "Karla", "gw_karla_a", devices=devs,
                 in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["10.42.0.22 "]})
     assert p.resolved_in_use["night_isolated_devices"] == ["karla_laptop"]
@@ -285,3 +285,74 @@ def test_eval_has_the_rule_as_a_candidate():
     rule = next(r for r in rules if r.name == "orgs >= 7, lone night slots dropped")
     pred = ev.predict(feat, rule, grid)
     assert not pred[("2026-12-02", slot("01:00"))] and pred[("2026-12-02", slot("14:00"))]
+
+
+# ── second review (05.12.): renaming in the form, strict IPs, profiles without a device list, warnings ──
+
+def _client(tmp_path, devices, night):
+    from fastapi.testclient import TestClient
+
+    from cmn_frontend import auth
+    from cmn_frontend.api import create_app
+    from cmn_frontend.export import export_dataset
+    from cmn_frontend.profiles import ProfileStore
+    from fixtures import DS, make_run
+    s = make_run(tmp_path)
+    export_dataset(DS, s)
+    ProfileStore(s).upsert(Profile("karla", "Karla", DS, devices=devices,
+                                   in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": night}))
+    auth.UserStore(s.home_dir).add("doc", "pw-doc", "multi", ["*"])
+    c = TestClient(create_app(s))
+    assert c.post("/api/login", json={"username": "doc", "password": "pw-doc"}).status_code == 200
+    return s, c, DS
+
+
+def test_renaming_or_removing_the_laptop_in_the_form_still_saves(tmp_path):
+    from cmn_frontend.profiles import ProfileStore
+    devs = [Device("10.42.0.21", "karla_phone"), Device("10.42.0.22", "karla_laptop")]
+    s, c, ds = _client(tmp_path, devs, ["karla_laptop"])
+    renamed = [{"ip": "10.42.0.21", "label": "karla_phone"}, {"ip": "10.42.0.22", "label": "karla_macbook"}]
+    r = c.put("/api/profiles/karla", json={"name": "Karla", "source": ds, "all_devices": True, "devices": renamed})
+    assert r.status_code == 200, r.text
+    assert ProfileStore(s).get("karla").in_use["night_isolated_devices"] == ["karla_macbook"]   # follows the IP
+    r = c.put("/api/profiles/karla", json={"name": "Karla", "source": ds, "all_devices": True,
+                                           "devices": renamed[:1]})
+    assert r.status_code == 200, r.text
+    assert ProfileStore(s).get("karla").in_use["night_isolated_devices"] == []                 # removed: left out
+
+
+def test_carry_over_follows_the_address():
+    from cmn_frontend.profiles import carry_in_use
+    old = [Device("10.42.0.22", "karla_laptop"), Device("10.42.0.30", "")]
+    new = [Device("10.42.0.22", ""), Device("10.42.0.30", "desk")]
+    out = carry_in_use({"rule": "orgs", "night_isolated_devices": ["karla_laptop", "10.42.0.30"]}, old, new)
+    assert out["night_isolated_devices"] == ["10.42.0.22", "desk"]
+    assert carry_in_use({"rule": "orgs"}, old, new) == {"rule": "orgs"}
+
+
+def test_a_profile_without_a_device_list_takes_names_as_they_are():
+    """All devices of a source, named by devices.csv in the export: the profile cannot check the names."""
+    p = Profile("anna", "Anna", "gw_anna_a", in_use={"rule": "orgs", "cutoff": 7,
+                                                      "night_isolated_devices": [" anna_laptop", "10.42.0.40"]})
+    validate(p, ["gw_anna_a"])
+    assert p.resolved_in_use["night_isolated_devices"] == ["anna_laptop", "10.42.0.40"]
+
+
+def test_a_bad_hand_edited_entry_is_warned_about_once(caplog):
+    p = Profile("karla2", "Karla", "gw_karla_a", devices=[Device("10.42.0.22", "karla_laptop")],
+                in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["karla_mac"]})
+    with caplog.at_level("WARNING"):
+        for _ in range(5):
+            assert api.in_use_rule(p)["night_isolated"] is None
+    assert sum("karla_mac" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_eval_stops_on_a_device_it_does_not_know():
+    """Features name devices by IP: --night-devices karla_laptop would otherwise drop nothing."""
+    feat = pd.DataFrame({"date": ["2026-12-02"] * 2, "device": ["10.42.0.22", "10.42.0.21"],
+                         "slot": [slot("01:00"), slot("03:00")], "orgs": [7, 7],
+                         **{f: [0, 0] for f in ev.FEATURES if f != "orgs"}})
+    rule = next(r for r in ev.candidate_rules() if r.name == "orgs >= 7, lone night slots dropped")
+    with pytest.raises(ValueError, match="karla_laptop not in the features"):
+        ev.predict(feat, rule, ev.grid_of(["2026-12-02"]), ["karla_laptop"])
+    assert not ev.predict(feat, rule, ev.grid_of(["2026-12-02"]), ["10.42.0.22"])[("2026-12-02", slot("01:00"))]

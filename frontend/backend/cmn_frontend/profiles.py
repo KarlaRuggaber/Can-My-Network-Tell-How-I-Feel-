@@ -30,6 +30,7 @@ from .personas import PERSONAS
 from .settings import Settings
 
 log = logging.getLogger(__name__)
+_WARNED: set[tuple[str, tuple[str, ...]]] = set()     # (profile, unmatched entries) already warned about
 
 REFERENCE_MODES = ("none", "baseline", "all")
 IN_USE_RULES = ("packets", "orgs")
@@ -106,7 +107,8 @@ class Profile:
             return self.in_use
         keys, unmatched = resolve_devices(self.in_use["night_isolated_devices"],
                                           [{"ip": d.ip, "label": d.label} for d in self.devices])
-        if unmatched:
+        if unmatched and (self.id, tuple(unmatched)) not in _WARNED:    # read on every load: warn once
+            _WARNED.add((self.id, tuple(unmatched)))
             log.warning("profile %s: night_isolated_devices %s match no device and are ignored", self.id, unmatched)
         return {**self.in_use, "night_isolated_devices": keys}
 
@@ -157,18 +159,30 @@ def validate(p: Profile, sources: list[str]) -> None:
                                        [{"ip": d.ip, "label": d.label} for d in p.devices])
         if unmatched:
             raise ValueError(f"in_use.night_isolated_devices: {', '.join(unmatched)} matches no device of this "
-                             "profile (use the device's name, or the IP of a device without a name)")
+                             "profile (use a listed device's name or address)")
     if bool(p.baseline_first) != bool(p.baseline_last):
         raise ValueError("baseline needs a first and a last day")
     if p.baseline_first and p.baseline_last and p.baseline_first > p.baseline_last:
         raise ValueError("baseline: first day after last day")
 
 
+def _is_ip(e: str) -> bool:
+    try:
+        ipaddress.ip_address(e)
+        return True
+    except ValueError:
+        return False
+
+
 def resolve_devices(entries: Any, devices: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """Device names or IPs as the keys of the day records' per-device counts: a device the profile
-    names is counted under its name, any other device under its IP (orgs.device_names). An IP of a
-    named device becomes its name; entries are stripped and deduplicated. Returns (keys, unmatched)."""
-    by_ip = {str(d.get("ip") or ""): str(d.get("label") or "") for d in devices or []}
+    lists is counted under its name, or its IP when it has none (orgs.device_names). Entries are
+    stripped and deduplicated; an IP of a named device becomes its name. With a device list every
+    entry must be one of its names or addresses (a typo such as .23 for .22 is unmatched). Without one
+    (all devices of a source, named in devices.csv by the export) names and IPs are taken as they are.
+    Returns (keys, unmatched)."""
+    by_ip = {str(d.get("ip") or "").strip(): str(d.get("label") or "").strip() for d in devices or []}
+    by_ip.pop("", None)
     names = {n for n in by_ip.values() if n}
     keys: list[str] = []
     unmatched: list[str] = []
@@ -176,20 +190,43 @@ def resolve_devices(entries: Any, devices: list[dict[str, Any]]) -> tuple[list[s
         e = str(raw).strip()
         if not e:
             continue
-        if e in names:
+        if not by_ip:
             key = e
-        elif by_ip.get(e):
-            key = by_ip[e]
+        elif e in names:
+            key = e
+        elif e in by_ip:
+            key = by_ip[e] or e
         else:
-            try:
-                ipaddress.ip_address(e)
-                key = e
-            except ValueError:
-                unmatched.append(e)
-                continue
+            unmatched.append(e)
+            continue
         if key not in keys:
             keys.append(key)
     return keys, unmatched
+
+
+def carry_in_use(in_use: dict[str, Any] | None, old_devices: list[Device],
+                 new_devices: list[Device]) -> dict[str, Any] | None:
+    """in_use kept from the old profile when the form saves it (the form cannot edit in_use): the
+    devices the laptop night rule lists follow their address, so renaming the laptop keeps the rule on
+    it; a device that was removed leaves the list (with a warning) instead of blocking the save."""
+    if not in_use or not in_use.get("night_isolated_devices"):
+        return in_use
+    old = [{"ip": d.ip, "label": d.label} for d in old_devices]
+    keys, _ = resolve_devices(in_use["night_isolated_devices"], old)
+    if not old:      # no device list before: names from devices.csv, nothing to follow
+        return in_use
+    ip_of = {(d.label or d.ip): d.ip for d in old_devices}
+    new_key = {d.ip: d.label or d.ip for d in new_devices}
+    carried, dropped = [], []
+    for k in keys:
+        nk = new_key.get(ip_of.get(k, ""))
+        if nk is None:
+            dropped.append(k)
+        elif nk not in carried:
+            carried.append(nk)
+    if dropped:
+        log.warning("night_isolated_devices: %s no longer in the profile, left out", dropped)
+    return {**in_use, "night_isolated_devices": carried}
 
 
 def validate_in_use(in_use: dict[str, Any]) -> None:

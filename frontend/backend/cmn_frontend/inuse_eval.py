@@ -164,9 +164,14 @@ def night_devices_of(feat: pd.DataFrame, night_devices: Iterable[str] | None) ->
     """The devices the laptop night rule applies to: the ones named, else the features' only device;
     None when the features hold several devices and none is named (the rule would then also drop a
     phone's real night checks, which the portal never does for an unlisted device)."""
-    if night_devices is not None:
-        return {str(d) for d in night_devices}
     devices = set(feat["device"].astype(str)) if len(feat) else set()
+    if night_devices is not None:
+        named = {str(d) for d in night_devices}
+        missing = sorted(named - devices) if devices else []
+        if missing:      # a name the features do not use would quietly turn the rule into the plain cutoff
+            raise ValueError(f"--night-devices {', '.join(missing)} not in the features (devices there: "
+                             f"{', '.join(sorted(devices))}; features name devices by IP)")
+        return named
     return devices if len(devices) <= 1 else None
 
 

@@ -33,7 +33,7 @@ from . import sources as based_on   # the route function `sources` below would s
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
 from .personas import PHASE_LABEL, persona_meta
-from .profiles import Device, Profile, ProfileStore, attention_summary, resolve_devices
+from .profiles import Device, Profile, ProfileStore, attention_summary, carry_in_use, resolve_devices
 from .settings import PRODUCT_NAME, Settings, load_settings
 from .store import DayStore
 
@@ -1179,13 +1179,16 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
                  "assigned_to": assigned.get(ip, [])} for ip in ips]
 
     def _save(body: ProfileBody, pid: str, old: Profile | None) -> dict[str, Any]:
+        devices = [Device(d.ip.strip(), d.label.strip()) for d in body.devices]
         p = Profile(id=pid, name=body.name.strip(), source=body.source, all_devices=body.all_devices,
-                    devices=[Device(d.ip.strip(), d.label.strip()) for d in body.devices],
+                    devices=devices,
                     baseline_first=body.baseline_first or None, baseline_last=body.baseline_last or None,
                     persona=old.persona if old and old.source == body.source else None,
                     reference=body.reference or None,
-                    # set by calibrate.py, not by the form: kept while the source stays the same
-                    in_use=old.in_use if old and old.source == body.source else None)
+                    # set by calibrate.py, not by the form: kept while the source stays the same; the
+                    # laptop night rule's devices follow their address when a device is renamed or removed
+                    in_use=carry_in_use(old.in_use, old.devices, devices) if old and old.source == body.source
+                    else None)
         try:
             profiles.upsert(p)
         except ValueError as e:
