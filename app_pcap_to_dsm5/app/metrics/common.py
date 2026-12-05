@@ -970,22 +970,20 @@ def find_night_idle_gap(df: pd.DataFrame, min_gap_min: int = 30, day=None,
     if prev is not None and "Timestamp" in prev.columns:
         ts = pd.concat([pd.to_datetime(prev["Timestamp"], errors="coerce").dropna(), ts])
     ts = ts.sort_values()
-    points = list(ts[(ts >= start) & (ts < end)])
-    later = ts[ts >= end]
-    if len(later):
-        points.append(later.iloc[0])
-    if not points:
+    # vectorised (a busy day has millions of packets; review of PR 74): the pause before each point, from the
+    # point before it or from the window's start
+    points = pd.concat([ts[(ts >= start) & (ts < end)], ts[ts >= end].iloc[:1]])
+    if points.empty:
         return None, None, None
-    core_from = day + pd.Timedelta(hours=NIGHT_CORE[0])
-    core_to = day + pd.Timedelta(hours=NIGHT_CORE[1])
-    best = None
-    for onset, wake in zip([None] + points[:-1], points):
-        gap = (wake - (start if onset is None else onset)).total_seconds() / 60.0
-        if gap < float(min_gap_min) or wake <= core_from or (onset is not None and onset >= core_to):
-            continue
-        if best is None or gap > best[2]:
-            best = (onset, wake, gap)
-    return best if best else (None, None, None)
+    ns = points.astype("int64").to_numpy()
+    onsets = np.concatenate(([pd.Timestamp(start).value], ns[:-1]))
+    gaps = (ns - onsets) / 1e9 / 60.0
+    ok = (gaps >= float(min_gap_min)) & (ns > (day + pd.Timedelta(hours=NIGHT_CORE[0])).value)
+    ok[1:] &= ns[:-1] < (day + pd.Timedelta(hours=NIGHT_CORE[1])).value      # the first pause has no onset
+    if not ok.any():
+        return None, None, None
+    i = int(np.argmax(np.where(ok, gaps, -np.inf)))                           # the first of equal pauses
+    return (None if i == 0 else points.iloc[i - 1]), points.iloc[i], float(gaps[i])
 
 
 def longest_inactivity_hours(df: pd.DataFrame, day=None, prev: pd.DataFrame | None = None) -> float:

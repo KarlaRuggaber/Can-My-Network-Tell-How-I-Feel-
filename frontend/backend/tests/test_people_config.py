@@ -79,9 +79,9 @@ def test_a_partly_recorded_day_does_not_score_the_network_count(run):
     assert "F1_DistinctSocial" in day(real)["metrics"]                                 # still shown
 
 
-def test_recorded_all_day():
-    d = date(2026, 11, 8)
-    assert api.recorded_all_day({"first_packet": "2026-11-08T00:02:00", "last_packet": "2026-11-08T23:58:00"}, d)
-    assert not api.recorded_all_day({"first_packet": "2026-11-08T12:30:00", "last_packet": "2026-11-08T23:58:00"}, d)
-    assert not api.recorded_all_day({"first_packet": "2026-11-08T00:02:00", "last_packet": "2026-11-08T15:00:00"}, d)
-    assert not api.recorded_all_day({"first_packet": None, "last_packet": None}, d)
+def test_recorded_all_day_follows_the_gateway_not_the_devices():
+    # quiet devices (airplane mode at night) still leave the gateway's 5-minute partitions: a full day
+    assert api.recorded_all_day({"n_partitions": 288, "first_packet": "2026-11-08T07:00:00"})
+    assert api.recorded_all_day({"n_partitions": 260})
+    assert not api.recorded_all_day({"n_partitions": 126})                # recording started at 13:30, or today so far
+    assert not api.recorded_all_day({})

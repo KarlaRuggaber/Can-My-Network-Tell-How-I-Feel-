@@ -17,7 +17,7 @@ import statistics
 import sys
 import time
 from dataclasses import asdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
@@ -146,22 +146,19 @@ def profile_meta(p: Profile) -> dict[str, Any]:
 # first day, today so far, an outage), as their band comes from whole days (fasl_config_people.json's F1 band fired
 # mostly on such days; review of PR 76). The value is still shown; only its μ is left out (0).
 PARTIAL_DAY_UNSCORED = ("F1_DistinctSocial",)
+DAY_PARTITIONS = 24 * 12            # the gateway writes a partition every 5 minutes, also while a person's devices are quiet
+RECORDED_SHARE = 0.9                # at most about 2.4 h of a day missing
 
 
-def recorded_all_day(rec: dict[str, Any], day: date) -> bool:
-    """Packets from the first to the last hour of the day: real devices send around the clock, so a later first or
-    an earlier last packet means the recording started or stopped during the day."""
-    try:
-        first = datetime.fromisoformat(str(rec.get("first_packet")))
-        last = datetime.fromisoformat(str(rec.get("last_packet")))
-    except ValueError:
-        return False
-    start = datetime.combine(day, datetime.min.time())
-    return first < start + timedelta(hours=1) and last >= start + timedelta(hours=23)
+def recorded_all_day(rec: dict[str, Any]) -> bool:
+    """The gateway recorded (nearly) the whole day: by its partitions, not by the person's packets, so a phone in
+    airplane mode at night does not make a day partial (review of PR 74)."""
+    n = rec.get("n_partitions")
+    return isinstance(n, int) and n >= RECORDED_SHARE * DAY_PARTITIONS
 
 
-def _scored_metrics(rec: dict[str, Any], day: date, scripted: bool) -> dict[str, Any]:
-    if scripted or recorded_all_day(rec, day):
+def _scored_metrics(rec: dict[str, Any], scripted: bool) -> dict[str, Any]:
+    if scripted or recorded_all_day(rec):
         return rec["metrics"]
     return {**rec["metrics"], **{k: None for k in PARTIAL_DAY_UNSCORED if k in rec["metrics"]}}
 
@@ -182,7 +179,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
     blocks = load_plan(settings.run_dir, profile.source)
     has_plan = bool(blocks)
     phase_of, spans = _periods(profile, [d for d, _ in records], phase_by_day(blocks))
-    scores = fasl.score_days([_scored_metrics(r, d, bool(profile.persona)) for d, r in records], cfg)
+    scores = fasl.score_days([_scored_metrics(r, bool(profile.persona)) for _, r in records], cfg)
 
     days = []
     for i, ((day, rec), sc) in enumerate(zip(records, scores)):
