@@ -13,6 +13,7 @@ from .common import (
     PRODUCTIVITY_SLDS,
     productivity_mask,
     chat_mask,
+    social_mask,
     sessions_from_timestamps,
     streaming_inbound_mask,
     is_inbound,
@@ -192,7 +193,7 @@ def _productivity_hits(df: pd.DataFrame) -> float:
 def _social_outgoing_share_up(df: pd.DataFrame) -> Tuple[float, Dict[str, Any]]:
     if df is None or df.empty or "SLD" not in df.columns:
         return (np.nan, {})
-    soc = df[df["SLD"].isin(SOCIAL_SLDS)].copy()
+    soc = df[social_mask(df)].copy()
     if soc.empty:
         # fallback: treat chat subset as "social"
         soc = df.loc[chat_mask(df)].copy()

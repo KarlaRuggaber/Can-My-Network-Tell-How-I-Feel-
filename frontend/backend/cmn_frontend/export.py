@@ -22,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from . import daily
+from . import daily, sites
 from .groundtruth import load_devices
 from .partitions import day_signature, list_datasets, partition_start, partitions_by_day
 from .settings import Settings, load_settings
@@ -67,9 +67,11 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
         devices = {ip: d["device"] for ip, d in load_devices(settings.devices_csv).items()
                    if d.get("dataset") == dataset}
     names_sig = names_signature(devices)
+    # the variant with the site classification in the criteria (sites.criteria_kinds_on)
+    kinds = _criteria_kinds(settings) if sites.criteria_kinds_on() else None
     table_path = settings.daily_tables / f"{dataset}.daily.csv"
-    # the evaluation's tables hold whole-source metrics: only usable without a device filter
-    table = {} if ips or options.criteria_filter else daily.load_daily_table(table_path)
+    # the evaluation's tables hold whole-source metrics without site kinds: only usable without a device filter
+    table = {} if ips or options.criteria_filter or kinds is not None else daily.load_daily_table(table_path)
     table_mtime = table_path.stat().st_mtime if table else 0.0
     table_sig = f"{table_mtime:.0f}" if table else ""
     first_table_day = min(table) if table else None
@@ -97,6 +99,8 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
                 and cached.get("code_version") == version and cached.get("source") == source
                 and cached.get("in_use_signature") == opt_sig
                 and cached.get("names_signature") == names_sig
+                and cached.get("site_kinds") == (None if kinds is None else sites.kinds_of(
+                    ((cached.get("activity") or {}).get("sites") or {}), kinds))
                 and (source == "computed" or cached.get("table_signature") == table_sig)):
             stats["cached"] += 1
             history.append(cached)
@@ -108,7 +112,8 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             stats["imported"] += 1
         else:
             dirty = True  # later computed days see a changed history
-            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options, prev_files)
+            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options, prev_files,
+                                    kinds)
             stats["computed"] += 1
         last_start = max((partition_start(p) for p in files), default=None)
         rec.update({
@@ -121,6 +126,8 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             "code_version": version,
             "in_use_signature": opt_sig,
             "names_signature": names_sig,
+            "site_kinds": None if kinds is None else sites.kinds_of(((rec.get("activity") or {}).get("sites") or {}),
+                                                                     kinds),
             "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "n_partitions": len(files),
             "last_partition_start": last_start.isoformat() if last_start else None,
@@ -132,6 +139,12 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
                  "metrics from daily table" if use_table else "metrics computed",
                  len(files), rec["packets_kept"], rec["seconds"])
     return stats
+
+
+def _criteria_kinds(settings: Settings) -> Any:
+    """The site classification for the criteria (sites.Categories): thesis lists, public lists, stored answers."""
+    from .api import site_categories
+    return site_categories(settings)
 
 
 def _init_worker() -> None:

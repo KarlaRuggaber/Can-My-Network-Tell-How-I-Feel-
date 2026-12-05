@@ -31,7 +31,8 @@ counted as a self-harm forum (`C9_F4` counted every `reddit.com` packet; fixed o
 5. **Shown to professionals only** (`users professional <name> on`): the assistant gets the sites by kind, and visits to
    help sites that are on no list are added to the mental-health visits.
 
-It changes no score, no flag and not the "in use" count (trackers are part of why that works). There is no "harmful"
+It changes no score, no flag and not the "in use" count (trackers are part of why that works); since 05.12. the criteria
+can use it as a variant, off by default (`CMN_CRITERIA_SITE_KINDS`, see "Site kinds in the criteria" below). There is no "harmful"
 category: without labels nobody could say how often it is wrong.
 
 ## The false marker in the thesis metric (`C9_F4`)
@@ -272,3 +273,25 @@ hostnames where the model named no service.
 1. For what no list and no name decides: perhaps the title of the homepage (one more request to the site, only with consent).
 2. Test that on other new sites. 3. More people's sites, with their consent. 4. The same test with the
 local model. 5. Review and deploy.
+
+## Site kinds in the criteria (variant, 05.12.)
+
+The thesis criteria know social and messaging sites only from `SOCIAL_SLDS` (23 domains, matched on the last two labels),
+and work and study from `PRODUCTIVITY_SLDS`. Port 443 used to make every web page "chat" (thesis-alignment B13); without
+it, `F1_DistinctSocial` is about 5 a day, and a network or messenger on no list is invisible to C1, C2, C5 and C7.
+
+- **What it does:** with `CMN_CRITERIA_SITE_KINDS=1` the export gives each row the kind of its website
+  (`sites.site_kinds`, column `metrics.common.SITE_KIND_COL`). A site of kind "social" then counts as social and chat
+  (`common.social_mask`, `chat_mask`: C1_F1, C2_F3, C2_F4, C5, C7, C8_F8), one of kind "work_study" as a productivity
+  hit (C2_F6), next to the thesis lists. Without the column the thesis code behaves as before.
+- **Late answers:** the classifier runs an hour after the export. Each day record keeps the kinds of its sites
+  (`site_kinds`); when one of them changes, the day and the days after it are computed again. Switching the variant
+  on or off recomputes every day, and the evaluation's tables (computed without kinds) are not used.
+- **Consent:** only the sites of people who agreed are sent to a model; other people's sites get a kind from the
+  lists or from an answer that someone else's consent brought. Nothing of theirs is sent.
+- **Evaluation:** `python -m evaluation daily --site-kinds HOME` does the same for the scripted personas (HOME holds
+  `site_lists.sqlite` and, if there is one, `site_categories.json`). With the public lists alone it changes nothing:
+  on 03.11. (insomnia persona) they know 4 social sites, all already on the thesis list, and 145 of the 271 sites stay
+  unknown, among them TikTok's, Reddit's media and LinkedIn's hosts. The variant needs the model's answers for the
+  personas' sites before it can be judged; the HP classifies only the real people who agreed.
+- **Decision open:** whether the portal switches it on follows from that evaluation (baseline against clinical days).

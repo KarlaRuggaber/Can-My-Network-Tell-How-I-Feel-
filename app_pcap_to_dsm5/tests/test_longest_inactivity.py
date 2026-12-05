@@ -78,3 +78,14 @@ def test_https_is_not_chat():
     df = pd.DataFrame({"SLD": ["example.org", "whatsapp.com", "example.net"],
                        "Destination Port": [443, 443, 5222]})
     assert chat_mask(df).tolist() == [False, True, True]
+
+
+def test_site_kinds_join_the_thesis_lists():
+    from metrics.common import SITE_KIND_COL, productivity_mask, social_mask
+    df = pd.DataFrame({"SLD": ["example.org", "whatsapp.com", "example.net", "example.com"],
+                       "Destination Port": [443, 443, 443, 443]})
+    assert social_mask(df).tolist() == [False, True, False, False]                 # without the column: the thesis
+    df[SITE_KIND_COL] = ["social", None, "work_study", None]
+    assert social_mask(df).tolist() == [True, True, False, False]
+    assert chat_mask(df).tolist() == [True, True, False, False]
+    assert productivity_mask(df).tolist() == [False, False, True, False]

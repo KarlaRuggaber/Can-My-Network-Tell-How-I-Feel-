@@ -445,6 +445,7 @@ The URL keeps the view: `#/<profile>/<day>/<criterion>`, e.g. `#/maria/2026-11-1
 | `CMN_APP_DIR` | `app_pcap_to_dsm5/app` | Thesis app with `metrics/` and `fasl_config.json` |
 | `CMN_FASL_CONFIG` | `$CMN_APP_DIR/fasl_config.json` | FASL weights, membership functions, θ/N/M |
 | `CMN_FASL_CONFIG_PEOPLE` | `$CMN_APP_DIR/fasl_config_people.json` | criteria that replace the above for real people (C4); missing file: none |
+| `CMN_CRITERIA_SITE_KINDS` | off | `1`: the site classification's "social" and "work_study" count in the criteria next to the thesis lists (variant, process/AISiteCategories.md); recomputes the days |
 | `CMN_DEVICES` | `traffic-runner/config/devices.csv` | IP → device |
 | `CMN_API` | `http://127.0.0.1:8600` | API address the Vite dev server proxies to |
 | `CMN_NO_IP_CACHE` | unset | `1` turns off the `is_private_ip` memoization |

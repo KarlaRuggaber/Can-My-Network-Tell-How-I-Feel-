@@ -16,6 +16,7 @@ from .common import (
     SMART_SCALE_SLDS,
     MSG_PORTS,
     chat_mask,
+    social_mask,
     sessions_from_timestamps,
     is_outbound,
     is_inbound,
@@ -196,7 +197,7 @@ def compute_daily_base_record(df_d: pd.DataFrame) -> dict:
 
     # ── TR: social / chat / productivity basics (C2 helpers)
     if "SLD" in d.columns:
-        soc_mask = d["SLD"].isin(SOCIAL_SLDS) | (d["Destination Port"].isin(MSG_PORTS) if "Destination Port" in d.columns else False)
+        soc_mask = social_mask(d) | (d["Destination Port"].isin(MSG_PORTS) if "Destination Port" in d.columns else False)
         rec["F1_DistinctSocial"] = float(d.loc[soc_mask, "SLD"].dropna().nunique())
     else:
         rec["F1_DistinctSocial"] = float("nan")

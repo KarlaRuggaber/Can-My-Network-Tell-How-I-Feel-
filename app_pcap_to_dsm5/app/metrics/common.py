@@ -61,13 +61,36 @@ PRODUCTIVITY_SHARED_HOSTS = {
 }
 
 
+# Variant (05.12., profiles/thesis-alignment.md "Site kinds in the criteria"): the caller may add a column with the
+# kind of each row's website from the portal's site classification (frontend/backend/cmn_frontend/sites.py: the
+# thesis lists, public lists, stored answers of a model). Then a site of kind "social" also counts as social and chat,
+# and one of kind "work_study" as a productivity hit, next to the thesis lists. Without the column (the thesis app,
+# the evaluation's default) nothing changes.
+SITE_KIND_COL = "SiteKind"
+
+
+def _kind_is(df: pd.DataFrame, kind: str) -> pd.Series | bool:
+    if df is None or SITE_KIND_COL not in df.columns:
+        return False
+    return (df[SITE_KIND_COL] == kind).fillna(False).astype(bool)
+
+
+def social_mask(df: pd.DataFrame) -> pd.Series:
+    """Rows to a social or messaging site: SLD in SOCIAL_SLDS, or (variant) a site of kind "social"."""
+    mask = pd.Series(False, index=df.index)
+    if "SLD" in df.columns:
+        mask |= df["SLD"].isin(SOCIAL_SLDS)
+    return mask | _kind_is(df, "social")
+
+
 def productivity_mask(df: pd.DataFrame) -> pd.Series:
     """Rows that count as a productivity-site hit (C2_F6): SLD in PRODUCTIVITY_SLDS, and for the
-    shared domains in PRODUCTIVITY_SHARED_HOSTS only their productivity hosts."""
+    shared domains in PRODUCTIVITY_SHARED_HOSTS only their productivity hosts; (variant) also a site
+    of kind "work_study"."""
     if df is None or df.empty or "SLD" not in df.columns:
         return pd.Series(False, index=getattr(df, "index", None), dtype=bool)
     sld = df["SLD"]
-    plain = sld.isin(PRODUCTIVITY_SLDS - set(PRODUCTIVITY_SHARED_HOSTS))
+    plain = sld.isin(PRODUCTIVITY_SLDS - set(PRODUCTIVITY_SHARED_HOSTS)) | _kind_is(df, "work_study")
     shared = sld.isin(set(PRODUCTIVITY_SHARED_HOSTS))
     if not shared.any() or "ResolvedHost" not in df.columns:
         return plain
@@ -79,7 +102,7 @@ def productivity_mask(df: pd.DataFrame) -> pd.Series:
     ]
     out = plain.copy()
     out.loc[shared] = allowed
-    return out
+    return out | _kind_is(df, "work_study")
 
 
 # Machine background (26.10): requests a device sends by itself, without the user. They run
@@ -523,10 +546,8 @@ def circular_std_minutes(timestamps: List[datetime]) -> float | None:
     return float(std_rad * (1440.0/(2*np.pi)))
 
 def chat_mask(df: pd.DataFrame) -> pd.Series:
-    """Heuristic chat subset: social SLDs OR known messaging ports."""
-    mask = pd.Series(False, index=df.index)
-    if "SLD" in df.columns:
-        mask |= df["SLD"].isin(SOCIAL_SLDS)
+    """Heuristic chat subset: social sites (social_mask) OR known messaging ports."""
+    mask = social_mask(df)
     if "Destination Port" in df.columns:
         mask |= df["Destination Port"].isin(MSG_PORTS)
     return mask
@@ -1198,7 +1219,7 @@ def _fn_post_chat_count(df: pd.DataFrame, *_):
     up_mask = outbound_mask(df)
     small = (df["Length"].fillna(0) <= 300)
     msgp = df["Destination Port"].isin(MSG_PORTS) if "Destination Port" in df.columns else False
-    sldp = df["SLD"].isin(SOCIAL_SLDS) if "SLD" in df.columns else False
+    sldp = social_mask(df)
     mask = (up_mask & small & (msgp | sldp))
     return (float(int(mask.sum())), {})
 
@@ -1287,7 +1308,7 @@ def _fn_negative_self_search_ratio(df: pd.DataFrame, *_):
 def _fn_social_outgoing_share_upstream(df: pd.DataFrame, *_):
     if "SLD" not in df.columns:
         return (np.nan, {})
-    soc = df[df["SLD"].isin(SOCIAL_SLDS)]
+    soc = df[social_mask(df)]
     if soc.empty:
         return (np.nan, {})
     if {"Source IP","Destination IP","Length"}.issubset(soc.columns):
