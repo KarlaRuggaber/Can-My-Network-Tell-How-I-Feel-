@@ -46,10 +46,11 @@ type Props = {
 };
 
 /**
- * The app bar: wordmark, section links (tabs), person picker and account menu in one sticky row
- * (a second, scrollable row for the links on narrow screens), plus one small disclaimer line.
- * Above 640px the links sit in a glass capsule with a sliding lens under the selected one, the same
- * glass as the phones' tab bar below (shell.css).
+ * The app bar: wordmark, section links (tabs), person picker and account menu in one sticky row,
+ * plus one small disclaimer line. When the links no longer fit beside the picker and the account,
+ * the links move to a second row below them. Picker and account are glass pills at every width; above 640px
+ * the links sit in a glass capsule with a sliding lens under the selected one, the same glass as
+ * the phones' tab bar below (shell.css).
  */
 export function AppBar(p: Props) {
   const strip = useRef<HTMLDivElement>(null);
@@ -69,6 +70,50 @@ export function AppBar(p: Props) {
     ro.observe(el);
     return () => { ro.disconnect(); root.style.removeProperty("--appbar-h"); };
   }, []);
+
+  // Fitting the bar, in this order while the page narrows: everything in one row; then the same without the
+  // username (the account keeps its initial and caret); then two rows, with the wordmark, the picker and the
+  // account on top and the links in a row of their own below. Measured, since the links' width depends on
+  // the person's sections and the font: each layout is laid out for a moment and measured, before paint.
+  // The username stays hidden in two rows, so a narrower page never shows more. Without links (no profile yet,
+  // data not ready) only the username can go: there is no second row to move to. Phones (links in the bottom
+  // tab bar) keep their own one-row bar.
+  const brand = useRef<HTMLButtonElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const settingsNav = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<"full" | "compact" | "two">("full");
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const phone = window.matchMedia("(max-width: 640px)");
+    const check = () => {
+      const nav = p.settings ? settingsNav.current : strip.current, b = brand.current, e = end.current;
+      if (phone.matches || !b || !e) { setFit("full"); return; }
+      const s = nav?.offsetParent ? nav : null;      // null: no links row (no profile yet, data not ready)
+      const cls = el.className;
+      el.classList.remove("compact", "two-rows");
+      // the settings row is the .appbar-nav itself, which grows into the free room (flex: 1 1 auto): measured
+      // at its content's width (the tabs strip is a child of the nav and does not grow)
+      const grow = p.settings && s ? s.style.flex : null;
+      if (s && grow !== null) s.style.flex = "0 0 auto";
+      const room = el.clientWidth + 0.5;
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+      const rest = b.offsetWidth + (s ? s.scrollWidth + (s.offsetWidth - s.clientWidth) + 2 * gap : gap);   // links at full width
+      const full = rest + e.offsetWidth;
+      el.classList.add("compact");
+      const compact = rest + e.offsetWidth;
+      if (s && grow !== null) s.style.flex = grow;
+      el.className = cls;
+      setFit(full <= room ? "full" : compact <= room || !s ? "compact" : "two");
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (end.current) ro.observe(end.current);
+    phone.addEventListener("change", check);
+    document.fonts?.ready.then(check).catch(() => undefined);
+    return () => { ro.disconnect(); phone.removeEventListener("change", check); };
+  }, [tabsKey, p.settings, p.showPicker, p.username]);
 
   // narrow screens: keep the active link inside the scrollable strip
   useEffect(() => {
@@ -114,13 +159,13 @@ export function AppBar(p: Props) {
   const initial = (p.username.trim()[0] ?? "?").toUpperCase();
   return (
     <>
-      <header className="appbar" ref={bar}>
-        <button type="button" className="appbar-brand" onClick={p.onHome} title={PRODUCT_SUBTITLE} aria-label={`${PRODUCT_NAME}, ${PRODUCT_SUBTITLE}: go to Overview`}>
+      <header className={`appbar${fit !== "full" ? " compact" : ""}${fit === "two" ? " two-rows" : ""}`} ref={bar}>
+        <button type="button" className="appbar-brand" ref={brand} onClick={p.onHome} title={PRODUCT_SUBTITLE} aria-label={`${PRODUCT_NAME}, ${PRODUCT_SUBTITLE}: go to Overview`}>
           <Logo className="appbar-logo" />
         </button>
 
         {p.settings ? (
-          <div className="appbar-nav appbar-settings">
+          <div className="appbar-nav appbar-settings" ref={settingsNav}>
             <button type="button" className="appbar-back" onClick={p.onToggleSettings}>
               <span aria-hidden="true">&larr;</span> {p.backLabel}
             </button>
@@ -157,27 +202,30 @@ export function AppBar(p: Props) {
           </TooltipProvider>
         )}
 
-        {p.showPicker && !p.settings && (
-          <div className="appbar-picker">
-            <PersonPicker profiles={p.profiles} value={p.pid} onChange={p.onPick} />
-          </div>
-        )}
+        {/* picker and account: one group, so they move to a second row together (shell.css) */}
+        <div className="appbar-end" ref={end}>
+          {p.showPicker && !p.settings && (
+            <div className="appbar-picker">
+              <PersonPicker profiles={p.profiles} value={p.pid} onChange={p.onPick} />
+            </div>
+          )}
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className="appbar-account" aria-label={`Account menu, signed in as ${p.username}`}>
-              <span className="appbar-avatar" aria-hidden="true">{initial}</span>
-              <span className="appbar-username">{p.username}</span>
-              <span className="appbar-caret" aria-hidden="true">&#9662;</span>
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="appbar-menu w-auto min-w-44">
-            {p.multi && <DropdownMenuItem onSelect={p.onToggleSettings}>{p.settings ? "Close settings" : "Settings"}</DropdownMenuItem>}
-            {!p.multi && <DropdownMenuItem onSelect={p.onToggleMyWeek}>{p.myWeek ? "Close My week" : "My week"}</DropdownMenuItem>}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={p.onLogout}>Log out</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="appbar-account" aria-label={`Account menu, signed in as ${p.username}`}>
+                <span className="appbar-avatar" aria-hidden="true">{initial}</span>
+                <span className="appbar-username">{p.username}</span>
+                <span className="appbar-caret" aria-hidden="true">&#9662;</span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="appbar-menu w-auto min-w-44">
+              {p.multi && <DropdownMenuItem onSelect={p.onToggleSettings}>{p.settings ? "Close settings" : "Settings"}</DropdownMenuItem>}
+              {!p.multi && <DropdownMenuItem onSelect={p.onToggleMyWeek}>{p.myWeek ? "Close My week" : "My week"}</DropdownMenuItem>}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={p.onLogout}>Log out</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </header>
       {p.tabs && !p.settings && <TabBar tabs={p.tabs} tab={p.tab} onTab={p.onTab} />}
       <p className="appbar-note">
