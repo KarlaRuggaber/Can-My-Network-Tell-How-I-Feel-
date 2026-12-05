@@ -29,7 +29,7 @@ Only **C1, C2, C4 and C8** are configured. All other criteria have L_k = 0 and c
 | C2 | `C2_F3_ChatSessionCount` | .05 | 1 / 3 / 3 inv. | x < 3 | many sessions per day → μ = 0 |
 | C2 | `C2_F4_MeanUpstreamRateBps` | .25 | 0 / 100 / 100 inv. | x < 100 B/s | far above → μ = 0 |
 | C2 | `C2_F6_ProductivityHits` | .30 | 3 500 / 15 000 / 15 000 inv. | 3 500 ≤ x < 15 000, more μ the fewer | **Below 3 500 → μ = 0.** A day with almost no study/work traffic scores 0, not 1. |
-| C4 | `C4_F2_WakeAfter0400Min` | .65 | 120 / 1085 / 1085 | — | **Artifact:** wake detection only looks at hours 22–04 *of the same calendar day*. On a day with activity after midnight and again from 22:00, the "wake" is the first packet after 22:00 (≈ 1 080 min → μ ≈ 1). The value depends on whether evening activity starts before 22:05, not on sleep. It dominates C4 (w = .65). |
+| C4 | `C4_F2_WakeAfter0400Min` | .65 | 120 / 1085 / 1085 | — | **Was an artifact (B3, fixed 05.12.):** wake detection looked only at hours 22–04 *of the same calendar day*, so on a day with activity after midnight and again from 22:00 the "wake" was the first packet after 22:00 (≈ 1 080 min → μ ≈ 1). Now the night runs from 22:00 the day before to 12:00, and the wake ends the longest pause that overlaps 00:00–06:00. It dominates C4 (w = .65). |
 | C4 | `C4_F4_SleepDurationZAbs30d` | .20 | 0.25 / 0.8 / 0.8 | — | z-score vs. the dataset's own earlier days (needs ≥ 7) |
 | C4 | `C4_F7_DaytimeIdleRatio0818` | .05 | 0 / 0.08 / 0.16 | idle share of 08–18 h is 0–16 % (peak at 8 %) | Away days (≈ 1) and normal home days (> 16 %) → μ = 0. Practically always 0. |
 | C4 | `C4_F8_NightDayTrafficRatioBytes` | .15 | 0.2 / 1 / 1 | night bytes are 20–100 % of day (06–22 h) bytes | low-volume night use → often below `lo` |
@@ -43,7 +43,7 @@ Only **C1, C2, C4 and C8** are configured. All other criteria have L_k = 0 and c
 |---|---|---|
 | B1 | Only 4 criteria configured | **"Episode likely" is impossible** (needs ≥ 5). This holds for every profile, including severe MDD. |
 | B2 | Core = C2 only, and C2 tops out around L ≈ 0.3 on real traffic | The core symptom can't be present. DSM-5 allows depressed mood **or** anhedonia as core, so the core should be C1 + C2. |
-| B3 | C4_F2 artifact (w = .65) | C4 can be "present" for healthy baselines and absent for insomnia, for reasons unrelated to sleep. |
+| B3 | C4_F2 artifact (w = .65), **fixed 05.12.** | C4 could be "present" for healthy baselines and absent for insomnia, for reasons unrelated to sleep. Fix: `metrics.common.find_night_idle_gap` (below, §4 item 2); C4_F1 (onset) uses the same night. |
 | B4 | Bands tuned by hand on Dataset B, which isn't a real person (thesis §6.2, §7.2.2) | Most real values fall outside [lo, hi] → μ = 0, so everything looks "healthy" for the wrong reason. |
 | B5 | Early waking isn't a thesis indicator | C4_F2 and C6_F8 treat *later* waking/first activity as worse. A 04:30 wake *lowers* both. Only the night/day ratios (C1_F8, C4_F8) pick it up. |
 | B6 | The thesis is MDD-only | Insomnia disorder and social anxiety have no criterion of their own. They can only appear as MDD criteria (insomnia → C4 and C1, because the night/day ratio sits in C1; social anxiety → C1_F4, C2_F4). This misattribution is an expected, reportable result. |
@@ -68,7 +68,12 @@ The thesis logic (metrics, membership, L_k, gate) stays unchanged. That logic is
    - **Add C6** (`C6_F8_FirstActivityMin`, `C6_F9_ActivationDelayVsBase28d`). These are already in the thesis's `DEFAULT_CFG`, but its band for `C6_F8` (0 / 45 / 90) doesn't fit the metric, which is minutes since midnight (≈ 400–600 on normal days), so re-tune it like the others. Add **C9** (`C9_F1_CrisisLineHits`) only as a separate **flag** (any hit is shown), outside the N-of-M gate (B8), which matches the "suicidality is an overlay" decision in [ProfileStructure.md](ProfileStructure.md) §3.
    - **Core symptoms = [C1, C2]** (DSM-5, B2).
    - Optional: add the **SAD asymmetry metric** `C2_F7_SocialOutgoingShareUp` (computed, not configured) as a diagnostic view.
-2. **C4_F2:** either fix the night window so it crosses midnight (22:00 of day d−1 to 12:00 of day d), or set its weight to 0 and re-weight C4 with metrics that already exist (`C4_F1` onset, `C4_F5` micro-sessions, `C4_F4`, `C4_F8`). This changes thesis code, so decide with the supervisor.
+2. **C4_F2 (done 05.12.):** the night window crosses midnight, from 22:00 of day d−1 to 12:00 of day d (`metrics.common.find_night_idle_gap`, used by C4_F1 and C4_F2):
+   - The night is the **longest** pause of at least 30 minutes in that window that overlaps 00:00–06:00, not the first one, so an evening break (22:10–22:50) or a pause at midday is not taken for the night. The first packet after 12:00 can still end it (asleep until 12:30).
+   - The callers pass the day before's rows from 22:00 as `aux_ctx["prev_evening"]` (portal export, `evaluation/daily.py`, the app's `daily_cache`). Without them (the first day, a day after a gap, the Network Metrics page) the window starts at 00:00.
+   - A pause from the start of the window has no onset: C4_F1 is N/A then (quiet since 22:00, or since 00:00 without the day before), C4_F2 still has the wake.
+   - A day with traffic every few minutes all night (scripted background, a phone's sync without the in-use slots) now has no night: N/A instead of ≈ 1 080.
+   - The gateway config still leaves C4_F2 out (`calibrate.py`); including it needs a new calibration on the baseline days. The original config's band (120 / 1085) was set on the old values.
 3. **Report every result twice:** original thesis config vs. gateway config. The original shows how Dataset-B tuning transfers to real traffic (expected: almost nothing fires). The gateway config shows whether the logic works once calibrated.
 
 ## 5. Expected thesis output per profile (gateway config)

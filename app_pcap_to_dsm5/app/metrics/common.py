@@ -897,35 +897,87 @@ def _minutes_from_2200(ts: pd.Timestamp) -> float:
         return (ts + pd.Timedelta(days=1) - anchor).total_seconds()/60.0
     return (ts - anchor).total_seconds()/60.0
 
-def _find_night_idle_gap(df: pd.DataFrame, min_gap_min: int = 30):
-    """Return (onset_ts, wake_ts, gap_minutes) for first ≥min_gap within 22–04h."""
-    if df.empty or "Timestamp" not in df.columns:
-        return None, None, None
-    d = df.sort_values("Timestamp").copy()
-    night = d[d["Timestamp"].dt.hour.isin([22,23,0,1,2,3,4])]
-    if night.empty or night.shape[0] < 2:
-        return None, None, None
-    ts = night["Timestamp"].reset_index(drop=True)
-    diffs = (ts.shift(-1) - ts).dt.total_seconds()/60.0
-    idx = diffs[diffs >= float(min_gap_min)].index
-    if len(idx) == 0:
-        return None, None, None
-    i = int(idx[0])
-    return ts.iloc[i], ts.iloc[i+1], float(diffs.iloc[i])
+# The night for sleep onset and wake (C4_F1, C4_F2) runs from 22:00 of the day before to 12:00 of the day.
+# The thesis looked only at hours 22-04 of the same calendar day: after a night with traffic every few
+# minutes its first pause of 30 minutes ran from 04:59 to the first packet after 22:00 of the same day, so the
+# "wake" was the evening (about 1080 min after 04:00, profiles/thesis-alignment.md B3).
+NIGHT_FROM_HOUR = 22      # of the day before (aux_ctx["prev_evening"], when the caller has that day)
+NIGHT_TO_HOUR = 12        # of the day itself
+NIGHT_CORE = (0, 6)       # the quiet period has to overlap 00:00-06:00, so an evening or midday pause is no night
 
-def _fn_sleep_onset_delay_from_2200_min(df: pd.DataFrame, *_):
-    onset, wake, gap_m = _find_night_idle_gap(df, 30)
+
+def prev_evening(df_prev: pd.DataFrame | None) -> pd.DataFrame | None:
+    """The rows of the day before from NIGHT_FROM_HOUR on, which is all the night window needs of it."""
+    if df_prev is None or "Timestamp" not in df_prev.columns:
+        return None
+    ts = pd.to_datetime(df_prev["Timestamp"], errors="coerce")
+    return df_prev.loc[ts.dt.hour >= NIGHT_FROM_HOUR]
+
+
+def find_night_idle_gap(df: pd.DataFrame, min_gap_min: int = 30, day=None,
+                        prev: pd.DataFrame | None = None):
+    """Return (onset_ts, wake_ts, gap_minutes) of the night's quiet period, or (None, None, None).
+
+    The quiet period is the longest pause of at least `min_gap_min` between two packets from 22:00 of the
+    day before to 12:00 of `day` (the first packet after 12:00 can still end it) that overlaps 00:00-06:00.
+    `df` holds the day's rows, `prev` the day before's rows from 22:00 (prev_evening). Without `prev` the
+    window starts at 00:00. A pause from the start of the window has no onset (None): the devices were
+    already quiet at 22:00 the day before, or at 00:00 when the day before is not known."""
+    if df is None or "Timestamp" not in df.columns:
+        return None, None, None
+    ts = pd.to_datetime(df["Timestamp"], errors="coerce").dropna()
+    if day is None:
+        if ts.empty:
+            return None, None, None
+        day = ts.min()
+    day = pd.Timestamp(day).normalize()
+    start = day - pd.Timedelta(hours=24 - NIGHT_FROM_HOUR) if prev is not None else day
+    end = day + pd.Timedelta(hours=NIGHT_TO_HOUR)
+    if prev is not None and "Timestamp" in prev.columns:
+        ts = pd.concat([pd.to_datetime(prev["Timestamp"], errors="coerce").dropna(), ts])
+    ts = ts.sort_values()
+    points = list(ts[(ts >= start) & (ts < end)])
+    later = ts[ts >= end]
+    if len(later):
+        points.append(later.iloc[0])
+    if not points:
+        return None, None, None
+    core_from = day + pd.Timedelta(hours=NIGHT_CORE[0])
+    core_to = day + pd.Timedelta(hours=NIGHT_CORE[1])
+    best = None
+    for onset, wake in zip([None] + points[:-1], points):
+        gap = (wake - (start if onset is None else onset)).total_seconds() / 60.0
+        if gap < float(min_gap_min) or wake <= core_from or (onset is not None and onset >= core_to):
+            continue
+        if best is None or gap > best[2]:
+            best = (onset, wake, gap)
+    return best if best else (None, None, None)
+
+
+def wake_after_0400_min(wake: pd.Timestamp, day=None) -> float:
+    """Minutes from 04:00 of the day to the wake (0 before 04:00)."""
+    day = pd.Timestamp(day if day is not None else wake).normalize()
+    delta = (wake - (day + pd.Timedelta(hours=4))).total_seconds() / 60.0
+    return float(delta) if delta > 0 else 0.0
+
+
+def _night_args(today: dict | None, aux_ctx: dict | None):
+    return (today or {}).get("Date"), prev_evening((aux_ctx or {}).get("prev_evening"))
+
+
+def _fn_sleep_onset_delay_from_2200_min(df: pd.DataFrame, today: dict | None = None, aux_ctx: dict | None = None, *_):
+    day, prev = _night_args(today, aux_ctx)
+    onset, wake, gap_m = find_night_idle_gap(df, 30, day, prev)
     if onset is None:
         return (np.nan, {})
     return (_minutes_from_2200(onset), {"onset_hhmm": f"{onset.hour:02d}:{onset.minute:02d}", "gap_minutes": int(gap_m) if gap_m else None})
 
-def _fn_wake_after_0400_min(df: pd.DataFrame, *_):
-    onset, wake, gap_m = _find_night_idle_gap(df, 30)
+def _fn_wake_after_0400_min(df: pd.DataFrame, today: dict | None = None, aux_ctx: dict | None = None, *_):
+    day, prev = _night_args(today, aux_ctx)
+    onset, wake, gap_m = find_night_idle_gap(df, 30, day, prev)
     if wake is None:
         return (np.nan, {})
-    anchor = wake.normalize() + pd.Timedelta(hours=4)
-    delta = (wake - anchor).total_seconds()/60.0
-    return (float(delta) if delta > 0 else 0.0, {"wake_hhmm": f"{wake.hour:02d}:{wake.minute:02d}"})
+    return (wake_after_0400_min(wake, day), {"wake_hhmm": f"{wake.hour:02d}:{wake.minute:02d}"})
 
 def _fn_onset_time_var_14d_min(df: pd.DataFrame, __, aux_ctx: dict | None, ___, *_):
     """Needs ALL_DAILY['C4_F1_OnsetLocalMin'] (optional). Returns NaN if not present."""

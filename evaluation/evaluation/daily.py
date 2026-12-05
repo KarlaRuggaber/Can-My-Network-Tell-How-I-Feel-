@@ -25,7 +25,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from metrics.base_features import compute_daily_base_record  # noqa: E402
-from metrics.common import drop_background, enrich_with_hostnames  # noqa: E402
+from metrics.common import NIGHT_FROM_HOUR, drop_background, enrich_with_hostnames, prev_evening  # noqa: E402
 from metrics.criterion1 import Criterion1  # noqa: E402
 from metrics.criterion2 import Criterion2  # noqa: E402
 from metrics.criterion3 import Criterion3  # noqa: E402
@@ -129,7 +129,11 @@ def compute_dataset(dataset_dir: Path, days: list[date] | None = None, log=_log)
         today = compute_daily_base_record(df_day)
         today["Date"] = pd.Timestamp(d)
         history = pd.DataFrame(rows).sort_values("Date") if rows else pd.DataFrame(columns=["Date"])
-        aux_ctx = {"today_row": today, "ALL_DAILY": history}
+        # the night window of sleep onset and wake (C4) starts at 22:00 the day before
+        prev = [p for p in by_day.get(d - timedelta(days=1), [])
+                if int(_PARTITION_RE.search(p.name).group(2)[:2]) >= NIGHT_FROM_HOUR]
+        aux_ctx = {"today_row": today, "ALL_DAILY": history,
+                   "prev_evening": prev_evening(load_day(prev, d - timedelta(days=1))) if prev else None}
         aux_ctx.update({k: today.get(v) for k, v in AUX_KEYS.items()})
         for crit in criteria:
             try:

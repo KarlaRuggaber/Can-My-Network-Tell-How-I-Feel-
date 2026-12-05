@@ -19,7 +19,7 @@ import logging
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from . import daily
@@ -86,7 +86,9 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             stats["skipped"] += 1
             continue
         files = by_day[day]
-        sig = day_signature(files)
+        # the night window of sleep onset and wake starts at 22:00 the day before (C4)
+        prev_files = daily.prev_evening_files(by_day.get(day - timedelta(days=1), []))
+        sig = day_signature(prev_files + files)
         newest = max((p.stat().st_mtime for p in files), default=0.0)
         use_table = day in table and table_mtime >= newest
         source = "table" if use_table else "computed"
@@ -106,7 +108,7 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             stats["imported"] += 1
         else:
             dirty = True  # later computed days see a changed history
-            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options)
+            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options, prev_files)
             stats["computed"] += 1
         last_start = max((partition_start(p) for p in files), default=None)
         rec.update({

@@ -25,9 +25,12 @@ import numpy as np
 import pandas as pd
 
 from . import orgs, sites
+from .partitions import partition_start
 
 # Columns the metric code reads; the rest of a partition (e.g. Capture File) is not loaded.
 _ACTIVITY_BIN_MIN = 5
+# The night window of sleep onset and wake (C4) starts at 22:00 of the day before (metrics.common.NIGHT_FROM_HOUR)
+NIGHT_FROM_HOUR = 22
 
 # Addresses the gateway gives devices on mobile data (WireGuard VPN). A device seen there is away
 # from home; the same device on the home network is at home (routine_suggest.py). CMN_VPN_NETS:
@@ -259,11 +262,15 @@ def prepare_day(df: pd.DataFrame, day: date, code: MetricCode,
 
 
 def compute_metric_row(df_day: pd.DataFrame, day: date, history: pd.DataFrame,
-                       code: MetricCode) -> dict[str, Any]:
-    """One ALL_DAILY row: base record plus every criterion metric (dist_col -> value)."""
+                       code: MetricCode, prev_evening: pd.DataFrame | None = None) -> dict[str, Any]:
+    """One ALL_DAILY row: base record plus every criterion metric (dist_col -> value).
+
+    `prev_evening`: the day before's rows from 22:00 (prepared like the day), for the night window of
+    sleep onset and wake (C4); None when that day is not known (the window then starts at 00:00)."""
     today = code.compute_daily_base_record(df_day)
     today["Date"] = pd.Timestamp(day).normalize()
     aux_ctx = {
+        "prev_evening": prev_evening,
         "today_row": today,
         "ALL_DAILY": history,
         "IS_val": today.get("IS"),
@@ -398,9 +405,33 @@ def json_safe(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def prev_evening_files(files: list[Path]) -> list[Path]:
+    """The partitions of the day before that the night window needs (from NIGHT_FROM_HOUR)."""
+    return [p for p in files if (s := partition_start(p)) is not None and s.hour >= NIGHT_FROM_HOUR]
+
+
+def _prev_evening(prev_files: list[Path] | None, day: date, code: MetricCode, ip_to_device: dict[str, str],
+                  ips: list[str] | None, options: InUseOptions) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+    """The day before's rows from 22:00, prepared like the day: all of them and, with timing_from_use,
+    those in the slots in use (the night of the timing features sees the same use as the day)."""
+    if not prev_files:
+        return None, None
+    prev_day = day - timedelta(days=1)
+    df = filter_devices(prepare_day(read_partitions(prev_files), prev_day, code, options), ips)
+    df = df.loc[df["Timestamp"].dt.hour >= NIGHT_FROM_HOUR] if not df.empty else df
+    if not options.timing_from_use or df.empty:
+        return df, df
+    bins = activity_bins(df, prev_day, ip_to_device, options)
+    used = df.loc[in_use_rows(df, prev_day, bins, ip_to_device, options)] if "orgs_devices" in bins else df.iloc[:0]
+    return df, used
+
+
 def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: MetricCode,
                 ip_to_device: dict[str, str], ips: list[str] | None = None,
-                options: InUseOptions = NO_OPTIONS) -> dict[str, Any]:
+                options: InUseOptions = NO_OPTIONS, prev_files: list[Path] | None = None) -> dict[str, Any]:
+    """The day record. `prev_files`: the day before's partitions from 22:00 (prev_evening_files), for the
+    night window of sleep onset and wake; None when that day has no partitions."""
+    prev_all, prev_used = _prev_evening(prev_files, day, code, ip_to_device, ips, options)
     raw = read_partitions(files)
     n_raw = int(len(raw))
     df_day = prepare_day(raw, day, code, options)
@@ -412,7 +443,7 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
         bins = activity_bins(df_day, day, ip_to_device, options)
         first = last = None
     else:
-        row = compute_metric_row(df_day, day, history, code)
+        row = compute_metric_row(df_day, day, history, code, prev_all)
         bins = activity_bins(df_day, day, ip_to_device, options)
         bins["site_visits"] = site_visits(df_day, day, code.site_groups)
         bins["sites"] = _sites(df_day, day, ip_to_device, bins, options)
@@ -423,7 +454,7 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
         # the criteria's timing features again, on the packets of the slots in use only (the history
         # holds the earlier days' timing features from the same rule)
         keep = in_use_rows(df_day, day, bins, ip_to_device, options)
-        use_row = compute_metric_row(df_day.loc[keep], day, history, code) if keep.any() else {}
+        use_row = compute_metric_row(df_day.loc[keep], day, history, code, prev_used) if keep.any() else {}
         for k in TIMING_FEATURES:
             if k in row or k in use_row:
                 row[k] = use_row.get(k, float("nan"))

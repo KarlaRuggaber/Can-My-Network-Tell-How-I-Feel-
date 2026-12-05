@@ -13,6 +13,9 @@ from .common import (
     latex_fill_from_template,
     update_extras_with_value,
     sessions_from_timestamps,
+    find_night_idle_gap,
+    prev_evening,
+    wake_after_0400_min,
 )
 
 # ----------------------------- metric schema ---------------------------------
@@ -47,22 +50,6 @@ def _minutes_from_2200(ts: pd.Timestamp) -> float:
     if ts < anchor:
         ts = ts + pd.Timedelta(days=1)
     return float((ts - anchor).total_seconds() / 60.0)
-
-def _find_night_idle_gap(df: pd.DataFrame, min_gap_min: int = 30) -> Tuple[pd.Timestamp | None, pd.Timestamp | None, float | None]:
-    """Return (onset_ts, wake_ts, gap_minutes) for the first ≥min_gap within 22–04h window."""
-    if df is None or df.empty or "Timestamp" not in df.columns:
-        return None, None, None
-    d = df.dropna(subset=["Timestamp"]).sort_values("Timestamp")
-    night = d[d["Timestamp"].dt.hour.isin([22, 23, 0, 1, 2, 3, 4])]
-    if night.shape[0] < 2:
-        return None, None, None
-    ts = night["Timestamp"].reset_index(drop=True)
-    diffs = (ts.shift(-1) - ts).dt.total_seconds() / 60.0
-    idx = diffs[diffs >= float(min_gap_min)].index
-    if len(idx) == 0:
-        return None, None, None
-    i = int(idx[0])
-    return ts.iloc[i], ts.iloc[i + 1], float(diffs.iloc[i])
 
 def _nocturnal_micro_session_count(df: pd.DataFrame) -> float:
     if df is None or df.empty or "Timestamp" not in df.columns:
@@ -139,9 +126,9 @@ C4_DEFS: List[MetricDef] = [
         latex_formula=r"\Delta t_{\mathrm{onset}} = (t_{\mathrm{onset}} - 22{:}00)_+ \ \text{in minutes}",
         latex_numbers_tpl=r"t_{\mathrm{onset}} \approx {onset_hhmm},\ \Delta t = {value:.0f}\ \mathrm{min}",
         explanation_md=(
-            "This metric estimates when you fell asleep by finding the last network activity before a continuous quiet period of at least 30 minutes during the night window (22:00–04:00). We then measure how many minutes that onset is after 22:00; larger values indicate later bedtimes and potential difficulty initiating sleep. The approach uses only timing of connections, not their content, and avoids personal details. Occasional late nights are normal; persistent delays compared with your usual routine are more informative. Shift workers or irregular schedules can produce large values without indicating a sleep disorder. Use this together with sleep duration and fragmentation features for a complete picture."
+            "This metric estimates when you fell asleep by finding the last network activity before the night's quiet period: the longest pause of at least 30 minutes between 22:00 the evening before and 12:00 that overlaps 00:00–06:00. We then measure how many minutes that onset is after 22:00; larger values indicate later bedtimes and potential difficulty initiating sleep. The approach uses only timing of connections, not their content, and avoids personal details. Occasional late nights are normal; persistent delays compared with your usual routine are more informative. Shift workers or irregular schedules can produce large values without indicating a sleep disorder. Use this together with sleep duration and fragmentation features for a complete picture."
         ),
-        missing_md="No idle gap ≥30 min found between 22:00–04:00 → N/A.",
+        missing_md="No pause ≥30 min overlapping 00:00–06:00, or the devices were already quiet at 22:00 (onset unknown) → N/A.",
     ),
     MetricDef(
         id="C4/F2",
@@ -151,7 +138,7 @@ C4_DEFS: List[MetricDef] = [
         latex_formula=r"\max(0,\ t_{\mathrm{wake}}-04{:}00)\ \text{in minutes}",
         latex_numbers_tpl=r"t_{\mathrm{wake}} \approx {wake_hhmm},\ \Delta t = {value:.0f}\ \mathrm{min}",
         explanation_md=(
-            "Wake‑up time is approximated as the first network activity after the night’s quiet period. We report how many minutes this is after 04:00; higher values indicate later waking and may reflect hypersomnia. Very early awakenings (before 04:00) are clipped to zero in this single‑sided metric; consider combining with onset delay to detect shortened sleep. Because this method relies on device activity, unusual settings like scheduled updates can shift the estimate. Trends across several days are more meaningful than a single data point. Interpret alongside sleep duration and daytime idleness to distinguish schedule changes from sleep problems."
+            "Wake‑up time is approximated as the first network activity after the night’s quiet period (the longest pause of at least 30 minutes between 22:00 the evening before and 12:00 that overlaps 00:00–06:00). We report how many minutes this is after 04:00; higher values indicate later waking and may reflect hypersomnia. Very early awakenings (before 04:00) are clipped to zero in this single‑sided metric; consider combining with onset delay to detect shortened sleep. Because this method relies on device activity, unusual settings like scheduled updates can shift the estimate. Trends across several days are more meaningful than a single data point. Interpret alongside sleep duration and daytime idleness to distinguish schedule changes from sleep problems."
         ),
         missing_md="No qualifying night gap detected → N/A.",
     ),
@@ -234,9 +221,11 @@ C4_DEFS: List[MetricDef] = [
 class Criterion4:
     """Insomnia / Hypersomnia — C4 (self-contained)."""
 
-    def _compute_today_fields(self, df_day: pd.DataFrame) -> Dict[str, Any]:
+    def _compute_today_fields(self, df_day: pd.DataFrame, day=None,
+                              prev: pd.DataFrame | None = None) -> Dict[str, Any]:
+        """`prev`: the day before's rows from 22:00 (common.prev_evening), for the night window."""
         rec: Dict[str, Any] = {}
-        onset, wake, gap_m = _find_night_idle_gap(df_day, min_gap_min=30)
+        onset, wake, gap_m = find_night_idle_gap(df_day, 30, day, prev)
         rec["__onset_ts"] = onset
         rec["__wake_ts"] = wake
 
@@ -250,9 +239,7 @@ class Criterion4:
 
         # F2: wake after 04:00 (clamped at 0)
         if wake is not None:
-            anchor = wake.normalize() + pd.Timedelta(hours=4)
-            delta = (wake - anchor).total_seconds() / 60.0
-            rec["C4_F2_WakeAfter0400Min"] = float(delta) if delta > 0 else 0.0
+            rec["C4_F2_WakeAfter0400Min"] = wake_after_0400_min(wake, day)
         else:
             rec["C4_F2_WakeAfter0400Min"] = np.nan
 
@@ -302,7 +289,7 @@ class Criterion4:
         self,
         df_day: pd.DataFrame,
         today: dict,         # daily base record (from base_features)
-        aux_ctx: dict,       # not required here
+        aux_ctx: dict,       # "prev_evening": the day before's rows (from 22:00 is enough), for the night window
         ALL_DAILY: pd.DataFrame
     ) -> List[Dict[str, Any]]:
 
@@ -313,7 +300,8 @@ class Criterion4:
         if have_all:
             today_fields = today
         else:
-            today_fields = self._compute_today_fields(df_day)
+            today_fields = self._compute_today_fields(df_day, today.get("Date"),
+                                                      prev_evening((aux_ctx or {}).get("prev_evening")))
             hist_fields = self._compute_hist_fields(today_fields, today, ALL_DAILY)
             today_fields.update(hist_fields)
 
