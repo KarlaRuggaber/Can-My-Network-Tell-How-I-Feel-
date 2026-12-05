@@ -645,9 +645,7 @@ html, body { height:100%; }
 <div class="step"><div class="no">2</div><div><div class="lbl">Open in your browser</div><div class="big" id="url">10.42.0.1</div>
 <div class="sub">Turn off any VPN on your phone first.</div></div></div>
 <div class="step"><div class="no">3</div><div><div class="lbl">See only your phone</div>
-<div class="sub" style="margin-top:0">Your page shows <b>which Device you are</b> here and your sites live.
-<span id="names-note">Site names appear here only for phones whose owner switched them on; otherwise only the kind
-of site.</span></div></div></div>
+<div class="sub" style="margin-top:0">Your page shows <b>which Device you are</b> here and your sites live.</div></div></div>
 </div>
 <div class="grid"><div class="col"><h2>Devices</h2><div class="tiles" id="tiles"></div>
 <div class="empty" id="empty">Waiting for the first phone…</div></div>
@@ -699,8 +697,6 @@ async function start() {
   if (j.password) document.getElementById('pw').textContent = j.password;
   else { const l = document.getElementById('pw-line'); l.className = 'sub'; l.textContent = 'No password needed.'; }
   if (j.url) document.getElementById('url').textContent = j.url.replace(/^https?:[/][/]/, '').replace(/[/]$/, '');
-  if (s.names_default) document.getElementById('names-note').textContent =
-    "Each phone's site names appear here; its owner can switch them off on the phone, then only the kind of site.";
 }
 const es = new EventSource('/api/screen/stream');
 // A reconnect means the service may have restarted and numbered the phones again: draw everything again.
