@@ -1,6 +1,7 @@
 # Laptop night rule (proposal, not implemented)
 
-Status 04.12.2026: an idea for Thierry to review. Nothing in the code or on the HP has been changed.
+Status 05.12.2026: reviewed by Thierry on 04.12. (PR 73), his points and answers are worked in below.
+Nothing in the code or on the HP has been changed yet.
 Background: [BackgroundTraffic.md](BackgroundTraffic.md) (organisation rule, calibration, Screen Time checks).
 
 ## The problem
@@ -9,9 +10,9 @@ Karla was asleep on the night of 01./02.12., but the portal shows use on Wednesd
 and 03 o'clock (three light cells in "Day and night", 15 minutes of "use at night").
 
 Her day record on the HP (`/var/lib/cmn-portal/cache/gw_karla_a/2026-12-02.json`) shows where it comes
-from. Her profile uses the organisation rule with device cutoffs `karla_laptop: 7`, `karla_phone: 6`.
-Between 00:00 and 06:00 there was traffic in almost every slot, but only three slots reached a cutoff,
-all three on the laptop:
+from. Her profile uses the organisation rule with device cutoffs `karla_laptop: 7`, `karla_phone: 6`
+(a slot counts when a device reaches *at least* its cutoff). Between 00:00 and 06:00 there was traffic
+in almost every slot, but only three slots reached a cutoff, all three on the laptop:
 
 | Slot | Laptop organisations | Slot before / after | Top organisations in the slot (both devices) |
 | --- | --- | --- | --- |
@@ -34,23 +35,43 @@ The calibration (Sunday 29.11. 15:00–20:15 for the MacBook) learned the poller
 then. These tabs were not open on that day, so their hosts are not in Karla's `exclude` list, and a
 new calibration would only learn whatever tabs happen to be open on that day.
 
-The quiet window is not affected on 02.12. (00:00 → 06:10): a use of up to 15 minutes before 05:00
-does not end it (`BRIEF_USE_MIN`). What is affected: "use at night", time in use and the heatmap
-cells, and on the export side the criteria's timing features and the day's sites, which are also
-taken from the in-use slots (`daily.active_slots`).
+What these slots affect:
 
-## The proposed rule
+- "Use at night", time in use and the heatmap cells.
+- On the export side, the criteria's timing features and the day's sites, which are also taken from
+  the in-use slots (`daily.active_slots`).
+- **The quiet window, but only between 05:00 and 06:00.** A use of up to 15 minutes between 00:00 and
+  05:00 does not end the window (`BRIEF_USE_MIN`, `BRIEF_UNTIL_HOUR`), so the slots on 02.12. leave it
+  at 00:00 → 06:10. A lone laptop slot between 05:00 and 06:00 does end it today: "back online" then
+  comes too early, and with it the "Shorter quiet window" flag and the later-mornings track. None of
+  Karla's nights so far had such a slot, but the rule has to handle it (see below).
+
+## The rule
 
 > For the devices listed in a person's profile, a slot between 00:00 and 06:00 in which the device
-> reached its cutoff counts as use only if the slot right before or right after it (same device) also
-> reached the cutoff.
+> was in use counts only if the slot right before or right after it, on the same device, was also in
+> use. Neighbours are looked up over the whole day, only slots inside 00:00–06:00 are dropped, and
+> nothing is looked up across midnight.
 
-- **Opt-in per profile and per device**, like `device_cutoffs`: a new list in `in_use`, e.g.
+- **Opt-in per profile and per device**, like `device_cutoffs`: a new list in `in_use`,
   `"night_isolated_devices": ["karla_laptop"]`. Nobody else's data changes until it is switched on
   for them.
 - **Laptops only.** A quick look at the phone at 3 am really is a single 5-minute slot, and the rule
   would hide it. Real laptop use at night almost never fits in one slot.
-- **Night only.** During the day nothing changes, so short laptop use in the daytime still counts.
+- **Night only (00:00–06:00).** The window "use at night" and the quiet window already use. During the
+  day nothing changes, so short laptop use in the daytime still counts.
+- **Same device, next slot only.** A phone check right next to a laptop refresh says nothing about the
+  laptop, and hourly refreshes are far apart either way.
+- **Neighbours over the whole day.** A session from 05:55 to 06:05 keeps its 05:55 slot because 06:00
+  is in use; the same at 00:00 with 00:05.
+- **No look across midnight.** The export does not have the previous day's record, and portal and
+  export must agree. A slot at 00:00 whose only neighbour is 23:55 the day before is dropped: at most
+  5 minutes lost.
+- **After the hostless packets, per device.** "In use" for a device is its organisation count *or*
+  (when `hostless` is set) its packets without a hostname. The rule runs on that result, per device, so
+  a lone laptop slot is dropped whichever of the two made it count, while a real call or game on the
+  laptop at night lasts several slots and stays. This needs the per-device hostless counts in the
+  portal too (see the plan).
 - **Applied when the slots are read**, not when traffic is counted (`orgs.py` stays as it is), so the
   stored organisation counts stay the same.
 
@@ -66,9 +87,10 @@ taken from the in-use slots (`daily.active_slots`).
 
 ## Effect on Karla's data (computed from her day records, read only)
 
-Laptop slots over 7 between 00:00 and 06:00, and which of them are isolated (no neighbour over 7):
+Laptop slots at or over 7 between 00:00 and 06:00, and which of them are isolated (neither neighbour
+at or over 7):
 
-| Day | Laptop slots over 7 at night | Isolated (would no longer count) |
+| Day | Laptop slots at or over 7 at night | Isolated (would no longer count) |
 | --- | --- | --- |
 | 29.11., 30.11., 01.12. | none | none |
 | 02.12. | 01:00 (7), 02:05 (7), 03:45 (9) | all three |
@@ -80,39 +102,61 @@ row, WhatsApp, Snapchat, the HSG login) stays, while the lone 04:00 slot (Google
 apollo.io, coda.io: tabs again) goes. The phone's slots are untouched, e.g. 04.12. 01:10 (7
 organisations), which only Karla can say was real or not.
 
+The quiet window does not change on any of these days: all dropped slots lie before 05:00, where the
+window already ignores them. Neither Karla nor Thierry has `hostless` set today.
+
 ## Implementation plan
 
 1. **Profile setting** (`profiles.py`): accept `in_use.night_isolated_devices`, a list of device
    names or IPs, and validate it in `validate_in_use`.
 2. **One shared helper** (e.g. `orgs.drop_isolated_night(active, bin_min)`): takes one device's
-   slots (list of bools) and returns them without the isolated slots between 00:00 and 06:00. Used in
-   both places that build in-use slots, so the portal and the export can never disagree:
-   - `observed._orgs_active`: apply it per listed device before the devices are combined. This needs
-     per-device counts, so `orgs_status` should report "missing" when the list is set and a day has
-     no `orgs_devices` (as it already does for `device_cutoffs`).
-   - `daily.active_slots`: same, per device.
+   final in-use slots for one day (list of bools, after hostless) and returns them without the slots
+   inside 00:00–06:00 whose neighbours (looked up over the whole day, same device) are both not in use.
+   Used in both places that build in-use slots, so the portal and the export can never disagree:
+   - `daily.active_slots`: already per device with per-device hostless (`orgs_hostless_devices`);
+     apply the helper to each listed device's slots before returning them.
+   - `observed._orgs_active`: today it combines the devices first and adds hostless afterwards from
+     `orgs_hostless`, the busiest device's count. When the list is set, build each device's slots
+     like `daily.active_slots` does (its organisations or its own `orgs_hostless_devices`), apply the
+     helper to the listed devices, then combine. For unlisted devices this gives the same result as
+     today, because `orgs_hostless` is the per-slot maximum over the devices. `orgs_status` reports
+     "missing" when the list is set and a day has no `orgs_devices`, or (with `hostless`) no
+     `orgs_hostless_devices`.
 3. **Wiring**: `api.in_use_rule` passes the list on, `observed.build` takes it as a parameter, and
    `daily.InUseOptions` gets the field and includes it in `signature()`, so switching it on
    recomputes the person's days through `in_use_signature` (no manual re-export).
 4. **Tests**:
    - an isolated night slot on a listed device is dropped; two slots in a row stay;
    - daytime slots and unlisted devices (the phone) are unchanged;
-   - the 00:00 and 05:55 edges;
-   - `daily.active_slots` gives the same slots as `observed`;
+   - edges: 05:55 with 06:00 in use stays, 00:00 with 00:05 in use stays, a lone 00:00 is dropped,
+     a lone 05:55 is dropped;
+   - **quiet window**: a lone laptop slot at 05:30 ends the window today; with the rule, "back
+     online" moves to the next real use;
+   - **hostless**: a lone night slot that counts only through the laptop's hostless packets is dropped
+     in both `observed` and `daily.active_slots`, and both give the same slots;
+   - `daily.active_slots` gives the same slots as `observed` in general;
    - profile validation.
-5. **Check against known use before switching on**: add the rule as a candidate in
-   `inuse_eval.py score`. Karla's existing Screen Time covers 23.11.–01.12. only, so for these nights
-   she sends the MacBook's Screen Time for 02.–04.12. (hourly bars, as in `process/inuse/`).
+5. **Check against known use before switching on** (`inuse_eval.py score`):
+   - The evaluation has one row per device and slot *with traffic*. The neighbour check therefore
+     looks up `(date, device, slot ± 1)` for each row instead of taking the next row, and a missing
+     row counts as not in use.
+   - Each candidate rule there uses one cutoff for all devices, so the MacBook is scored on its own
+     (`--devices` with its address only) with the cutoff 7, with and without the rule.
+   - Karla's existing Screen Time covers 23.11.–01.12. only, so for the new nights she sends the
+     MacBook's Screen Time for 02.–04.12. (hourly bars, as in `process/inuse/`).
 6. **Switch on for Karla** on the HP: back up `profiles.json`, add the list, let the days recompute,
    check 02.12. and 03.12. in the portal.
 7. **Document** it as a short section in `BackgroundTraffic.md` (rule, reason, result).
 
-## Open questions for Thierry
+## Decisions (Thierry's review, 04.12.)
 
-- **Neighbour on the same device or any device?** Same device is proposed: a phone check right next to
-  a laptop refresh says nothing about the laptop.
-- **Night window:** 00:00–06:00 (as "use at night") or 22:00–06:00 (the night lines in the heatmap)?
-- **How close is a neighbour:** the next slot only (5 minutes), or within 10 minutes?
-- **Across midnight:** should 00:00 look at 23:55 of the day before? That needs the previous day's
-  record. Proposed: no, only neighbours within the same day.
-- **Your laptop too?** Does yours show the same pattern at night?
+| Question | Decision |
+| --- | --- |
+| Neighbour on the same device or any device? | Same device. |
+| Night window | 00:00–06:00, as "use at night" and the quiet window. |
+| How close is a neighbour | The next slot only (5 minutes). |
+| Across midnight | No. The export has no previous day's record, portal and export must match; at most 5 minutes lost at 00:00. |
+| Neighbours outside the window | Looked up over the whole day; only slots inside 00:00–06:00 are dropped. |
+| Before or after hostless | After, per device (see the rule). |
+
+Still open: whether Thierry's laptop shows the same pattern at night and should get the setting too.
