@@ -399,3 +399,35 @@ def test_a_dropped_device_is_logged_with_its_profile(caplog):
                                   [Device("10.42.0.21", "karla_phone")], True, "karla")
     assert dropped == ["karla_laptop"]
     assert any("profile karla" in r.getMessage() and "karla_laptop" in r.getMessage() for r in caplog.records)
+
+
+# ── fifth review (05.12.): a new address under the same name, the old profile's all_devices ──
+
+def test_a_device_that_keeps_its_name_but_gets_a_new_address_keeps_the_rule():
+    from cmn_frontend.profiles import carry_in_use
+    out, dropped = carry_in_use({"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["karla_laptop"]},
+                                [Device("10.42.0.22", "karla_laptop")], [Device("10.42.0.25", "karla_laptop")],
+                                True, "karla")
+    assert out["night_isolated_devices"] == ["karla_laptop"] and dropped == []
+
+
+def test_switching_to_picked_devices_reports_an_unlisted_ip_instead_of_losing_it():
+    from cmn_frontend.profiles import carry_in_use
+    in_use = {"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["10.42.0.22"]}
+    out, dropped = carry_in_use(in_use, [Device("10.42.0.21", "phone")], [Device("10.42.0.21", "phone")],
+                                False, "k", old_all_devices=True)
+    assert out["night_isolated_devices"] == [] and dropped == ["10.42.0.22"]
+    # and when the new list picks that address, the entry follows it under its name
+    out, dropped = carry_in_use(in_use, [Device("10.42.0.21", "phone")],
+                                [Device("10.42.0.21", "phone"), Device("10.42.0.22", "karla_laptop")],
+                                False, "k", old_all_devices=True)
+    assert out["night_isolated_devices"] == ["karla_laptop"] and dropped == []
+
+
+def test_the_form_passes_the_old_setting(tmp_path):
+    """Through the API: a whole-source profile switched to picking its devices gets the dropped IP back."""
+    s, c, ds = _client(tmp_path, [Device("10.42.0.21", "karla_phone")], ["10.42.0.22"])
+    r = c.put("/api/profiles/karla", json={"name": "Karla", "source": ds, "all_devices": False,
+                                           "devices": [{"ip": "10.42.0.21", "label": "karla_phone"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["night_isolated_dropped"] == ["10.42.0.22"]

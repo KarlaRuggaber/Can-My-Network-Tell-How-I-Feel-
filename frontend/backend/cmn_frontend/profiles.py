@@ -209,20 +209,25 @@ def resolve_devices(entries: Any, devices: list[dict[str, Any]],
 
 
 def carry_in_use(in_use: dict[str, Any] | None, old_devices: list[Device], new_devices: list[Device],
-                 all_devices: bool = True, profile_id: str = "") -> tuple[dict[str, Any] | None, list[str]]:
+                 all_devices: bool = True, profile_id: str = "",
+                 old_all_devices: bool | None = None) -> tuple[dict[str, Any] | None, list[str]]:
     """in_use kept from the old profile when the form saves it (the form cannot edit in_use), with the
     laptop night rule's devices carried over: a listed device follows its addresses (renamed: the rule
     moves with it; one of a phone's two addresses removed: it stays), a device that is gone leaves the
-    list instead of blocking the save. A profile that gets its first device list keeps the entries
-    that match it. Returns (in_use, the entries left out), so the form can say what was dropped."""
+    list instead of blocking the save; a device that keeps its name but gets a new address keeps the
+    rule. A profile that gets its first device list keeps the entries that match it. The old entries are
+    read with the old profile's `old_all_devices`, so an entry the new settings no longer allow is
+    reported, not lost. Returns (in_use, the entries left out), so the form can say what was dropped."""
     if not in_use or not in_use.get("night_isolated_devices"):
         return in_use, []
     old = [{"ip": d.ip, "label": d.label} for d in old_devices]
     new = [{"ip": d.ip, "label": d.label} for d in new_devices]
-    keys, _ = resolve_devices(in_use["night_isolated_devices"], old, all_devices)
+    keys, _ = resolve_devices(in_use["night_isolated_devices"], old,
+                              all_devices if old_all_devices is None else old_all_devices)
     if not new:          # no device list now: entries are names from devices.csv or IPs, kept as they are
         return in_use, []
     new_key = {d.ip.strip(): (d.label.strip() or d.ip.strip()) for d in new_devices}
+    new_names = {d.label.strip() for d in new_devices if d.label.strip()}
     ips_of: dict[str, set[str]] = {}
     for d in old_devices:
         ips_of.setdefault(d.label.strip() or d.ip.strip(), set()).add(d.ip.strip())
@@ -231,6 +236,8 @@ def carry_in_use(in_use: dict[str, Any] | None, old_devices: list[Device], new_d
     for k in keys:
         if old and k in ips_of:                         # a listed device: follow its addresses
             found = [new_key[ip] for ip in sorted(ips_of[k]) if ip in new_key]
+            if not found and k in new_names:            # same name, new address (a new lease): keep it
+                found = [k]
         else:                                           # no list before, or an unlisted IP: match the new list
             found, _ = resolve_devices([k], new, all_devices)
         if not found:

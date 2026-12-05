@@ -233,7 +233,17 @@ Two carry-over cases and two smaller points, all fixed:
 - **Bare IPs are strict only for a profile that picks its devices** (`all_devices` off). A profile that
   takes all devices of its source but lists some can still name an unlisted device by its IP.
 - **A dropped device is reported:** the log line names the profile, and the save response returns
-  `night_isolated_dropped`, so the form can show it (showing it in the form is a follow-up).
+  `night_isolated_dropped`, so the form can show it.
+
+## Fifth review (Thierry, 05.12.)
+
+- **A new address under the same name** (a new DHCP lease) turned the rule off. When none of a
+  device's old addresses is left, it now keeps the rule if a device with the same name is still listed.
+- **The form names dropped devices:** after saving, the message says which devices the rule no longer
+  applies to, and that adding them again does not switch it back on (`savedMessage`).
+- **Switching a profile to picking its devices** silently lost an entry for an unlisted IP. The old
+  entries are now read with the old profile's `all_devices`, so such an entry is reported as dropped
+  (or follows the address under its name when the new list picks it).
 
 ## Decisions (Thierry's review, 04.12.)
 

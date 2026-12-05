@@ -9,6 +9,19 @@ const empty = (source: string): ProfileBody => ({
 });
 
 /** Multi-profile users: people, their traffic source, which devices belong to them, baseline period. */
+/** The message after saving a profile. Devices the laptop night rule no longer applies to (removed from
+ *  the profile, profiles.carry_in_use) are named, since adding them again does not switch it back on. */
+export function savedMessage(res: { name: string; pending: boolean; night_isolated_dropped?: string[] }): string {
+  const base = res.pending
+    ? `Saved. ${res.name}'s data is prepared by the next export run (python -m cmn_frontend.export); until then the overview is empty.`
+    : "Saved.";
+  const dropped = res.night_isolated_dropped ?? [];
+  if (!dropped.length) return base;
+  return `${base} ${dropped.join(", ")} ${dropped.length === 1 ? "is" : "are"} no longer in this profile, so the night `
+    + "rule for lone 5-minute slots (open tabs refreshing at night) no longer applies to "
+    + `${dropped.length === 1 ? "it" : "them"}. Adding a device again does not switch the rule back on.`;
+}
+
 export function ProfileSettings({ onChanged, onClose }: Props) {
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
@@ -56,9 +69,7 @@ export function ProfileSettings({ onChanged, onClose }: Props) {
     if (!form) return;
     try {
       const res = editing === "new" ? await api.createProfile(form) : await api.updateProfile(editing!, form);
-      setMsg({ kind: "ok", text: res.pending
-        ? `Saved. ${res.name}'s data is prepared by the next export run (python -m cmn_frontend.export); until then the overview is empty.`
-        : `Saved.` });
+      setMsg({ kind: "ok", text: savedMessage(res) });
       setEditing(null); setForm(null);
       await load();
       onChanged(res.id);
