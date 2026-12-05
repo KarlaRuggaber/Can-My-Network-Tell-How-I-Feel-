@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import type { Config, CritKey, Timeline } from "../api";
 import { CRIT_KEYS } from "../api";
-import { fmtDay } from "../lib/format";
+import { fmtDay, fmtPct, pctOf } from "../lib/format";
 import { C } from "../theme";
 import { Chart } from "./Chart";
 import { Icon } from "./Icon";
 import { c9Signal } from "./UnscoredMetrics";
 import { metricName, SITE_GROUP_OF, visitText } from "../lib/metrics";
 
-type Cell = { x: number; y: number; fill: string; text: string; textFill: string; above?: boolean; present?: boolean };
+type Cell = { x: number; y: number; fill: string; text: string; textFill: string; present?: boolean };
 
 /** Neutral intensity step of a likelihood (rule §2.3): lightness only, no red. */
 export const intensityIndex = (L: number) => Math.max(0, Math.min(C.intensity.length - 1, Math.round(L * (C.intensity.length - 1))));
@@ -20,7 +20,6 @@ type Props = {
   cfg: Config;
   present: Partial<Record<CritKey, boolean[]>>;
   episode: boolean[];
-  theta: number;
   rolling: boolean;
   M: number;
   selectedDay: string | null;
@@ -29,7 +28,7 @@ type Props = {
 };
 
 /** Day × criterion grid of daily likelihoods L, with the phase strip and gate state. */
-export function Heatmap({ tl, cfg, present, episode, theta, rolling, M, selectedDay, onSelectDay, onAsk }: Props) {
+export function Heatmap({ tl, cfg, present, episode, rolling, M, selectedDay, onSelectDay, onAsk }: Props) {
   const [pop, setPop] = useState<{ x: number; y: number; i: number; row: string } | null>(null);
   const gateWord = rolling ? `its own last ${M} days, can mix periods` : "rule for this day's period";
   const labels = tl.profile.phase_labels;
@@ -64,9 +63,9 @@ export function Heatmap({ tl, cfg, present, episode, theta, rolling, M, selected
         const L = d.L[c];
         cells.push({
           x: i, y: rowOf(c), fill: L == null ? EMPTY : intensityColor(L),
-          text: L == null ? "" : L.toFixed(2).replace(/^0/, ""),
+          text: L == null ? "" : String(pctOf(L)),   // the number only: the legend gives the unit
           textFill: L != null && intensityIndex(L) >= C.intensityWhiteFrom ? "#fff" : C.text,
-          above: L != null && L >= theta, present: !!present[c]?.[i],
+          present: !!present[c]?.[i],
         });
       });
       if (showC9) cells.push({
@@ -111,7 +110,7 @@ export function Heatmap({ tl, cfg, present, episode, theta, rolling, M, selected
             .sort((a, b) => b[1].w * b[1].mu - a[1].w * a[1].mu)
             .slice(0, 3)
             .map(([k]) => metricName(k, cfg));
-          return `${head}<br/><b>${c}</b> likelihood ${L == null ? "–" : L.toFixed(2)}${present[c]?.[i] ? `, <b style="color:${C.alert}">present</b> (${gateWord})` : ""}` +
+          return `${head}<br/><b>${c}</b> likelihood ${fmtPct(L)}${present[c]?.[i] ? `, <b style="color:${C.alert}">present</b> (${gateWord})` : ""}` +
             `<br/><span style="color:${C.text2}">${lines.length ? `mainly: ${lines.join(", ")}` : "no metric counted on this day"}</span>`;
         },
       },
@@ -140,13 +139,12 @@ export function Heatmap({ tl, cfg, present, episode, theta, rolling, M, selected
               style: { fill: cell.fill, stroke: sel ? C.text : null, lineWidth: sel ? 1.5 : 0 } },
             { type: "text", style: { text: cell.text, x: cx, y: cy, align: "center", verticalAlign: "middle", fill: cell.textFill, fontSize: 9 } },
           ];
-          if (cell.above) children.push({ type: "circle", shape: { cx: cx + w / 2 - 6, cy: cy - h / 2 + 6, r: 2.5 }, style: { fill: C.ink, stroke: "#fff", lineWidth: 1 } });
           if (cell.present) children.push({ type: "rect", shape: { x: cx - w / 2 + 6, y: cy + h / 2 - 6, width: w - 12, height: 2.5, r: 1.25 }, style: { fill: C.alert, stroke: "#fff", lineWidth: 0.5 } });
           return { type: "group", children };
         },
       }],
     };
-  }, [tl, cfg, present, episode, theta, rolling, M, selectedDay]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tl, cfg, present, episode, rolling, M, selectedDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const height = 60 + rows.length * 34;
   return (
@@ -154,16 +152,15 @@ export function Heatmap({ tl, cfg, present, episode, theta, rolling, M, selected
       <div className="card-head">
         <h2><span className="step">2</span>Day by day</h2>
         <p className="sub">
-          Each cell is a day's likelihood L of a criterion (0–1). Click a day to open it below.
+          Click a day to open it below.
           {!canEpisode && <> No episode row: the configuration scores {crits.length} criteria, and an episode needs 5 present.</>}
         </p>
         <div className="small muted" style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", marginTop: 6 }}>
           <span className="key" title="Neutral scale: lighter = weaker, darker = stronger signal">
-            likelihood 0 {C.intensity.map((c) => <i key={c} style={{ display: "inline-block", width: 10, height: 10, background: c }} />)} 1
+            likelihood in % 0 {C.intensity.map((c) => <i key={c} style={{ display: "inline-block", width: 10, height: 10, background: c }} />)} 100
           </span>
-          <span className="key"><i className="dot" style={{ background: C.ink }} /> score at or above the threshold</span>
           <span className="key"><i className="bar" style={{ background: C.alert }} /> present{rolling
-            ? <> (rolling {M}-day window, mixes phases)</> : <> in this period</>}</span>
+            ? <> (rolling {M}-day window, mixes phases)</> : <> in this period</>}; only present days are marked</span>
           <span className="key"><i style={{ display: "inline-block", width: 14, height: 10, background: C.baselineShade, marginRight: 4 }} /> Baseline (usual weeks)</span>
           {c9 > 0 && <span className="key" style={{ color: C.alert }}><Icon name="alert" label="Crisis or self-harm sites" /> crisis or self-harm sites, more than usual (a warning, not part of the scoring)</span>}
           {canEpisode && <span className="key"><i style={{ display: "inline-block", width: 14, height: 10, background: C.alert, marginRight: 4 }} /> episode likely</span>}
@@ -184,8 +181,8 @@ export function Heatmap({ tl, cfg, present, episode, theta, rolling, M, selected
             title={`${days[pop.i].weekday} ${days[pop.i].date}, ${pop.row}`}
             actions={[
               ...(/^C\d$/.test(pop.row) && days[pop.i].L[pop.row as CritKey] != null ? [{
-                label: `Explain L = ${days[pop.i].L[pop.row as CritKey]!.toFixed(2)}`,
-                run: () => onAsk(`Explain why ${pop.row} ${cfg.criterion_names[pop.row as CritKey]} has a likelihood of ${days[pop.i].L[pop.row as CritKey]!.toFixed(2)} on ${days[pop.i].date}: which metrics and values drove it, how they compare with the usual range, and how much this can be trusted from network data.`, `heatmap, ${pop.row}, day ${days[pop.i].date}`),
+                label: `Explain ${fmtPct(days[pop.i].L[pop.row as CritKey])}`,
+                run: () => onAsk(`Explain why ${pop.row} ${cfg.criterion_names[pop.row as CritKey]} has a likelihood of ${fmtPct(days[pop.i].L[pop.row as CritKey])} on ${days[pop.i].date}: which metrics and values drove it, how they compare with the usual range, and how much this can be trusted from network data.`, `heatmap, ${pop.row}, day ${days[pop.i].date}`),
               }] : []),
               ...(pop.row === "C9 signal" ? [{
                 label: "Explain these visits",

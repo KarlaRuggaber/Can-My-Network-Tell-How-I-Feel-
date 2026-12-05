@@ -4,7 +4,6 @@ import { api, CRIT_KEYS, setUnauthorizedHandler } from "./api";
 import { CriteriaSummary, type PhaseView } from "./components/CriteriaSummary";
 import { DayDetail } from "./components/DayDetail";
 import { Heatmap } from "./components/Heatmap";
-import { HourlyHeatmap } from "./components/HourlyHeatmap";
 import { UnscoredMetrics } from "./components/UnscoredMetrics";
 import { Assistant, resetConversations, type AskRequest } from "./components/Assistant";
 import { CarePlan } from "./components/CarePlan";
@@ -24,6 +23,7 @@ import { ScrollRail } from "./components/ScrollRail";
 import { AppBar } from "./components/AppBar";
 import type { IconName } from "./components/Icon";
 import { jumpTarget } from "./lib/jump";
+import { fmtPct } from "./lib/format";
 import "./shell.css";
 import { episodeFlags, gatePresentRolling, phaseGate, type GateParams } from "./lib/gate";
 
@@ -303,7 +303,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <details className="gatebar card">
               <summary>
                 <span className="gate-title">Rule for "present"</span>
-                <span>a criterion counts as <b>present</b> in a period when its daily score is at least <b>{gate.theta.toFixed(2)}</b> on
+                <span>a criterion counts as <b>present</b> in a period when its daily score is at least <b>{fmtPct(gate.theta)}</b> on
                   {" "}<b>{gate.N}</b> or more of that period's last <b>{gate.M}</b> days. One unusual day is not enough; a pattern is.</span>
                 {!isDefault && <span className="pill pill-beige">changed</span>}
                 {rolling && <span className="pill pill-beige">day marks: rolling window</span>}
@@ -311,7 +311,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
               </summary>
               <div className="gate-controls">
                 <label>Daily score at least <input type="range" min={0} max={1} step={0.01} value={gate.theta}
-                  onChange={(e) => setGate({ ...gate, theta: Number(e.target.value) })} /> <b>{gate.theta.toFixed(2)}</b></label>
+                  onChange={(e) => setGate({ ...gate, theta: Number(e.target.value) })} /> <b>{fmtPct(gate.theta)}</b></label>
                 <label>on <input type="number" min={1} max={60} value={gate.N}
                   onChange={(e) => setGate({ ...gate, N: Math.max(1, Number(e.target.value)) })} /> days</label>
                 <label>of the last <input type="number" min={1} max={60} value={gate.M}
@@ -399,15 +399,17 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 <>
                   <CriteriaSummary tl={tl} cfg={cfg} phases={phases} gate={gate}
                     selected={activeCrit} onSelect={setCrit} />
-                  <Heatmap tl={tl} cfg={cfg} present={present} episode={episode} theta={gate.theta}
+                  <Heatmap tl={tl} cfg={cfg} present={present} episode={episode}
                     rolling={rolling} M={gate.M} selectedDay={day} onSelectDay={setDay} onAsk={ask} />
-                  <HourlyHeatmap tl={tl} selectedDay={day} onSelectDay={setDay} step={3} />
                   {activeCrit && (
                     <MetricTrends tl={tl} cfg={cfg} crit={activeCrit} theta={gate.theta}
                       present={present[activeCrit] ?? []} presentLabel={rolling ? `present (rolling ${gate.M} days, mixes phases)` : "present in this phase"}
-                      selectedDay={day} onSelectDay={setDay} />
+                      selectedDay={day} onSelectDay={setDay}>
+                      <UnscoredMetrics tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} onAsk={ask} />
+                    </MetricTrends>
                   )}
-                  <UnscoredMetrics tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} step={5} onAsk={ask} />
+                  {/* no scored criterion: no "Why" section, but the other criteria (and a C9 signal) still show */}
+                  {!activeCrit && <UnscoredMetrics card tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} onAsk={ask} />}
                   {dayIndex >= 0 && (
                     <DayDetail profileId={tl.profile.id} day={tl.days[dayIndex]} cfg={cfg} present={present}
                       dayIndex={dayIndex} phaseLabels={labels} onAsk={ask}

@@ -1,4 +1,4 @@
-import { fmtNum, fmtTime, minutesInDay } from "./format";
+import { fmtNum, fmtPct, fmtTime, minutesInDay, pctOf } from "./format";
 
 describe("format", () => {
   it("formats numbers", () => {
@@ -15,5 +15,16 @@ describe("format", () => {
     expect(minutesInDay("2026-11-08T23:50:00+01:00", "2026-11-09")).toBe(0);
     expect(minutesInDay("2026-11-09T00:30:00+01:00", "2026-11-08")).toBe(1440);
     expect(minutesInDay("2026-11-09T01:30:30+01:00", "2026-11-09")).toBe(90.5);
+  });
+});
+
+describe("pctOf / fmtPct", () => {
+  it("rounds a score down to whole percent, so a day just below the threshold never shows as the threshold", () => {
+    expect(pctOf(0.496)).toBe(49);
+    expect(pctOf(0.5)).toBe(50);
+    expect(pctOf(0.58)).toBe(58);          // 0.58 * 100 is 57.999…
+    expect(pctOf(1)).toBe(100);
+    expect(fmtPct(0.45)).toBe("45 %");
+    expect(fmtPct(null)).toBe("–");
   });
 });

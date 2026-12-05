@@ -197,7 +197,8 @@ and with a UX / data-science reviewer. The tasks, the norm research and how the 
   crisis or self-harm sites, "present", the C9 signal; never in the person's own view); one neutral
   intensity scale; only the baseline period is shaded, in a neutral colour (the clinical / recent
   period is not); every axis is named with its unit; fixed icons with one meaning each
-  (`web/src/components/Icon.tsx`); buttons and the assistant tab in ink.
+  (`web/src/components/Icon.tsx`); buttons in ink; the assistant button is a glass pill (orb and name) in the lower
+  right corner, the same glass as the app bar's pills, and on phones a round glass button beside the tab bar.
 - **Person view.** A "What this page is based on" label at the top (collected / not collected, like
   an App Store privacy label, plus what the care team also sees). Layer 1 is a table of the last 7
   days (time in use, went quiet, back online, and the usual weeks); the charts are behind "Show
