@@ -167,7 +167,8 @@ used in the summary. Weights and membership
 functions come from `app_pcap_to_dsm5/app/fasl_config.json` (re-read on every request). Real people (every profile
 that is not a scripted persona) are scored with the C1 and C4 of `fasl_config_people.json` instead: C4 with sleep
 onset (C4_F1) in place of the wake time (C4_F2) and without the short checks at night (C4_F5, which real devices'
-night background raises), C1 with a band for `F1_DistinctSocial` that fits it without port 443; bands from the
+night background raises), C1 with a band for `F1_DistinctSocial` that fits it without port 443 (not scored on a day
+that was not recorded all day, `api.recorded_all_day`: the count grows with the recorded hours); bands from the
 scripted personas' baseline days
 (`python -m evaluation calibrate --scope people`, profiles/thesis-alignment.md §4). The scripted personas keep the
 thesis config, as their profiles follow the original thesis. The timeline sends the criteria it scored with.

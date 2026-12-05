@@ -67,3 +67,21 @@ def test_timeline_scores_real_people_with_their_c4(run):
     assert set((day.get("parts") or {}).get("C4", {})) <= {"C4_F1_OnsetDelayFrom2200Min"}
     ctx = assistant.build_context(real, cfg, False, {})
     assert "C4_F2_WakeAfter0400Min" not in json.dumps(ctx.get("criteria", ctx))
+
+
+def test_a_partly_recorded_day_does_not_score_the_network_count(run):
+    cfg = fasl.load_config(run.fasl_config)
+    real = api.build_timeline(ProfileStore(run).get("real"), run, cfg)
+    scripted = api.build_timeline(ProfileStore(run).get("scripted"), run, cfg)
+    day = lambda tl: next(d for d in tl["days"] if d["date"] == date(2026, 11, 8).isoformat())   # 08:00 to 23:00
+    assert day(real)["parts"]["C1"]["F1_DistinctSocial"]["value"] is None             # real people: not scored
+    assert day(scripted)["parts"]["C1"]["F1_DistinctSocial"]["value"] is not None     # the personas as before
+    assert "F1_DistinctSocial" in day(real)["metrics"]                                 # still shown
+
+
+def test_recorded_all_day():
+    d = date(2026, 11, 8)
+    assert api.recorded_all_day({"first_packet": "2026-11-08T00:02:00", "last_packet": "2026-11-08T23:58:00"}, d)
+    assert not api.recorded_all_day({"first_packet": "2026-11-08T12:30:00", "last_packet": "2026-11-08T23:58:00"}, d)
+    assert not api.recorded_all_day({"first_packet": "2026-11-08T00:02:00", "last_packet": "2026-11-08T15:00:00"}, d)
+    assert not api.recorded_all_day({"first_packet": None, "last_packet": None}, d)
