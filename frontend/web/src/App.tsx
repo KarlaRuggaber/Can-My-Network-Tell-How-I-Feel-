@@ -406,11 +406,7 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     </MetricTrends>
                   )}
                   {/* no scored criterion: no "Why" section, but the other criteria (and a C9 signal) still show */}
-                  {!activeCrit && (
-                    <section className="card">
-                      <UnscoredMetrics tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} onAsk={ask} />
-                    </section>
-                  )}
+                  {!activeCrit && <UnscoredMetrics card tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} onAsk={ask} />}
                   {dayIndex >= 0 && (
                     <DayDetail profileId={tl.profile.id} day={tl.days[dayIndex]} cfg={cfg} present={present}
                       dayIndex={dayIndex} phaseLabels={labels} onAsk={ask}

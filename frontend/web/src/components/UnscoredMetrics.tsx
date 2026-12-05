@@ -11,7 +11,9 @@ import { metricUnit } from "./MetricTrends";
 import { metricName, SITE_GROUP_OF, visitText } from "../lib/metrics";
 
 type Props = { tl: Timeline; cfg: Config; selectedDay: string | null; onSelectDay: (d: string) => void;
-  onAsk?: (question: string, focus: string) => void };
+  onAsk?: (question: string, focus: string) => void;
+  /** Draw its own card (no "Why" section to sit in); with nothing to show, no empty card either. */
+  card?: boolean };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -39,7 +41,7 @@ export function c9Days(tl: Timeline): { date: string; metrics: string[] }[] {
 
 /** Metrics the thesis code computes for criteria the configuration does not score (no likelihood).
  * A collapsible part at the end of section 3 ("Why"), not a section of its own; it opens by itself on a C9 signal. */
-export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, onAsk }: Props) {
+export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, onAsk, card = false }: Props) {
   const unscored = CRIT_KEYS.filter((c) => Object.keys(cfg.criteria[c] ?? {}).length === 0);
   const byCrit = useMemo(() => {
     const out: Partial<Record<CritKey, string[]>> = {};
@@ -63,7 +65,7 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, onAsk }: Pr
   const missing = metrics.filter((k) => !varying.includes(k) && tl.days.every((d) => num(d.metrics[k]) === null));   // not 0: unknown
   const zero = metrics.filter((k) => !varying.includes(k) && !missing.includes(k));
 
-  return (
+  const part = (
     // the key reopens it when a C9 signal appears later (a reloaded timeline keeps the page mounted)
     <Collapsible key={flags.length > 0 ? "flag" : "none"} label="charts of the other criteria" defaultOpen={flags.length > 0} className="other-criteria"
       head={<>
@@ -119,6 +121,7 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, onAsk }: Pr
       )}
     </Collapsible>
   );
+  return card ? <section className="card">{part}</section> : part;
 }
 
 function RawMetric({ tl, metric, label, selectedDay, onSelectDay }: { tl: Timeline; metric: string; label: string; selectedDay: string | null; onSelectDay: (d: string) => void }) {

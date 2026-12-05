@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Block, Config, CritKey, Day, DayDetail as DD, InUseRule, PhaseKey } from "../api";
 import { api, CRIT_KEYS } from "../api";
-import { fmtDay, fmtNum, fmtTime, minutesInDay } from "../lib/format";
+import { fmtDay, fmtNum, fmtPct, fmtTime, minutesInDay } from "../lib/format";
 import { fmtClock, fmtHours } from "../lib/observed";
 import { axisName } from "../lib/chart";
 import { C, deviceColor, deviceRole } from "../theme";
@@ -320,23 +320,23 @@ function CriterionBreakdown({ day, cfg, present, dayIndex, onAsk }: { day: Day; 
   return (
     <div className="table-wrap">
       <table className="breakdown">
-        <thead><tr><th>Metric</th><th className="num">Value</th><th className="num">μ</th><th className="num">w × μ</th></tr></thead>
+        <thead><tr><th>Metric</th><th className="num">Value</th><th className="num">μ</th><th className="num" title="Each metric's share of the score, in percentage points: the rows add up to the score above them">w × μ, in %</th></tr></thead>
         <tbody>
           {crits.map((c) => (
             <Fragment key={c}>
               <tr className="crit-row">
                 <td><b>{c}</b> {cfg.criterion_names[c]}
-                  {onAsk && <button className="link small explain-link" onClick={() => onAsk(`Explain the ${c} ${cfg.criterion_names[c]} score of ${fmtNum(day.L[c])} on ${day.date}, metric by metric (value, μ, weight), and what could explain it besides the criterion.`, `day ${day.date}, ${c}`)}>✦ explain</button>}</td>
+                  {onAsk && <button className="link small explain-link" onClick={() => onAsk(`Explain the ${c} ${cfg.criterion_names[c]} score of ${fmtPct(day.L[c])} on ${day.date}, metric by metric (value, μ, weight), and what could explain it besides the criterion.`, `day ${day.date}, ${c}`)}>✦ explain</button>}</td>
                 <td />
                 <td />
-                <td className="num"><b>{fmtNum(day.L[c])}</b>{present[c]?.[dayIndex] && <span className="status" style={{ color: C.alert }} title="present"> ● present</span>}</td>
+                <td className="num"><b>{fmtPct(day.L[c])}</b>{present[c]?.[dayIndex] && <span className="status" style={{ color: C.alert }} title="present"> ● present</span>}</td>
               </tr>
               {Object.entries(day.parts[c]!).sort((a, b) => b[1].w * b[1].mu - a[1].w * a[1].mu).map(([k, m]) => (
                 <tr key={c + k}>
                   <td className="indent">{metricName(k, cfg)}</td>
                   <td className="num">{fmtNum(m.value)}</td>
                   <td className="num">{fmtNum(m.mu)}</td>
-                  <td className="num">{fmtNum(m.mu * m.w)}</td>
+                  <td className="num">{fmtNum(m.mu * m.w * 100, 1)}</td>
                 </tr>
               ))}
             </Fragment>

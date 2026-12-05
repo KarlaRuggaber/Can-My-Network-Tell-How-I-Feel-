@@ -487,13 +487,15 @@ const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hh = (h: number) => String(h).padStart(2, "0");
 
 /** Day × hour grid (actogram style, the design of the former Details chart "When the devices were online"):
- * one row per day, oldest at the top, one cell per hour, darker = more minutes in use; lines at 06 and 22 mark the night.
+ * one row per day, oldest at the top, one cell per hour, darker = more minutes in use; lines at 06 and 22 mark the night,
+ * a thin line above each Monday the weeks.
  * The day labels are buttons beside the chart (one 20 px row each), so a day can be picked with the keyboard too. */
 export function DayHourGrid({ days, selectedDay, onSelectDay }: {
   days: Day[]; selectedDay: string | null; onSelectDay: (d: string) => void;
 }) {
   const option = useMemo(() => {
     const sel = selectedIndex(days, selectedDay);
+    const weekStart = new Set(days.map((d, y) => (y > 0 && new Date(`${d.date}T12:00:00`).getDay() === 1 ? y : -1)).filter((y) => y > 0));
     // [hour, row, minutes in use]; a day without data has its cells outlined only (minutes -1)
     const data = days.flatMap((d, y) => {
       const a = d.observed?.has_data ? d.observed.active_hourly : null;
@@ -534,11 +536,13 @@ export function DayHourGrid({ days, selectedDay, onSelectDay }: {
               ? { fill: "rgba(0,0,0,0)", stroke: isSel ? C.text : C.muted, lineWidth: 1, lineDash: isSel ? null : [1, 2] }
               : { fill: hourColor(m, C.intensity), stroke: isSel ? C.text : null, lineWidth: isSel ? 1 : 0 },
           };
-          if (hour !== 6 && hour !== 22) return cell;
+          const x0 = cx - w / 2, y0 = cy - h / 2;
+          const lines: object[] = [];
           // night: before the line at 06 and after the line at 22 (one line through all rows)
-          const x = cx - w / 2;
-          return { type: "group", children: [cell,
-            { type: "line", shape: { x1: x, y1: cy - h / 2, x2: x, y2: cy + h / 2 }, style: { stroke: C.ink, lineWidth: 1.5 }, silent: true }] };
+          if (hour === 6 || hour === 22) lines.push({ type: "line", shape: { x1: x0, y1: y0, x2: x0, y2: y0 + h }, style: { stroke: C.ink, lineWidth: 1.5 }, silent: true });
+          // a new week: a thin line above each Monday (the rows keep the 20 px of the day buttons)
+          if (weekStart.has(api.value(1))) lines.push({ type: "line", shape: { x1: x0, y1: y0, x2: x0 + w, y2: y0 }, style: { stroke: C.muted, lineWidth: 1 }, silent: true });
+          return lines.length ? { type: "group", children: [cell, ...lines] } : cell;
         },
       }],
     };
