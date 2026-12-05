@@ -75,7 +75,8 @@ export function AppBar(p: Props) {
   // username (the account keeps its initial and caret); then two rows, with the wordmark, the picker and the
   // account on top and the links in a row of their own below. Measured, since the links' width depends on
   // the person's sections and the font: each layout is laid out for a moment and measured, before paint.
-  // The username stays hidden in two rows, so a narrower page never shows more. Phones (links in the bottom
+  // The username stays hidden in two rows, so a narrower page never shows more. Without links (no profile yet,
+  // data not ready) only the username can go: there is no second row to move to. Phones (links in the bottom
   // tab bar) keep their own one-row bar.
   const brand = useRef<HTMLButtonElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -86,18 +87,24 @@ export function AppBar(p: Props) {
     if (!el) return;
     const phone = window.matchMedia("(max-width: 640px)");
     const check = () => {
-      const s = p.settings ? settingsNav.current : strip.current, b = brand.current, e = end.current;
-      if (phone.matches || !s || !b || !e || !s.offsetParent) { setFit("full"); return; }
+      const nav = p.settings ? settingsNav.current : strip.current, b = brand.current, e = end.current;
+      if (phone.matches || !b || !e) { setFit("full"); return; }
+      const s = nav?.offsetParent ? nav : null;      // null: no links row (no profile yet, data not ready)
       const cls = el.className;
       el.classList.remove("compact", "two-rows");
+      // the settings row is the .appbar-nav itself, which grows into the free room (flex: 1 1 auto): measured
+      // at its content's width (the tabs strip is a child of the nav and does not grow)
+      const grow = p.settings && s ? s.style.flex : null;
+      if (s && grow !== null) s.style.flex = "0 0 auto";
       const room = el.clientWidth + 0.5;
       const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
-      const rest = b.offsetWidth + s.scrollWidth + (s.offsetWidth - s.clientWidth) + 2 * gap;   // links at full width
+      const rest = b.offsetWidth + (s ? s.scrollWidth + (s.offsetWidth - s.clientWidth) + 2 * gap : gap);   // links at full width
       const full = rest + e.offsetWidth;
       el.classList.add("compact");
       const compact = rest + e.offsetWidth;
+      if (s && grow !== null) s.style.flex = grow;
       el.className = cls;
-      setFit(full <= room ? "full" : compact <= room ? "compact" : "two");
+      setFit(full <= room ? "full" : compact <= room || !s ? "compact" : "two");
     };
     check();
     const ro = new ResizeObserver(check);

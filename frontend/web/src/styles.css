@@ -35,7 +35,7 @@
   background: var(--bg);
 }
 * { box-sizing: border-box; }
-/* --appbar-h: the app bar's measured height (AppBar.tsx); 64px on desktop, 120px in two rows, 56px on phones */
+/* --appbar-h: the app bar's measured height (AppBar.tsx); 64px on desktop, 114px in two rows (60 + 54), 56px on phones */
 html { scroll-padding-top: max(72px, calc(var(--appbar-h, 56px) + 16px)); }
 body { margin: 0; background: var(--bg); overflow-x: clip; }   /* clip, not hidden: keeps the app bar sticky */
 [id^="metric-"] { scroll-margin-top: max(72px, calc(var(--appbar-h, 56px) + 16px)); }

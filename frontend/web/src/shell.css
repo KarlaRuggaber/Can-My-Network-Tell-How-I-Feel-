@@ -218,6 +218,8 @@
   body .assistant-tab-icon { width: 32px; height: 32px; background: transparent; }
   body .assistant-tab .assistant-orb { transform: none; }
   body .assistant-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  /* room below the last card for the pill (20px + 44px + a gap), so scrolled to the end nothing stays under it */
+  body .page { padding-bottom: 80px; }
 }
 /* no backdrop blur (older browsers), or the person asked for less transparency or more contrast: solid pills */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -249,10 +251,12 @@
   .appbar-brand { min-height: 56px; }
   .appbar-end { flex: 1 1 0; justify-content: flex-end; gap: 6px; }
   .appbar-picker { flex: 1 1 0; max-width: 320px; min-width: 0; }
-  .appbar-picker .person-picker { display: block; }
+  .appbar-picker .person-picker { display: block; position: static; }
   .appbar .pp-trigger { min-width: 0; width: 100%; padding: 4px 10px 4px 13px; gap: 6px; }
-  /* the person list: across the screen just below the bar (anchored at the picker it ran off the right edge) */
-  .appbar .pp-pop { position: fixed; top: calc(var(--appbar-h, 56px) + 6px); left: 12px; right: 12px; width: auto; }
+  /* the person list: across the screen just below the bar (anchored at the picker it ran off the right edge).
+     Anchored to the sticky bar, not fixed: .page is a size container, which would pin a fixed list to the
+     top of the page instead of the screen once it is scrolled. -4px: 12px from the screen's edges (page padding 16px) */
+  .appbar .pp-pop { position: absolute; top: calc(100% + 6px); left: -4px; right: -4px; width: auto; }
   .appbar-username { display: none; }
   .appbar-account { padding: 4px 7px 4px 4px; gap: 4px; }
   /* Settings: the back pill on one line, shortened if it must be; the "Settings" label has no room here */
