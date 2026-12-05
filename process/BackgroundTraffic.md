@@ -559,7 +559,8 @@ night blocks after midnight), so the criteria of real and simulated people are c
 way; a measure across midnight would change the thesis definition for everyone.
 **Changed 05.12. for everyone (profiles/thesis-alignment.md B14):** since sleep onset and wake (C4_F1, C4_F2)
 cross midnight, one definition for everyone pointed the other way; the longest inactivity now also runs from
-22:00 the day before, for the real and the simulated people alike.
+22:00 the day before, for the real and the simulated people alike (from 00:00 when the day before is not known).
+The night checks C4_F5 are not in the real people's C4 for the same background (review of PR 76).
 
 **Open:** on 01.12. around 11:50 the MacBook reached 272 organisations in one slot; that is a program,
 not browsing. The slots around it are in use anyway.

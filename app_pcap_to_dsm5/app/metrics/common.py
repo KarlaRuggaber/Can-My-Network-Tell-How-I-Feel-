@@ -995,8 +995,10 @@ def longest_inactivity_hours(df: pd.DataFrame, day=None, prev: pd.DataFrame | No
     evening's last packet to 00:00 was lost, and a night without any packet before 00:00 started only there
     (profiles/thesis-alignment.md B14). With `prev` (the day before's rows from 22:00, prev_evening) the pauses
     run from 22:00 of the day before, as the night window of C4_F1/C4_F2 does: from that evening's last packet,
-    or from 22:00 when the devices were already quiet then. Without `prev` (the day before is not known) it is
-    the thesis' value. A pause after the day's last packet never counts: the night after belongs to the next day."""
+    or from 22:00 when the devices were already quiet then. With `day` but without `prev` (the day before is not
+    known: a person's first day, a day after an outage) they run from 00:00 of `day`, as that night window does then;
+    the calendar-day value (the thesis', without `day` and `prev`) would put 2 to 4 h next to 8 h nights in one
+    history (review of PR 76). A pause after the day's last packet never counts: the night after belongs to the next day."""
     if df is None or "Timestamp" not in df.columns:
         return np.nan
     ts = pd.to_datetime(df["Timestamp"], errors="coerce").dropna()
@@ -1007,6 +1009,8 @@ def longest_inactivity_hours(df: pd.DataFrame, day=None, prev: pd.DataFrame | No
             start = pd.Timestamp(day).normalize() - pd.Timedelta(hours=24 - NIGHT_FROM_HOUR)
             before = pd.to_datetime(prev["Timestamp"], errors="coerce").dropna() if "Timestamp" in prev.columns else ts.iloc[:0]
             ts = pd.concat([pd.Series([start]), before[before >= start], ts], ignore_index=True)
+    elif day is not None:
+        ts = pd.concat([pd.Series([pd.Timestamp(day).normalize()]), ts], ignore_index=True)
     ts = ts.sort_values()
     if ts.shape[0] < 2:
         return np.nan

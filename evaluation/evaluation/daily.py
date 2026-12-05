@@ -93,8 +93,9 @@ def site_kinds(home: Path) -> None:
     """Variant: give the criteria the portal's site classification (frontend/backend/cmn_frontend/sites.py), in this
     process only. `home` holds what is known about hostnames: site_lists.sqlite (the public lists, built locally) and,
     if there is one, site_categories.json (stored answers of a model). Each day's rows then get the column
-    metrics.common.SITE_KIND_COL, so a site of kind "social" counts as social and chat and one of kind "work_study" as
-    a productivity hit, next to the thesis lists. The app's files are not changed."""
+    metrics.common.SITE_KIND_COL, so a site of kind "social" counts as a network in F1_DistinctSocial and
+    F2_MeanSocialDurSec, next to the thesis list; chat and productivity stay on the thesis lists. The app's files are
+    not changed."""
     backend = Path(__file__).resolve().parents[2] / "frontend" / "backend"
     if str(backend) not in sys.path:
         sys.path.insert(0, str(backend))

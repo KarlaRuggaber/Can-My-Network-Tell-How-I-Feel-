@@ -287,8 +287,9 @@ it, `F1_DistinctSocial` is about 5 a day, and a network or messenger on no list 
   below; the first version also counted "social" as chat and "work_study" as productivity. Without the column the
   thesis code behaves as before.
 - **Late answers:** the classifier runs an hour after the export. Each day record keeps the kinds of its sites
-  (`site_kinds`); when one of them changes, the day and the days after it are computed again. Switching the variant
-  on or off recomputes every day, and the evaluation's tables (computed without kinds) are not used.
+  (`site_kinds`); when one of them changes, that day is computed again. The days after it stay (review of PR 76):
+  the kinds count only in F1 and F2, and no later day reads those from its history. Switching the variant on or off
+  recomputes every day, and the evaluation's tables (computed without kinds) are not used.
 - **Consent:** only the sites of people who agreed are sent to a model; other people's sites get a kind from the
   lists or from an answer that someone else's consent brought. Nothing of theirs is sent.
 - **Evaluation:** `python -m evaluation daily --site-kinds HOME` does the same for the scripted personas (HOME holds

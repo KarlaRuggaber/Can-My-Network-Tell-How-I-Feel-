@@ -63,3 +63,17 @@ def test_export_uses_the_kinds_only_when_switched_on(tmp_path, monkeypatch):
 
     monkeypatch.delenv("CMN_CRITERIA_SITE_KINDS")
     assert export_dataset(DS, s)["computed"] == 2 and _day(s)["site_kinds"] is None   # back to the thesis lists
+
+
+def test_a_change_of_kinds_recomputes_that_day_only(tmp_path, monkeypatch):
+    # the kinds count only in F1/F2, which no later day reads from its history (review of PR 76)
+    s = make_run(tmp_path)
+    monkeypatch.setenv("CMN_CRITERIA_SITE_KINDS", "1")
+    sites.SiteStore(s.home_dir).add({"nzz.ch": {"category": "social"}})
+    export_dataset(DS, s)
+    store, first = DayStore(s.cache_dir), date(2026, 11, 8)
+    rec = store.load(DS, first)
+    store.save(DS, first, {**rec, "site_kinds": {}})                        # as before the classifier answered
+    stats = export_dataset(DS, s)
+    assert stats["computed"] == 1 and stats["cached"] == 1
+    assert store.load(DS, first)["site_kinds"] == {"nzz.ch": "social"}

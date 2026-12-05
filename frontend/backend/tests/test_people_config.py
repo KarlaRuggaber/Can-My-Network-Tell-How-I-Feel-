@@ -1,4 +1,4 @@
-"""Real people are scored with fasl_config_people.json's C4 (sleep onset and night checks, no C4_F2); the
+"""Real people are scored with fasl_config_people.json's C4 (sleep onset, no C4_F2 or C4_F5) and C1 (new F1 band); the
 scripted personas keep the thesis config, as their profiles follow the original thesis (05.12.)."""
 
 import dataclasses
@@ -32,11 +32,17 @@ def test_person_config(tmp_path):
     assert list(cfg.criteria["C4"]) == ["C4_F2_WakeAfter0400Min"]                     # not changed in place
 
 
-def test_the_repository_file_is_c4_without_the_wake():
+def test_the_repository_file_is_c4_without_wake_and_night_checks_and_c1_with_a_new_f1_band():
     from cmn_frontend.settings import REPO_ROOT
-    raw = json.loads((REPO_ROOT / "app_pcap_to_dsm5" / "app" / "fasl_config_people.json").read_text())
-    assert set(raw) == {"C4", "_calibration"}
-    assert "C4_F2_WakeAfter0400Min" not in raw["C4"] and raw["C4"]["C4_F1_OnsetDelayFrom2200Min"]["w"] == 0.35
+    app = REPO_ROOT / "app_pcap_to_dsm5" / "app"
+    raw = json.loads((app / "fasl_config_people.json").read_text())
+    thesis = json.loads((app / "fasl_config.json").read_text())
+    assert set(raw) == {"C1", "C4", "_calibration"}
+    assert not {"C4_F2_WakeAfter0400Min", "C4_F5_NocturnalMicroSessionCount0106"} & set(raw["C4"])
+    assert raw["C4"]["C4_F1_OnsetDelayFrom2200Min"]["w"] == 0.47
+    assert set(raw["C1"]) == set(thesis["C1"])
+    assert raw["C1"]["F1_DistinctSocial"]["mf"] != thesis["C1"]["F1_DistinctSocial"]["mf"]
+    assert all(raw["C1"][m] == thesis["C1"][m] for m in raw["C1"] if m != "F1_DistinctSocial")
 
 
 @pytest.fixture

@@ -95,23 +95,28 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
         use_table = day in table and table_mtime >= newest
         source = "table" if use_table else "computed"
         cached = store.load(name, day)
-        if (not dirty and cached and cached.get("signature") == sig
+        same = (not dirty and cached and cached.get("signature") == sig
                 and cached.get("code_version") == version and cached.get("source") == source
                 and cached.get("in_use_signature") == opt_sig
                 and cached.get("names_signature") == names_sig
-                and cached.get("site_kinds") == (None if kinds is None else sites.kinds_of(
-                    ((cached.get("activity") or {}).get("sites") or {}), kinds))
-                and (source == "computed" or cached.get("table_signature") == table_sig)):
+                and (source == "computed" or cached.get("table_signature") == table_sig))
+        same_kinds = bool(cached) and cached.get("site_kinds") == (None if kinds is None else sites.kinds_of(
+            ((cached.get("activity") or {}).get("sites") or {}), kinds))
+        if same and same_kinds:
             stats["cached"] += 1
             history.append(cached)
             continue
+        # Only the kinds changed (the hourly classifier answered): this day is computed again, the later ones stay.
+        # The kinds count only in F1_DistinctSocial and F2_MeanSocialDurSec, which no later day reads from its
+        # history (that holds onset, longest inactivity and first activity).
+        kinds_only = bool(same) and not same_kinds
         t0 = time.monotonic()
         if use_table:
             rec = daily.activity_for_day(files, day, code, devices, options)
             rec["metrics"] = table[day]
             stats["imported"] += 1
         else:
-            dirty = True  # later computed days see a changed history
+            dirty = dirty or not kinds_only  # later computed days see a changed history
             rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options, prev_files,
                                     kinds)
             stats["computed"] += 1

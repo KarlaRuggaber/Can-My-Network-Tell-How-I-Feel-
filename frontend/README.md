@@ -165,8 +165,10 @@ the last M days (as the Streamlit page evaluates it) can be switched on for thes
 is labelled "mixes phases" because right after the switch it is mostly baseline days. It is never
 used in the summary. Weights and membership
 functions come from `app_pcap_to_dsm5/app/fasl_config.json` (re-read on every request). Real people (every profile
-that is not a scripted persona) are scored with the C4 of `fasl_config_people.json` instead: sleep onset (C4_F1) and
-short checks at night (C4_F5) in place of the wake time (C4_F2), bands from the scripted personas' baseline days
+that is not a scripted persona) are scored with the C1 and C4 of `fasl_config_people.json` instead: C4 with sleep
+onset (C4_F1) in place of the wake time (C4_F2) and without the short checks at night (C4_F5, which real devices'
+night background raises), C1 with a band for `F1_DistinctSocial` that fits it without port 443; bands from the
+scripted personas' baseline days
 (`python -m evaluation calibrate --scope people`, profiles/thesis-alignment.md §4). The scripted personas keep the
 thesis config, as their profiles follow the original thesis. The timeline sends the criteria it scored with.
 
@@ -444,7 +446,7 @@ The URL keeps the view: `#/<profile>/<day>/<criterion>`, e.g. `#/maria/2026-11-1
 | `CMN_HOME` | `$CMN_DATA/frontend` | Logins (`users.json`), person profiles (`profiles.json`), session key |
 | `CMN_APP_DIR` | `app_pcap_to_dsm5/app` | Thesis app with `metrics/` and `fasl_config.json` |
 | `CMN_FASL_CONFIG` | `$CMN_APP_DIR/fasl_config.json` | FASL weights, membership functions, θ/N/M |
-| `CMN_FASL_CONFIG_PEOPLE` | `$CMN_APP_DIR/fasl_config_people.json` | criteria that replace the above for real people (C4); missing file: none |
+| `CMN_FASL_CONFIG_PEOPLE` | `$CMN_APP_DIR/fasl_config_people.json` | criteria that replace the above for real people (C1, C4); missing file: none |
 | `CMN_CRITERIA_SITE_KINDS` | off | `1`: sites the classification calls "social" count as networks in `F1_DistinctSocial` and `F2_MeanSocialDurSec`, next to the thesis list; chat and productivity stay on the thesis lists (variant, process/AISiteCategories.md; evaluated 05.12.: neutral on the personas; on for the real people in `portal-export-real`); recomputes the days |
 | `CMN_DEVICES` | `traffic-runner/config/devices.csv` | IP → device |
 | `CMN_API` | `http://127.0.0.1:8600` | API address the Vite dev server proxies to |

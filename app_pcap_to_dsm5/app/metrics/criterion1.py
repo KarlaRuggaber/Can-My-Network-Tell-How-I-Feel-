@@ -532,10 +532,11 @@ class Criterion1:
         for k, v in today_fields.items():
             today.setdefault(k, v)
 
-        # Longest inactivity across midnight when the day before is known (common.longest_inactivity_hours);
-        # the base record has only the calendar day. C4_F4 reads this value from the day record.
+        # Longest inactivity from 22:00 of the day before, or from 00:00 when that day is not known
+        # (common.longest_inactivity_hours); the base record has only the calendar day. C4_F4 reads this value
+        # from the day record.
         prev = prev_evening(aux_ctx.get("prev_evening"))
-        if prev is not None and df_day is not None and not df_day.empty:
+        if df_day is not None and not df_day.empty and today.get("Date") is not None:
             today["LongestInactivityHours"] = longest_inactivity_hours(df_day, today.get("Date"), prev)
 
         metrics_out: List[Dict[str, Any]] = []

@@ -20,12 +20,19 @@ Two rules for where μ rises (no tuning on clinical days, so both are reported):
 - ``median-p90``: μ = 0 at the baseline median, 1 at the baseline's 90th percentile (in the worse direction).
 - ``p90-sd``:     μ = 0 at the 90th percentile, 1 one standard deviation further (stricter).
 
-Scope ``people`` gives the C4 the portal scores real people with (``fasl_config_people.json``, next to the thesis
-config; the scripted personas keep the thesis config): C4 without C4_F2, the onset delay C4_F1 (.35) and the
-nocturnal micro-sessions C4_F5 (.30) in its place, the other C4 weights as the thesis's (PEOPLE_C4, decided 05.12.).
-On the corrected night window C4_F2 did not differ between the personas' baseline and clinical days, and as the thesis
-scores it only later waking counts (B5). Its bands come from all personas' baseline days, the group the portal's
-"typical range" is drawn from too.
+Scope ``people`` gives what the portal scores real people with in place of the thesis config's criteria
+(``fasl_config_people.json``; the scripted personas keep the thesis config):
+- C4 without C4_F2 (PEOPLE_C4, decided 05.12.): on the corrected night window C4_F2 did not differ between the
+  personas' baseline and clinical days, and as the thesis scores it only later waking counts (B5). The onset delay
+  C4_F1 takes its place. Without the nocturnal micro-sessions C4_F5 as well (review of PR 76): real devices send in
+  the night by themselves, so a band from the personas (no night background, μ = 1 from one micro-session) raised
+  C4 on most normal nights of a real person. The four weights are the thesis's for F4/F7/F8 and .35 for F1, scaled
+  to 1.
+- C1 as the thesis config's, with a new band for F1_DistinctSocial only (PEOPLE_C1): without port 443 as chat
+  (B13) it counts the social networks a person uses, about 5 a day (12 to 14 with the site kinds), and the thesis
+  band (μ rises from 20 to 80 and is 0 beyond) never applies.
+The bands come from all personas' baseline days, the group the portal's "typical range" is drawn from too; for F1
+from a table computed with the site kinds, as the real people's records are (``daily --site-kinds``).
 
 Scope ``pooled`` gives one config from all personas' baseline days (one config, as the thesis has); ``per-dataset``
 gives one config per persona from its own baseline (the deviation model, as in the portal).
@@ -54,11 +61,12 @@ SPEC: dict[str, dict[str, tuple[float, int]]] = {
     "C8": {"C8_F2_DNSBurstRatePerHour": (0.40, 1), "C8_F4_RepeatedQueryRatio60m": (0.40, 1),
            "C8_F8_MedianIKSsec": (0.20, 1)},
 }
-# The C4 for real people (scope "people"); +1: higher is worse
+# The C4 for real people (scope "people"); +1: higher is worse. .35/.20/.05/.15 scaled to 1 (without C4_F5)
 PEOPLE_C4: dict[str, tuple[float, int]] = {
-    "C4_F1_OnsetDelayFrom2200Min": (0.35, 1), "C4_F5_NocturnalMicroSessionCount0106": (0.30, 1),
-    "C4_F4_SleepDurationZAbs30d": (0.20, 1), "C4_F7_DaytimeIdleRatio0818": (0.05, 1),
-    "C4_F8_NightDayTrafficRatioBytes": (0.15, 1)}
+    "C4_F1_OnsetDelayFrom2200Min": (0.47, 1), "C4_F4_SleepDurationZAbs30d": (0.27, 1),
+    "C4_F7_DaytimeIdleRatio0818": (0.06, 1), "C4_F8_NightDayTrafficRatioBytes": (0.20, 1)}
+# C1 for real people: the thesis config's, these metrics with a band from the baseline days (weight, direction)
+PEOPLE_C1 = {"F1_DistinctSocial": SPEC["C1"]["F1_DistinctSocial"]}
 GATE = {"M": 14, "N": 6, "theta": 0.6, "tau": 1.0, "core_symptoms": ["C1", "C2"]}
 
 
@@ -141,11 +149,25 @@ def build_config(baseline: pd.DataFrame, rule: str = "median-p90", source: str =
     return cfg
 
 
-def build_people(baseline: pd.DataFrame, rule: str = "median-p90", source: str = "") -> dict:
-    """The criteria the portal scores real people with in place of the thesis config's (fasl.person_config): C4 only."""
+def build_people(baseline: pd.DataFrame, rule: str = "median-p90", source: str = "",
+                 thesis: dict | None = None) -> dict:
+    """The criteria the portal scores real people with in place of the thesis config's (fasl.person_config): C4, and
+    C1 as the thesis config's (`thesis`, default the app's fasl_config.json) with new bands for PEOPLE_C1."""
+    if thesis is None:
+        from .daily import APP_DIR
+        thesis = json.loads((APP_DIR / "fasl_config.json").read_text(encoding="utf-8"))
     cfg = build_config(baseline, rule, source, {"C4": PEOPLE_C4})
-    return {"C4": cfg["C4"], "_calibration": {**cfg["_calibration"],
-            "note": "real people only (not the scripted personas): C4 without C4_F2, see calibrate.py scope people"}}
+    c1 = {m: dict(s) for m, s in thesis["C1"].items()}
+    left_out = list(cfg["_calibration"]["left_out"])
+    for metric, (_, direction) in PEOPLE_C1.items():
+        mf = band(baseline[metric], direction, rule, metric) if metric in baseline else None
+        if mf is None:
+            left_out.append(metric + " (thesis band kept)")
+        else:
+            c1[metric] = {**c1[metric], "mf": mf}
+    return {"C1": c1, "C4": cfg["C4"], "_calibration": {**cfg["_calibration"], "left_out": left_out,
+            "note": "real people only (not the scripted personas): C4 without C4_F2 and C4_F5, C1 with a new "
+                    "F1_DistinctSocial band; see calibrate.py scope people"}}
 
 
 def baseline_days(eval_dir: Path, datasets: list[str]) -> dict[str, pd.DataFrame]:
