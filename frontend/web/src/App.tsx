@@ -96,13 +96,16 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setAssistantOpenState(v);
     try { window.localStorage.setItem(ASSISTANT_KEY, v ? "1" : "0"); } catch { /* per-browser convenience only */ }
   }, []);
-  const [cfg, setCfg] = useState<Config | null>(null);
+  const [baseCfg, setCfg] = useState<Config | null>(null);
   const [profiles, setProfiles] = useState<ProfileListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const init = readHash();
   const [pid, setPid] = useState<string | undefined>(init.pid);
   const [settings, setSettings] = useState(init.settings && multi);
   const [tl, setTl] = useState<Timeline | null>(null);
+  // the criteria the open person is scored with (real people: the C4 of fasl_config_people.json; the scripted
+  // personas: the thesis config's, as /api/config has them)
+  const cfg = useMemo(() => (baseCfg && tl?.criteria ? { ...baseCfg, criteria: tl.criteria } : baseCfg), [baseCfg, tl]);
   const [day, setDay] = useState<string | null>(init.day ?? null);
   const [crit, setCrit] = useState<CritKey | null>(init.crit ?? null);
   const [gate, setGate] = useState<GateParams | null>(null);

@@ -148,6 +148,7 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
     """`can_see(profile id)`: whose names the viewer may read in the reference group (None: no names).
     The visits per site group are counted from the day's sites (shown_site_visits): without `help_sites` as parents
     may see them, with it (professionals only) also help sites on no list and help_sites.PROFESSIONALS_ONLY."""
+    cfg = fasl.person_config(cfg, settings.people_config, bool(profile.persona))
     care = care_mod.CareStore(settings.home_dir).get(profile.id)
     clinical = care.get("clinical") or {}
     store = DayStore(settings.cache_dir)
@@ -217,6 +218,8 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
         "persona": profile_meta(profile),
         "status": "ready" if records else "pending",
         "days": days,
+        # the criteria this person is scored with (fasl.person_config): /api/config has the thesis config's
+        "criteria": cfg.criteria,
         "gate": {"params": {"theta": gate.theta, "N": gate.need_days, "M": gate.window,
                             "core": list(gate.core), "min_present": gate.min_present},
                  "phases": by_phase,
@@ -362,7 +365,7 @@ def profile_attention(p: Profile, settings: Settings, cfg_fn: Any, seen: dict[st
     home = settings.home_dir
     key = (repr(p.to_json()), n_files, newest,
            _mtime(home / "care.json"), _mtime(home / "notes.json"), _mtime(home / "profiles.json"),
-           _mtime(settings.fasl_config), observed.active_packets(), repr(in_use_rule(p)),
+           _mtime(settings.fasl_config), _mtime(settings.people_config), observed.active_packets(), repr(in_use_rule(p)),
            _mtime(home / sites.NotRelevantStore.FILE),
            reference_source_default(), norms.age_band(),
            ref_sig if ref_sig is not None else reference_signature(settings), getattr(cats, "cache_key", None))

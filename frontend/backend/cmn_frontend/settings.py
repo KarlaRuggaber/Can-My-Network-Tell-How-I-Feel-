@@ -26,6 +26,12 @@ class Settings:
     devices_csv: Path    # traffic-runner/config/devices.csv: IP -> device name
     web_dist: Path       # built React app, served by the API when present
     home: Path | None = None  # logins, person profiles, session key (default <data_dir>/frontend)
+    # criteria that replace fasl_config's for real people, not the scripted personas (fasl.person_config)
+    fasl_config_people: Path | None = None
+
+    @property
+    def people_config(self) -> Path:
+        return self.fasl_config_people or self.app_dir / "fasl_config_people.json"
 
     @property
     def home_dir(self) -> Path:
@@ -43,6 +49,8 @@ def load_settings() -> Settings:
         cache_dir=Path(os.environ.get("CMN_CACHE", data_dir / "frontend_cache")).expanduser(),
         app_dir=app_dir,
         fasl_config=Path(os.environ.get("CMN_FASL_CONFIG", app_dir / "fasl_config.json")).expanduser(),
+        fasl_config_people=Path(os.environ.get("CMN_FASL_CONFIG_PEOPLE",
+                                               app_dir / "fasl_config_people.json")).expanduser(),
         devices_csv=Path(os.environ.get(
             "CMN_DEVICES", REPO_ROOT / "traffic-runner" / "config" / "devices.csv")).expanduser(),
         web_dist=REPO_ROOT / "frontend" / "web" / "dist",

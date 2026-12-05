@@ -66,8 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--rule", choices=["median-p90", "p90-sd"], default="median-p90",
                    help="median-p90: mu 0 at the baseline median, 1 at its 90th percentile; "
                         "p90-sd: 0 at the 90th percentile, 1 one SD further")
-    k.add_argument("--scope", choices=["pooled", "per-dataset"], default="pooled",
-                   help="pooled: one config from all baselines; per-dataset: one per persona from its own baseline")
+    k.add_argument("--scope", choices=["pooled", "per-dataset", "people"], default="pooled",
+                   help="pooled: one config from all baselines; per-dataset: one per persona from its own baseline; "
+                        "people: the C4 the portal scores real people with (fasl_config_people.json)")
     k.add_argument("--out", help="config file (pooled; default: the app's fasl_config_gateway.json) or folder "
                                  "(per-dataset; default: evaluation/configs/own-<rule>/)")
     k.set_defaults(func=cmd_calibrate)

@@ -257,6 +257,8 @@ export interface Timeline {
   persona: PersonaMeta;
   status: "ready" | "pending";
   days: Day[];
+  /** The criteria this person is scored with (real people: C4 without the wake time); /api/config has the thesis's. */
+  criteria?: Record<CritKey, Record<string, MetricSpec>>;
   gate: {
     params: { theta: number; N: number; M: number; core: string[]; min_present: number };
     /** Per-phase gate with the configured parameters (the UI recomputes it for its sliders). */
