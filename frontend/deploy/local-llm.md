@@ -14,7 +14,8 @@ endpoint (`POST <base_url>/chat/completions`): Ollama, a llama.cpp server or LM 
 
 | Model (Ollama tag) | Download | Type | For us |
 |---|---|---|---|
-| **`qwen3.8:27b-mlx`** (recommended) | ≈ 18 GB | dense 27B, 4-bit MLX | best at following the rules (numbers only from `<results>`, no clinical terms for the person, no diagnosis); slower to read the long context |
+| **`qwen4:35b-a3b`** (current, since 5.12) | ≈ 37 GB | mixture of experts, ≈ 3B active, 4-bit (q4_K_M) | newest Qwen; needs Ollama ≥ 0.40.21. Takes most of the Mac's 48 GB while loaded, so it runs **on demand** (keep-alive 2 min, §2). There is no q8 tag in Ollama; q8 would need ≈ 60 GB |
+| `qwen3.8:27b-mlx` (until 5.12) | ≈ 18 GB | dense 27B, 4-bit MLX | best at following the rules (numbers only from `<results>`, no clinical terms for the person, no diagnosis); slower to read the long context |
 | `qwen3.5:35b-mlx` | ≈ 22 GB | mixture of experts, ≈ 3B active | several times faster, weaker at following the rules; also takes images (not needed) |
 
 Start with `qwen3.8:27b-mlx`. If the first answer takes too long for the demo (see §4), switch to
@@ -40,22 +41,32 @@ Ollama settings (environment variables of the Ollama server):
 | Variable | Value | Why |
 |---|---|---|
 | `OLLAMA_CONTEXT_LENGTH` | `32768` | see above; the OpenAI-compatible endpoint cannot set it per request |
-| `OLLAMA_KEEP_ALIVE` | `30m` | the model stays loaded between questions; loading 18 GB takes a while |
+| `OLLAMA_KEEP_ALIVE` | `2m` | the model is unloaded 2 minutes after the last question, so the Mac is usable again; the first question after a break loads it (≈ 37 GB, takes a while). Use `30m` only for a demo |
 | `OLLAMA_HOST` | leave unset (`127.0.0.1:11434`) | the gateway reaches it through `tailscale serve` (§5), so Ollama never listens on a network address |
 
 **Ollama.app (menu bar):** set the variables for apps, then quit and reopen Ollama:
 
 ```bash
 launchctl setenv OLLAMA_CONTEXT_LENGTH 32768
-launchctl setenv OLLAMA_KEEP_ALIVE 30m
+launchctl setenv OLLAMA_KEEP_ALIVE 2m
+launchctl setenv OLLAMA_MAX_LOADED_MODELS 1
 ```
 
 (`launchctl setenv` is lost on restart of the Mac; set it again before a demo.)
 
+**Keep-alive per request (more reliable).** The portal can send the keep-alive with every question,
+so it holds whatever the Ollama app was started with: put it into `CMN_LOCAL_EXTRA_BODY` (§3, Thinking),
+
+```bash
+export CMN_LOCAL_EXTRA_BODY='{"reasoning_effort": "none", "keep_alive": "2m"}'
+```
+
+`ollama ps` then says "About a minute from now" (or 2) under UNTIL after an answer.
+
 **Or in a terminal** (quit the menu-bar app first, so port 11434 is free):
 
 ```bash
-OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=30m ollama serve
+OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=2m OLLAMA_MAX_LOADED_MODELS=1 ollama serve
 ```
 
 ## 3. Check the model on its own
@@ -139,7 +150,7 @@ say "(tailnet only)". Thierry's MacBook is `100.79.94.102` (`macbook-pro-von-thi
 mini-PC: `curl -s http://100.79.94.102:11434/v1/models`.
 
 Gateway portal (v3): Settings → Assistant → **Local model**, endpoint `http://100.79.94.102:11434/v1`,
-model `qwen3.5:35b-mlx`, **Check connection**, tick **"If the local model cannot be reached … let
+model `qwen4:35b-a3b`, **Check connection**, tick **"If the local model cannot be reached … let
 Anthropic's Claude answer instead"**, Save. The container runs with thinking off
 (`CMN_LOCAL_EXTRA_BODY` in `docker-compose.yml`).
 
