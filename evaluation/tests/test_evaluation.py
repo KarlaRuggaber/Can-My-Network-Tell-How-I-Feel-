@@ -127,7 +127,8 @@ def test_build_config_drops_constant_metrics_and_keeps_weight_sum():
     cols["C6_F9_ActivationDelayVsBase28d"] = [np.nan] * 14
     cfg = calibrate.build_config(pd.DataFrame(cols), "median-p90", "test")
     assert list(cfg["C6"]) == ["C6_F8_FirstActivityMin"] and cfg["C6"]["C6_F8_FirstActivityMin"]["w"] == 1.0
-    assert "C4_F2_WakeAfter0400Min" not in cfg["C4"] and cfg["core_symptoms"] == ["C1", "C2"]
+    # C4 as the thesis has it (C4_F2 back since the night window crosses midnight, B3)
+    assert list(cfg["C4"])[0] == "C4_F2_WakeAfter0400Min" and cfg["core_symptoms"] == ["C1", "C2"]
     assert sum(s["w"] for s in cfg["C1"].values()) == pytest.approx(1.0)
     assert cfg["C9"] == {} and "C6_F9_ActivationDelayVsBase28d" in cfg["_calibration"]["left_out"]
 

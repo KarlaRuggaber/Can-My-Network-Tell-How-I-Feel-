@@ -10,6 +10,8 @@ from .base import make_metric, thresholds_text
 from .common import (
     outbound_mask, inbound_mask,  # light, fast utilities
     chat_mask,
+    longest_inactivity_hours,
+    prev_evening,
     sessions_from_timestamps,
     streaming_inbound_mask,
     is_inbound,
@@ -55,7 +57,7 @@ C1_DEFS: List[MetricDef] = [
         ok=6.0, higher_is_worse=False, fmt_tpl="{v:.2f} h",
         latex_formula=r"\mathrm{LIH}=\max(\Delta t)\,/\,3600",
         explanation_md=(
-            "Maximum gap between two successive packets within the day, converted to hours. Higher values indicate consolidated inactivity consistent with sleep."
+            "Maximum gap between two successive packets, converted to hours, from 22:00 of the day before (when that day is recorded) to the day's last packet, so a quiet night is not cut at midnight. Higher values indicate consolidated inactivity consistent with sleep."
         ),
     ),
     MetricDef(
@@ -524,6 +526,12 @@ class Criterion1:
 
         for k, v in today_fields.items():
             today.setdefault(k, v)
+
+        # Longest inactivity across midnight when the day before is known (common.longest_inactivity_hours);
+        # the base record has only the calendar day. C4_F4 reads this value from the day record.
+        prev = prev_evening(aux_ctx.get("prev_evening"))
+        if prev is not None and df_day is not None and not df_day.empty:
+            today["LongestInactivityHours"] = longest_inactivity_hours(df_day, today.get("Date"), prev)
 
         metrics_out: List[Dict[str, Any]] = []
 

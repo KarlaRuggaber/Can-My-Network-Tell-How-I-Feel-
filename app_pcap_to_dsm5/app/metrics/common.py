@@ -13,7 +13,11 @@ from datetime import datetime
 # Constants / curated sets used by feature resolvers
 # ──────────────────────────────────────────────────────────────────────────────
 
-MSG_PORTS = [5222, 5223, 443]  # XMPP / TLS (most chats multiplex on 443)
+# XMPP and XMPP over TLS. The thesis also had 443 here ("most chats multiplex on 443"), but 443 is all HTTPS, so
+# every web page counted as chat: on the gateway run 150 of about 155 "distinct social" domains a day
+# (F1_DistinctSocial) and most of the upstream "chat" rate (C2_F4) were ordinary web traffic
+# (profiles/thesis-alignment.md B13). Chat over 443 is found by its domain (SOCIAL_SLDS).
+MSG_PORTS = [5222, 5223]
 
 SOCIAL_SLDS = {
     "facebook.com","fbcdn.net","instagram.com","whatsapp.com","snapchat.com",
@@ -952,6 +956,32 @@ def find_night_idle_gap(df: pd.DataFrame, min_gap_min: int = 30, day=None,
         if best is None or gap > best[2]:
             best = (onset, wake, gap)
     return best if best else (None, None, None)
+
+
+def longest_inactivity_hours(df: pd.DataFrame, day=None, prev: pd.DataFrame | None = None) -> float:
+    """Longest pause between two packets, in hours (C1 LongestInactivityHours, the basis of C4_F4).
+
+    The thesis took it within the calendar day, so a quiet night was cut at midnight: the pause from the
+    evening's last packet to 00:00 was lost, and a night without any packet before 00:00 started only there
+    (profiles/thesis-alignment.md B14). With `prev` (the day before's rows from 22:00, prev_evening) the pauses
+    run from 22:00 of the day before, as the night window of C4_F1/C4_F2 does: from that evening's last packet,
+    or from 22:00 when the devices were already quiet then. Without `prev` (the day before is not known) it is
+    the thesis' value. A pause after the day's last packet never counts: the night after belongs to the next day."""
+    if df is None or "Timestamp" not in df.columns:
+        return np.nan
+    ts = pd.to_datetime(df["Timestamp"], errors="coerce").dropna()
+    if prev is not None:
+        if day is None:
+            day = ts.min() if not ts.empty else None
+        if day is not None:
+            start = pd.Timestamp(day).normalize() - pd.Timedelta(hours=24 - NIGHT_FROM_HOUR)
+            before = pd.to_datetime(prev["Timestamp"], errors="coerce").dropna() if "Timestamp" in prev.columns else ts.iloc[:0]
+            ts = pd.concat([pd.Series([start]), before[before >= start], ts], ignore_index=True)
+    ts = ts.sort_values()
+    if ts.shape[0] < 2:
+        return np.nan
+    gaps_s = np.diff(ts.values).astype("timedelta64[s]").astype(int)
+    return float(np.max(gaps_s) / 3600.0) if gaps_s.size else np.nan
 
 
 def wake_after_0400_min(wake: pd.Timestamp, day=None) -> float:

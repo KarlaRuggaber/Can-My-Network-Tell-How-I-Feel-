@@ -7,8 +7,9 @@ config changes:
 - **One-sided bands** with the outer end open (a large finite number, as §4 asks), so a value far beyond the
   indicator point stays μ ≈ 1 instead of falling back to 0 (thesis-alignment B4).
 - **Directions as the thesis defines them**, which fixes C1_F1 and C1_F7 (B9).
-- **C4_F2 left out** (night window artifact, B3); its weight .65 goes to the onset delay C4_F1 (.35) and the
-  nocturnal micro-sessions C4_F5 (.30), both thesis metrics. The other C4 weights stay.
+- **C4 with the thesis's metrics and weights** (C4_F2 .65, F4 .20, F7 .05, F8 .15). Until 05.12. C4_F2 was left out
+  as an artifact (B3) and its weight went to C4_F1 and C4_F5; since the night window crosses midnight it measures
+  the wake again.
 - **C6 added** with the thesis's DEFAULT_CFG weights; **core = C1 + C2** (DSM-5, B2).
 - C9 stays out of the gate (B8); the report shows it as a flag with the portal's rule (any measurable C9 metric
   above the person's baseline, mean + 2 SD), not §4's "any crisis-line hit is shown" (see compare.flag_line).
@@ -40,9 +41,8 @@ SPEC: dict[str, dict[str, tuple[float, int]]] = {
            "F7_HourlyCV": (0.10, -1), "F8_NightDayRatioPkts": (0.35, 1)},
     "C2": {"C2_F1_UniqueSLD": (0.40, -1), "C2_F3_ChatSessionCount": (0.05, -1),
            "C2_F4_MeanUpstreamRateBps": (0.25, -1), "C2_F6_ProductivityHits": (0.30, -1)},
-    "C4": {"C4_F1_OnsetDelayFrom2200Min": (0.35, 1), "C4_F5_NocturnalMicroSessionCount0106": (0.30, 1),
-           "C4_F4_SleepDurationZAbs30d": (0.20, 1), "C4_F7_DaytimeIdleRatio0818": (0.05, 1),
-           "C4_F8_NightDayTrafficRatioBytes": (0.15, 1)},
+    "C4": {"C4_F2_WakeAfter0400Min": (0.65, 1), "C4_F4_SleepDurationZAbs30d": (0.20, 1),
+           "C4_F7_DaytimeIdleRatio0818": (0.05, 1), "C4_F8_NightDayTrafficRatioBytes": (0.15, 1)},
     "C6": {"C6_F8_FirstActivityMin": (0.60, 1), "C6_F9_ActivationDelayVsBase28d": (0.40, 1)},
     "C8": {"C8_F2_DNSBurstRatePerHour": (0.40, 1), "C8_F4_RepeatedQueryRatio60m": (0.40, 1),
            "C8_F8_MedianIKSsec": (0.20, 1)},
@@ -56,7 +56,7 @@ def _r(x: float) -> float:
 
 # where a metric's values can lie at most; a band that starts at or beyond the worse-side edge can never be reached
 # (counts, rates, CVs and ratios can't go below 0; shares can't go above 1)
-FLOOR_ZERO = {m for ms in SPEC.values() for m in ms} - {"C4_F1_OnsetDelayFrom2200Min"}
+FLOOR_ZERO = {m for ms in SPEC.values() for m in ms}
 CEILING_ONE = {"C4_F7_DaytimeIdleRatio0818", "C8_F4_RepeatedQueryRatio60m"}
 
 
@@ -121,7 +121,7 @@ def build_config(baseline: pd.DataFrame, rule: str = "median-p90", source: str =
     cfg["_calibration"] = {
         "doc": "profiles/thesis-alignment.md §4; evaluation/evaluation/calibrate.py",
         "rule": rule, "source": source, "baseline_days": int(len(baseline)),
-        "left_out": dropped + ["C4_F2_WakeAfter0400Min (artifact, thesis-alignment B3)"],
+        "left_out": dropped,
         "note": "bands from baseline days only; C9 is reported as a flag outside the gate",
     }
     return cfg
