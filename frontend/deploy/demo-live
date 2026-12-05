@@ -16,6 +16,9 @@ DEMO_EXCLUDE_MACS="${DEMO_EXCLUDE_MACS:-}"
 DEMO_MODULE="${DEMO_MODULE:-}"
 DEMO_PORT="${DEMO_PORT:-80}"
 DEMO_NAMES_DEFAULT="${DEMO_NAMES_DEFAULT:-on}"
+DEMO_WIFI_NAME="${DEMO_WIFI_NAME:-Meanwhile Demo}"
+DEMO_WIFI_PASSWORD="${DEMO_WIFI_PASSWORD:-}"
+DEMO_VISITOR_URL="${DEMO_VISITOR_URL:-http://10.42.0.1}"
 args=()
 for i in $DEMO_IFACES; do args+=(--iface "$i"); done
 for i in $DEMO_INCLUDE; do args+=(--include "$i"); done
@@ -30,4 +33,5 @@ exec docker run --rm --name cmn-demo-live --network host --cap-drop ALL --cap-ad
   -v /etc/tapingest/devices.real.csv:/data/devices.real.csv:ro \
   -v /opt/can-my-network/app_pcap_to_dsm5/app:/repo/app_pcap_to_dsm5/app:ro "${mods[@]}" \
   cmn-portal-v3:latest python -m cmn_frontend.demo_live --feed /data/meta/feed.ndjson \
-  --exclude-devices /data/devices.real.csv --port "$DEMO_PORT" --names-default "$DEMO_NAMES_DEFAULT" "${args[@]}"
+  --exclude-devices /data/devices.real.csv --port "$DEMO_PORT" --names-default "$DEMO_NAMES_DEFAULT" \
+  --wifi-name "$DEMO_WIFI_NAME" --wifi-password "$DEMO_WIFI_PASSWORD" --visitor-url "$DEMO_VISITOR_URL" "${args[@]}"

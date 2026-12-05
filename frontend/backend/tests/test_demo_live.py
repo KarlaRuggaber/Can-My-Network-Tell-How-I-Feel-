@@ -277,6 +277,15 @@ def test_the_screen_is_only_for_the_hp_and_the_tailnet_and_names_nobody_by_defau
     assert TestClient(app, client=("100.101.102.103", 50000)).get("/api/screen").status_code == 200   # tailnet
 
 
+def test_the_screen_tells_visitors_how_to_join(demo):
+    s, _ = demo
+    laptop = TestClient(dl.create_app(s), client=("127.0.0.1", 50000))
+    assert laptop.get("/api/screen").json()["join"] == {"wifi": "Meanwhile Demo", "password": "", "url": "http://10.42.0.1"}
+    app = dl.create_app(s, join={"wifi": "Test WiFi", "password": "pw-123", "url": "http://10.42.5.1"})
+    assert TestClient(app, client=("127.0.0.1", 50000)).get("/api/screen").json()["join"] == {
+        "wifi": "Test WiFi", "password": "pw-123", "url": "http://10.42.5.1"}
+
+
 @pytest.mark.parametrize("page", ["VISITOR_HTML", "SCREEN_HTML"])
 def test_the_pages_scripts_parse(page, tmp_path):
     """The pages' JavaScript lives in Python strings, where a quote slips easily (04.12.)."""

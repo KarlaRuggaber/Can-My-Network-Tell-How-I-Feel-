@@ -370,7 +370,9 @@ class NamesBody(BaseModel):
     on: bool
 
 
-def create_app(state: State, screen_nets: Iterable[Any] = SCREEN_NETS) -> Any:
+def create_app(state: State, screen_nets: Iterable[Any] = SCREEN_NETS, join: dict[str, str] | None = None) -> Any:
+    """join: what the big screen tells visitors (wifi, password, url); the password stays out of the repository."""
+    join = {"wifi": "Meanwhile Demo", "password": "", "url": "http://10.42.0.1", **(join or {})}
     app = FastAPI(title="Meanwhile live demo")
     loop_holder: dict[str, asyncio.AbstractEventLoop] = {}
     queues: list[tuple[str | None, asyncio.Queue]] = []    # (device ip or None for the screen, queue)
@@ -494,7 +496,7 @@ def create_app(state: State, screen_nets: Iterable[Any] = SCREEN_NETS) -> Any:
     @app.get("/api/screen")
     def screen(request: Request) -> dict[str, Any]:
         screen_only(request)
-        return state.screen_snapshot()
+        return {**state.screen_snapshot(), "join": join}
 
     @app.get("/api/screen/stream")
     async def screen_stream(request: Request) -> StreamingResponse:
@@ -538,8 +540,9 @@ function draw(canvas, series, col) {
   const r = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
   canvas.width = w * r; canvas.height = h * r; const c = canvas.getContext('2d'); c.scale(r, r); c.clearRect(0, 0, w, h);
   const max = Math.max(1000, ...series.map((v) => v[0] + v[1]));
-  const bw = w / series.length;
-  series.forEach((v, i) => {
+  const slots = Math.max(60, series.length), off = slots - series.length, bw = w / slots;   // newest on the right
+  series.forEach((v, j) => {
+    const i = j + off;
     const down = v[0] / max * (h - 2), up = v[1] / max * (h - 2);
     c.fillStyle = col; c.globalAlpha = 0.85; c.fillRect(i * bw, h - down, Math.max(1, bw - 1), down);
     c.globalAlpha = 0.35; c.fillRect(i * bw, h - down - up, Math.max(1, bw - 1), up);
@@ -608,25 +611,73 @@ start();
 SCREEN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Meanwhile: live</title>
 <style>""" + _STYLE + """
-.grid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; }
-.tiles { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-.tile { background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px 10px; }
-.tile canvas { height:44px; } .stream { font-size:16px; } .wrap { max-width: 1400px; }
-@media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-</style></head><body><div class="wrap">
+html, body { height:100%; }
+.screen { height:100vh; display:grid; grid-template-rows:auto auto minmax(0, 1fr); gap:14px; padding:18px 24px; }
+.screen h1 { margin:0; }
+.join { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:14px; }
+.step { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 18px; display:flex; gap:14px;
+  align-items:flex-start; }
+.step .no { flex:none; width:36px; height:36px; border-radius:50%; background:var(--ink); color:#fff;
+  font:600 20px/36px Arial, sans-serif; text-align:center; }
+.step .lbl { color:var(--text2); font-size:17px; margin-bottom:4px; }
+.step .big { font-size:30px; font-weight:700; line-height:1.15; overflow-wrap:anywhere; }
+.step .sub { font-size:17px; color:var(--text2); margin-top:4px; }
+.step .sub b { color:var(--ink); }
+.grid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap:16px; min-height:0; }
+.col { display:flex; flex-direction:column; min-height:0; }
+.tiles { flex:1; min-height:0; display:grid; gap:10px; }
+.tile { background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px 10px; min-height:0;
+  display:flex; flex-direction:column; container-type:size; }
+.tile .head { font-size:clamp(14px, 9cqh, 26px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile .head .dot { width:.7em; height:.7em; } .tile .head .r { font-size:.8em; }
+.tile .plot { flex:1; min-height:0; position:relative; margin-top:4px; }
+.tile canvas { position:absolute; inset:0; width:100%; height:100%; }
+.empty { flex:1; display:flex; align-items:center; justify-content:center; border:2px dashed var(--line);
+  border-radius:12px; color:var(--muted); font-size:22px; text-align:center; padding:20px; }
+.col.card { margin:0; } .stream { font-size:16px; flex:1; min-height:0; overflow:hidden; }
+@media (max-width: 800px) { .screen { height:auto; } .join, .grid { grid-template-columns: minmax(0, 1fr); }
+  .tiles { height:60vh; flex:none; } }
+</style></head><body><div class="screen">
 <h1>Live: what the router sees</h1>
-<p class="muted small">Join the "Meanwhile Demo" WiFi and open <b>http://10.42.0.1</b> to see your own phone.
-<span id="names-note">Site names appear here only for phones whose owner switched them on; otherwise only the kind of
-site.</span></p>
-<div class="grid"><div><h2>Devices</h2><div class="tiles" id="tiles"></div></div>
-<div class="card"><h2>Live stream</h2><ul class="stream" id="stream"></ul></div></div>
+<div class="join">
+<div class="step"><div class="no">1</div><div><div class="lbl">Join the WiFi</div><div class="big" id="ssid">Meanwhile Demo</div>
+<div class="sub" id="pw-line">Password: <b id="pw"></b></div></div></div>
+<div class="step"><div class="no">2</div><div><div class="lbl">Open in your browser</div><div class="big" id="url">10.42.0.1</div>
+<div class="sub">Turn off any VPN on your phone first.</div></div></div>
+<div class="step"><div class="no">3</div><div><div class="lbl">See only your phone</div>
+<div class="sub" style="margin-top:0">Your page shows <b>which Device you are</b> here and your sites live.
+<span id="names-note">Site names appear here only for phones whose owner switched them on; otherwise only the kind
+of site.</span></div></div></div>
+</div>
+<div class="grid"><div class="col"><h2>Devices</h2><div class="tiles" id="tiles"></div>
+<div class="empty" id="empty">Waiting for the first phone…</div></div>
+<div class="col card"><h2>Live stream</h2><ul class="stream" id="stream"></ul></div></div>
 </div><script>""" + _COMMON_JS + """
 const list = document.getElementById('stream'), tiles = document.getElementById('tiles'), series = {};
+const ASPECT = 2.2;   // the width/height a tile looks best at: the columns are chosen so tiles come closest to it
+function layout() {
+  const n = tiles.children.length;
+  document.getElementById('empty').style.display = n ? 'none' : '';
+  tiles.style.display = n ? '' : 'none';
+  if (!n) return;
+  const W = tiles.clientWidth, H = tiles.clientHeight, gap = 10;
+  let best = 1, bestScore = -1;
+  for (let c = 1; c <= n; c++) {
+    const r = Math.ceil(n / c), w = (W - gap * (c - 1)) / c, h = (H - gap * (r - 1)) / r;
+    const score = Math.min(w, h * ASPECT);
+    if (score > bestScore + 0.5) { best = c; bestScore = score; }
+  }
+  tiles.style.gridTemplateColumns = 'repeat(' + best + ', minmax(0, 1fr))';
+  tiles.style.gridTemplateRows = 'repeat(' + Math.ceil(n / best) + ', minmax(0, 1fr))';
+  for (const t of tiles.children) draw(t.querySelector('canvas'), series[t.dataset.name], color(+t.dataset.n));
+}
+new ResizeObserver(layout).observe(document.querySelector('.grid'));
 function tile(name, n) {
   let t = document.getElementById('t-' + n);
-  if (!t) { t = document.createElement('div'); t.className = 'tile'; t.id = 't-' + n;
-    t.innerHTML = '<div><span class="dot"></span><b></b> <span class="small muted r"></span></div><canvas></canvas>';
-    t.querySelector('.dot').style.background = color(n); t.querySelector('b').textContent = name; tiles.appendChild(t); series[name] = []; }
+  if (!t) { t = document.createElement('div'); t.className = 'tile'; t.id = 't-' + n; t.dataset.name = name; t.dataset.n = n;
+    t.innerHTML = '<div class="head"><span class="dot"></span><b></b> <span class="muted r"></span></div><div class="plot"><canvas></canvas></div>';
+    t.querySelector('.dot').style.background = color(n); t.querySelector('b').textContent = name;
+    series[name] = []; tiles.appendChild(t); layout(); }
   return t;
 }
 function row(e) {
@@ -642,7 +693,12 @@ function row(e) {
 async function start() {
   const s = await (await fetch('/api/screen')).json();
   list.innerHTML = ''; tiles.innerHTML = ''; for (const k in series) delete series[k];
-  s.devices.forEach((d) => tile(d.device, d.n)); s.events.forEach(row);
+  s.devices.forEach((d) => tile(d.device, d.n)); s.events.forEach(row); layout();
+  const j = s.join || {};
+  if (j.wifi) document.getElementById('ssid').textContent = j.wifi;
+  if (j.password) document.getElementById('pw').textContent = j.password;
+  else document.getElementById('pw-line').textContent = 'No password needed.';
+  if (j.url) document.getElementById('url').textContent = j.url.replace(/^https?:[/][/]/, '').replace(/[/]$/, '');
   if (s.names_default) document.getElementById('names-note').textContent =
     "Each phone's site names appear here; its owner can switch them off on the phone, then only the kind of site.";
 }
@@ -685,6 +741,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--include", action="append", default=[], help="an address to show anyway (e.g. a test phone)")
     ap.add_argument("--names-default", choices=("on", "off"), default="on",
                     help="site names on the big screen before a visitor touches the switch (default on, Karla 04.12.)")
+    ap.add_argument("--wifi-name", default="Meanwhile Demo", help="the demo WiFi, shown on the big screen")
+    ap.add_argument("--wifi-password", default="", help="its password, shown on the big screen (not in the repo)")
+    ap.add_argument("--visitor-url", default="http://10.42.0.1", help="the visitor page, shown on the big screen")
     ap.add_argument("--listen", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=80)
     a = ap.parse_args(argv)
@@ -711,7 +770,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"demo-live: feed {a.feed}, interfaces {a.iface or 'none'}, "
           f"{len(ips)} study addresses and {len(macs)} MACs left out, shown anyway: {sorted(include) or 'none'}, "
           f"names on the screen by default: {a.names_default}", file=sys.stderr)
-    uvicorn.run(create_app(state), host=a.listen, port=a.port, log_level="warning",
+    join = {"wifi": a.wifi_name, "password": a.wifi_password, "url": a.visitor_url}
+    uvicorn.run(create_app(state, join=join), host=a.listen, port=a.port, log_level="warning",
                 timeout_graceful_shutdown=2)   # the live streams never end by themselves
     stop.set()
     return 0
