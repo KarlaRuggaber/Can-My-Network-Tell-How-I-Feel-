@@ -93,7 +93,7 @@ def features(dataset: str, first: date, last: date, devices: list[str] | None = 
         files = by_day.get(day, [])
         df = daily.prepare_day(daily.read_traffic(files), day, code) if files else pd.DataFrame()
         df = daily.filter_devices(df, devices) if not df.empty else df
-        f = slot_features(df, day, devices or ())
+        f = slot_features(df, day, devices or (), exclude)
         f.insert(0, "date", day.isoformat())
         frames.append(f)
         print(f"{day}: {len(df)} packets, {len(f)} device slots with traffic", file=sys.stderr)
@@ -109,6 +109,7 @@ class Rule:
     family: str
     test: Callable[[pd.DataFrame], pd.Series]   # per device-slot row -> in use
     summed: bool = False                         # the packet rule sums the devices (as the portal)
+    night_isolated: bool = False                 # laptop night rule: lone hits between 00:00 and 06:00 dropped
 
 
 def candidate_rules() -> list[Rule]:
@@ -122,6 +123,11 @@ def candidate_rules() -> list[Rule]:
         r.append(Rule(f"orgs with lookups >= {k}", "organisations with DNS lookups (PR 47)",
                       lambda f, k=k: f["orgs_dns"] >= k))
         r.append(Rule(f"orgs >= {k}", "organisations (portal)", lambda f, k=k: f["orgs"] >= k))
+    for k in range(1, 16):
+        # the laptop night rule (process/LaptopNightRule.md): only for the devices it is set for (--night-devices,
+        # or the one device of the features), as in the portal
+        r.append(Rule(f"orgs >= {k}, lone night slots dropped", "organisations, laptop night rule",
+                      lambda f, k=k: f["orgs"] >= k, night_isolated=True))
     for k in range(1, 13):
         r.append(Rule(f"orgs with 3+ packets >= {k}", "organisations with 3+ packets",
                       lambda f, k=k: f["orgs_min3"] >= k))
@@ -139,15 +145,54 @@ def candidate_rules() -> list[Rule]:
     return r
 
 
-def predict(feat: pd.DataFrame, rule: Rule, grid: pd.MultiIndex) -> pd.Series:
-    """In use per (date, slot): any device meets the rule (packets: the sum over devices)."""
+def drop_isolated_night_rows(feat: pd.DataFrame, hit: pd.Series, devices: Iterable[str] | None = None) -> pd.Series:
+    """The laptop night rule on per device-slot rows: for the `devices` it is set for (None: all), a hit
+    between 00:00 and 06:00 stays only when the same device also hit in the slot right before or after it.
+    Neighbours are looked up by (date, device, slot +- 1), not taken from the next row: a slot without a
+    row had no traffic and counts as no hit, and nothing is looked up in the day before or after (as
+    observed.drop_isolated_night). Other devices keep their lone night hits (a phone check at 3 am)."""
+    hit = hit.astype(bool)
+    listed = None if devices is None else {str(d) for d in devices}
+    on = set(zip(feat.loc[hit, "date"], feat.loc[hit, "device"], feat.loc[hit, "slot"].astype(int)))
+    keep = [not (h and s < NIGHT_SLOTS and (listed is None or str(dev) in listed)
+                 and (d, dev, s - 1) not in on and (d, dev, s + 1) not in on)
+            for h, d, dev, s in zip(hit, feat["date"], feat["device"], feat["slot"].astype(int))]
+    return hit & pd.Series(keep, index=hit.index)
+
+
+def night_devices_of(feat: pd.DataFrame, night_devices: Iterable[str] | None) -> set[str] | None:
+    """The devices the laptop night rule applies to: the ones named, else the features' only device;
+    None when the features hold several devices and none is named (the rule would then also drop a
+    phone's real night checks, which the portal never does for an unlisted device)."""
+    devices = set(feat["device"].astype(str)) if len(feat) else set()
+    if night_devices is not None:
+        named = {str(d) for d in night_devices}
+        missing = sorted(named - devices) if devices else []
+        if missing:      # a name the features do not use would quietly turn the rule into the plain cutoff
+            raise ValueError(f"--night-devices {', '.join(missing)} not in the features (devices there: "
+                             f"{', '.join(sorted(devices))}; features name devices by IP)")
+        return named
+    return devices if len(devices) <= 1 else None
+
+
+def predict(feat: pd.DataFrame, rule: Rule, grid: pd.MultiIndex,
+            night_devices: Iterable[str] | None = None) -> pd.Series:
+    """In use per (date, slot): any device meets the rule (packets: the sum over devices). A laptop
+    night rule applies to `night_devices` only (night_devices_of)."""
     if feat.empty:
         return pd.Series(False, index=grid)
     if rule.summed:
         per_slot = feat.groupby(["date", "slot"])[FEATURES].sum()
         hit = rule.test(per_slot)
     else:
-        hit = rule.test(feat).groupby([feat["date"], feat["slot"]]).any()
+        rows = rule.test(feat)
+        if rule.night_isolated:
+            devices = night_devices_of(feat, night_devices)
+            if devices is None:
+                raise ValueError(f"{rule.name}: several devices in the features; name the ones the rule is for "
+                                 "(--night-devices)")
+            rows = drop_isolated_night_rows(feat, rows, devices)
+        hit = rows.groupby([feat["date"], feat["slot"]]).any()
     return hit.reindex(grid, fill_value=False).astype(bool)
 
 
@@ -211,7 +256,20 @@ def _prf(truth: np.ndarray, pred: np.ndarray) -> tuple[float, float, float, int,
     return prec, rec, f1, fp, fn
 
 
-def score_slots(feat: pd.DataFrame, labels: pd.Series, rules: list[Rule] | None = None) -> pd.DataFrame:
+def _applicable(feat: pd.DataFrame, rules: list[Rule] | None, night_devices: Iterable[str] | None) -> list[Rule]:
+    """The rules to score: the laptop night rule only when it is clear which devices it is for."""
+    rules = rules or candidate_rules()
+    if night_devices_of(feat, night_devices) is not None:
+        return rules
+    skipped = [r for r in rules if r.night_isolated]
+    if skipped:
+        print(f"laptop night rule not scored ({len(skipped)} rules): several devices, name them with "
+              "--night-devices or score one device (--devices in features)", file=sys.stderr)
+    return [r for r in rules if not r.night_isolated]
+
+
+def score_slots(feat: pd.DataFrame, labels: pd.Series, rules: list[Rule] | None = None,
+                night_devices: Iterable[str] | None = None) -> pd.DataFrame:
     """Per rule: precision, recall and F1 over the labelled slots, the same at night (00-06), and
     the recall per label (which kinds of use a rule misses)."""
     grid = grid_of(feat["date"]) if len(feat) else grid_of(labels.index.get_level_values(0))
@@ -220,8 +278,8 @@ def score_slots(feat: pd.DataFrame, labels: pd.Series, rules: list[Rule] | None 
     night = (labels.index.get_level_values(1) < NIGHT_SLOTS)
     uses = sorted({x for x in labels if str(x).lower() != "idle"})
     out = []
-    for rule in rules or candidate_rules():
-        pred = predict(feat, rule, grid).reindex(labels.index).to_numpy()
+    for rule in _applicable(feat, rules, night_devices):
+        pred = predict(feat, rule, grid, night_devices).reindex(labels.index).to_numpy()
         prec, rec, f1, fp, fn = _prf(truth, pred)
         n_prec, n_rec, n_f1, _, _ = _prf(truth[night], pred[night])
         row = {"rule": rule.name, "family": rule.family, "precision": prec, "recall": rec, "f1": f1,
@@ -235,7 +293,7 @@ def score_slots(feat: pd.DataFrame, labels: pd.Series, rules: list[Rule] | None 
 
 
 def score_hours(feat: pd.DataFrame, minutes: pd.Series, rules: list[Rule] | None = None,
-                min_minutes: float = 1.0) -> pd.DataFrame:
+                min_minutes: float = 1.0, night_devices: Iterable[str] | None = None) -> pd.DataFrame:
     """Per rule against Screen Time: an hour with use (>= min_minutes) vs an hour with an in-use
     slot; and minutes in use per hour (mean absolute error, correlation)."""
     grid = grid_of(feat["date"]) if len(feat) else grid_of(minutes.index.get_level_values(0))
@@ -243,8 +301,8 @@ def score_hours(feat: pd.DataFrame, minutes: pd.Series, rules: list[Rule] | None
     truth = (minutes >= min_minutes).to_numpy()
     night = minutes.index.get_level_values(1) < 6
     out = []
-    for rule in rules or candidate_rules():
-        pred_slots = predict(feat, rule, grid)
+    for rule in _applicable(feat, rules, night_devices):
+        pred_slots = predict(feat, rule, grid, night_devices)
         per_hour = pred_slots.groupby([pred_slots.index.get_level_values(0),
                                        pred_slots.index.get_level_values(1) // (60 // BIN_MIN)]).sum() * BIN_MIN
         pm = per_hour.reindex(minutes.index, fill_value=0).to_numpy(float)
@@ -333,6 +391,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--by", default="f1", choices=["f1", "night_f1", "recall", "night_recall", "precision"])
     s.add_argument("--min-minutes", type=float, default=1.0, help="Screen Time: an hour counts as used from this")
     s.add_argument("--all", type=Path, help="write every rule's scores to this CSV")
+    s.add_argument("--night-devices", help="comma-separated devices (as in the features) the laptop night rule "
+                                           "is for; without it, only when the features hold one device")
     args = ap.parse_args(argv)
 
     if args.cmd == "features":
@@ -357,11 +417,14 @@ def main(argv: list[str] | None = None) -> int:
         print(_fmt(pd.concat(frames, ignore_index=True)) if frames else "no data")
         return 0
     feat = pd.read_csv(args.slots, dtype={"date": str, "device": str})
+    night = [d.strip() for d in args.night_devices.split(",") if d.strip()] if args.night_devices else None
     if args.screen_time:
-        scores = score_hours(feat, screen_time_hours(args.screen_time), min_minutes=args.min_minutes)
+        scores = score_hours(feat, screen_time_hours(args.screen_time), min_minutes=args.min_minutes,
+                             night_devices=night)
     else:
         intervals = pd.read_csv(args.intervals) if args.intervals else plan_intervals(args.plan)
-        scores = score_slots(feat, interval_labels(intervals, grid_of(feat["date"]), rest_idle=bool(args.plan)))
+        scores = score_slots(feat, interval_labels(intervals, grid_of(feat["date"]), rest_idle=bool(args.plan)),
+                             night_devices=night)
     if args.all:
         scores.to_csv(args.all, index=False)
     print(report(scores, args.by))

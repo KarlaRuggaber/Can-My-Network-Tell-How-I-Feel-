@@ -32,7 +32,7 @@ import statistics
 from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import NormalDist
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from . import metric_names
 
@@ -43,6 +43,7 @@ NIGHT_TO_HOUR = 14            # ... to 14:00 on the day it is counted for
 MIN_QUIET_MIN = 60            # shorter gaps are not a quiet window
 BRIEF_USE_MIN = 15            # a use this short (a phone check) between 00:00 and ...
 BRIEF_UNTIL_HOUR = 5          # ... 05:00 does not end the quiet window
+ISOLATED_UNTIL_HOUR = 6       # laptop night rule: a lone slot of a listed device before 06:00 does not count
 DEVIATION_Z = 1.5             # a day counts as different from usual beyond 1.5 SD
 FLAG_DAYS = 3                 # a risk is flagged when at least 3 ...
 FLAG_WINDOW = 7               # ... of the last 7 days with data deviate in its direction
@@ -171,12 +172,27 @@ def _active(bins: list[int] | None, cutoff: int) -> list[bool] | None:
     return [b >= cutoff for b in bins]
 
 
+def drop_isolated_night(active: list[bool], bin_min: int = BIN_MIN) -> list[bool]:
+    """One device's in-use slots of one day without its lone slots at night (the laptop night rule,
+    process/LaptopNightRule.md): a slot between 00:00 and 06:00 counts only when the slot right
+    before or right after it is in use too. Neighbours are looked up over the whole day, so 05:55
+    stays when 06:00 is in use, but never in the day before: a lone slot at 00:00 is dropped."""
+    act = [bool(x) for x in active]
+    n = len(act)
+    out = list(act)
+    for i in range(min(n, ISOLATED_UNTIL_HOUR * 60 // bin_min)):
+        if act[i] and not (i > 0 and act[i - 1]) and not (i + 1 < n and act[i + 1]):
+            out[i] = False
+    return out
+
+
 def orgs_status(activity: list[dict[str, Any] | None], orgs_cutoff: int,
                 version: str | None = None, hostless: int = 0,
-                device_cutoffs: dict[str, int] | None = None) -> str:
+                device_cutoffs: dict[str, int] | None = None, night_isolated: Iterable[str] = ()) -> str:
     """Whether the organisation rule can be used for these day records: "ok", or why not ("off",
     "no_data", "missing": a day with traffic has no counts, "outdated": counts made with other lists
-    than `version`). Days without any traffic need no counts (phone off, VPN down)."""
+    than `version`). Days without any traffic need no counts (phone off, VPN down). The laptop night
+    rule (`night_isolated`) needs the counts per device, with `hostless` also the hostless ones."""
     if orgs_cutoff <= 0:
         return "off"
     with_data = [a for a in activity if a and any(a.get("total") or [])]
@@ -186,7 +202,9 @@ def orgs_status(activity: list[dict[str, Any] | None], orgs_cutoff: int,
         return "missing"
     if hostless > 0 and not all(len(a.get("orgs_hostless") or []) == BINS_PER_DAY for a in with_data):
         return "missing"
-    if device_cutoffs and not all("orgs_devices" in a for a in with_data):
+    if (device_cutoffs or night_isolated) and not all("orgs_devices" in a for a in with_data):
+        return "missing"
+    if night_isolated and hostless > 0 and not all("orgs_hostless_devices" in a for a in with_data):
         return "missing"
     if version and any(a.get("orgs_version") != version for a in with_data):
         return "outdated"
@@ -194,20 +212,55 @@ def orgs_status(activity: list[dict[str, Any] | None], orgs_cutoff: int,
 
 
 def effective_rule(activity: list[dict[str, Any] | None], orgs_cutoff: int, version: str | None = None,
-                   hostless: int = 0, device_cutoffs: dict[str, int] | None = None) -> str:
-    return "orgs" if orgs_status(activity, orgs_cutoff, version, hostless, device_cutoffs) == "ok" else "packets"
+                   hostless: int = 0, device_cutoffs: dict[str, int] | None = None,
+                   night_isolated: Iterable[str] = ()) -> str:
+    status = orgs_status(activity, orgs_cutoff, version, hostless, device_cutoffs, night_isolated)
+    return "orgs" if status == "ok" else "packets"
+
+
+def device_slots(a: dict[str, Any], cutoff: int, hostless: int = 0,
+                 device_cutoffs: dict[str, int] | None = None) -> dict[str, list[bool]]:
+    """Per device: in use in a slot when it reached its own cutoff of organisations (`device_cutoffs`,
+    else `cutoff`) or (hostless > 0) its own packets without a hostname reached `hostless`. The same
+    slots as daily.active_slots, which the export uses for the criteria."""
+    orgs_dev = a.get("orgs_devices") or {}
+    host_dev = (a.get("orgs_hostless_devices") or {}) if hostless > 0 else {}
+    zeros = [0] * BINS_PER_DAY
+    out: dict[str, list[bool]] = {}
+    for dev in sorted(set(orgs_dev) | set(host_dev)):
+        series = orgs_dev.get(dev, zeros)
+        if len(series) != BINS_PER_DAY:
+            continue
+        c = (device_cutoffs or {}).get(dev, cutoff)
+        act = [v >= c for v in series]
+        h = host_dev.get(dev)
+        if h and len(h) == BINS_PER_DAY:
+            act = [x or v >= hostless for x, v in zip(act, h)]
+        out[dev] = act
+    return out
 
 
 def _orgs_active(a: dict[str, Any] | None, cutoff: int, hostless: int = 0,
-                 device_cutoffs: dict[str, int] | None = None) -> list[bool] | None:
+                 device_cutoffs: dict[str, int] | None = None,
+                 night_isolated: Iterable[str] = ()) -> list[bool] | None:
     """In use per slot: a device reached its cutoff of organisations (`device_cutoffs` by device name
     or IP, else `cutoff`), or (hostless > 0) sent and received that many packets without a hostname
-    (calls and games go to bare addresses)."""
+    (calls and games go to bare addresses). For the devices in `night_isolated` (the laptop night
+    rule) a lone slot between 00:00 and 06:00 does not count; the rule runs per device, after the
+    hostless packets."""
     total = (a or {}).get("total")
     if not total or len(total) != BINS_PER_DAY:
         return None
     if not any(total):
         return [False] * BINS_PER_DAY
+    listed = set(night_isolated or ())
+    if listed:
+        act = [False] * BINS_PER_DAY
+        for dev, slots in device_slots(a, cutoff, hostless, device_cutoffs).items():
+            if dev in listed:
+                slots = drop_isolated_night(slots)
+            act = [x or v for x, v in zip(act, slots)]
+        return act
     if device_cutoffs:
         act = [False] * BINS_PER_DAY
         for dev, series in (a.get("orgs_devices") or {}).items():
@@ -513,7 +566,8 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
           reference: dict[str, Any] | None = None, day_types: dict[str, str | None] | None = None,
           focus: dict[str, Any] | None = None, normals: dict[str, dict[str, float | None]] | None = None,
           changes: bool = True, active_orgs: int = 0, orgs_version: str | None = None,
-          active_hostless: int = 0, device_cutoffs: dict[str, int] | None = None) -> dict[str, Any]:
+          active_hostless: int = 0, device_cutoffs: dict[str, int] | None = None,
+          night_isolated: Iterable[str] | None = None) -> dict[str, Any]:
     """Observed tracks per day, usual range from the complete baseline days, and risk flags.
 
     `days` are the timeline days (date, phase, complete, metrics) in date order; `activity` the
@@ -530,7 +584,9 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     the module docstring) instead of the packets, when every day with traffic has counts made with the
     lists `orgs_version` (orgs.signature of the person's exclusions); `active_hostless` > 0 also
     counts a device as in use from that many packets without a hostname in a bin (calls, games);
-    `device_cutoffs` gives single devices their own cutoff (a laptop left on at night).
+    `device_cutoffs` gives single devices their own cutoff (a laptop left on at night);
+    `night_isolated` lists devices whose lone slots between 00:00 and 06:00 do not count (open tabs
+    refreshing on a laptop that did not sleep, drop_isolated_night).
 
     From the care plan: `day_types` (date -> "away" | "home" | "free" | "away_period") gives usual
     ranges per day type once there are MIN_TYPE_DAYS baseline days of a type, and leaves away periods
@@ -539,11 +595,12 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
     with the clinician's: a day outside it counts as clearly different.
     """
     cutoff = active_packets()
-    rule_status = orgs_status(activity, active_orgs, orgs_version, active_hostless, device_cutoffs)
+    night_isolated = sorted(set(night_isolated or ()))
+    rule_status = orgs_status(activity, active_orgs, orgs_version, active_hostless, device_cutoffs, night_isolated)
     by_orgs = rule_status == "ok"
     by_date = {d["date"]: i for i, d in enumerate(days)}
     if by_orgs:
-        actives = [_orgs_active(a, active_orgs, active_hostless, device_cutoffs) for a in activity]
+        actives = [_orgs_active(a, active_orgs, active_hostless, device_cutoffs, night_isolated) for a in activity]
     else:
         actives = [_active((a or {}).get("total"), cutoff) for a in activity]
 
@@ -689,6 +746,7 @@ def build(days: list[dict[str, Any]], activity: list[dict[str, Any] | None],
                    "active_orgs": active_orgs if by_orgs else None,
                    "active_hostless": active_hostless if by_orgs and active_hostless else None,
                    "active_device_cutoffs": (device_cutoffs or None) if by_orgs else None,
+                   "active_night_isolated": (night_isolated or None) if by_orgs else None,
                    "active_rule_reason": rule_status if active_orgs > 0 else None,
                    "deviation_z": DEVIATION_Z, "flag_days": FLAG_DAYS,
                    "flag_window": FLAG_WINDOW, "sensitive_window": SENSITIVE_WINDOW,
