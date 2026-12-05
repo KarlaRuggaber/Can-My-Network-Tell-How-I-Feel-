@@ -292,6 +292,41 @@ it, `F1_DistinctSocial` is about 5 a day, and a network or messenger on no list 
 - **Evaluation:** `python -m evaluation daily --site-kinds HOME` does the same for the scripted personas (HOME holds
   `site_lists.sqlite` and, if there is one, `site_categories.json`). With the public lists alone it changes nothing:
   on 03.11. (insomnia persona) they know 4 social sites, all already on the thesis list, and 145 of the 271 sites stay
-  unknown, among them TikTok's, Reddit's media and LinkedIn's hosts. The variant needs the model's answers for the
-  personas' sites before it can be judged; the HP classifies only the real people who agreed.
-- **Decision open:** whether the portal switches it on follows from that evaluation (baseline against clinical days).
+  unknown, among them TikTok's, Reddit's media and LinkedIn's hosts.
+
+### Result with the model's answers (05.12.)
+
+The three personas' 581 hostnames that no list decided (all 29 days, cleaned as for the portal, no time or device)
+went to Haiku 5.5 through the portal's classifier on the HP: every host answered, $0.06. 83 social (52 of them content
+servers of TikTok, Reddit, Instagram, Facebook, Discord, LinkedIn or walls.io), 27 work and study (Slack, Atlassian,
+Asana, GitHub, Office, arXiv, Scholar), 103 unknown. The answers stay on the laptop (`~/cmn-data/site-lists`), not in
+the portal's store. Recomputed 25.10.–22.11., compared with the run on the thesis lists (`~/cmn-data/eval-0512` and
+`eval-kinds`):
+
+- **Metrics:** 13 of 85 change for each persona, all on the social, chat or productivity masks. `F1_DistinctSocial`
+  rises from about 5 to 11–15 a day, `C6_F5_PostChatCount` about 3.5-fold, `C2_F6_ProductivityHits` from 0 (insomnia)
+  or a few thousand to 50,000–140,000, `C2_F4_MeanUpstreamRateBps` about 2.5-fold. The insomnia persona now has
+  productivity hits at all (it had none: its work sites are on no thesis list).
+- **What gets better:** MDD `C2_F6_ProductivityHits` goes down more clearly (Cliff's d −0.37 → −0.74),
+  `C2_F3_ChatSessionCount` stays "down as expected" (−0.56 → −0.60).
+- **What gets worse:** MDD `C2_F4_MeanUpstreamRateBps` was meant to fall (less posting) and now rises (−0.24 → +0.56,
+  opposite). The social content servers count as chat, so watching more TikTok and Reddit video in the clinical phase
+  sends more upstream bytes (acknowledgements, telemetry) inside "chat sessions". The same happens to SAD
+  `C2_F7_SocialOutgoingShareUp` (opposite, +0.48 → +0.59) and `C2_F6` (now "up", expected unchanged).
+- **Criteria (own baseline, median-p90, days L ≥ θ baseline → clinical):**
+
+  | Persona | Criterion | Thesis lists | With site kinds |
+  | --- | --- | --- | --- |
+  | MDD (expected C2 present) | C2 | 2 → 5 | 2 → 0 |
+  | MDD | C1 | 2 → 6, present | 1 → 6, present |
+  | SAD (expected C2 elevated) | C2 | 3 → 6, present | 2 → 2 |
+  | SAD | C1 | 0 → 1 | 1 → 1 |
+  | Insomnia | all | unchanged | unchanged |
+
+  Episodes: none in either run (MDD 2 of 9 present with the core, as before). Pooled baseline: MDD C2 3 → 3 becomes
+  1 → 1; SAD C2 1 → 0 stays; the thesis config gives 0 days everywhere in both runs.
+- **Recommendation (05.12.):** keep it off. The variant finds more social and work sites, but a site's kind is not the
+  thesis's notion of chat: the thesis lists name places where people write, the kind "social" also covers the video
+  and image servers of a network, where people mostly watch. C2 loses the MDD signal and the SAD criterion. A next step
+  would count only the kind "social" for the "how many networks" metrics (F1, F2) and keep chat (C2_F3, C2_F4, C2_F7,
+  C6_F5) on the thesis lists, or ask the model whether a host is for writing; that needs another evaluation.
