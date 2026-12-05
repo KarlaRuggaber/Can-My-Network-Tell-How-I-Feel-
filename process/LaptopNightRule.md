@@ -222,6 +222,19 @@ One blocking point and four smaller ones, all fixed:
 - **`inuse_eval --night-devices`** stops with an error when a name is not in the features (they name
   devices by IP), instead of quietly scoring the plain cutoff.
 
+## Fourth review (Thierry, 05.12.)
+
+Two carry-over cases and two smaller points, all fixed:
+
+- **A profile that gets its first device list** in the form kept its `devices.csv` names and failed
+  again (422). Its entries are now matched against the new list; the ones that don't match are left out.
+- **A device with two addresses under one name** (WiFi and VPN) lost the rule when one address was
+  removed. Each name now follows all of its addresses and stays while any of them is in the profile.
+- **Bare IPs are strict only for a profile that picks its devices** (`all_devices` off). A profile that
+  takes all devices of its source but lists some can still name an unlisted device by its IP.
+- **A dropped device is reported:** the log line names the profile, and the save response returns
+  `night_isolated_dropped`, so the form can show it (showing it in the form is a follow-up).
+
 ## Decisions (Thierry's review, 04.12.)
 
 | Question | Decision |

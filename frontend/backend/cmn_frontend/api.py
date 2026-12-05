@@ -505,12 +505,13 @@ def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
     return {k: f"Device {i + 1}" for i, k in enumerate(dict.fromkeys(order))}
 
 
-def in_use_device_keys(in_use: dict[str, Any] | None, devices: list[dict[str, Any]]) -> list[str]:
+def in_use_device_keys(in_use: dict[str, Any] | None, devices: list[dict[str, Any]],
+                       all_devices: bool = True) -> list[str]:
     """The devices a person's in-use settings name (their own cutoff, the laptop night rule, resolved to
     the day records' keys): numbered right after the profile's devices by person_device_names, the same
     way in every view (overview, person list, day view)."""
     iu = in_use or {}
-    night, _ = resolve_devices(iu.get("night_isolated_devices"), devices)
+    night, _ = resolve_devices(iu.get("night_isolated_devices"), devices, all_devices)
     return sorted(set(iu.get("device_cutoffs") or {}) | set(night))
 
 
@@ -543,7 +544,8 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
                      "baseline_profile": None, "expected": {}, "episode": None}
     # in_use names the devices and holds the hosts learned on the calibration night (the rule
     # itself is in observed.params), so it stays with clinicians and parents
-    cutoff_keys = in_use_device_keys(tl["profile"].get("in_use"), tl["profile"].get("devices") or [])
+    cutoff_keys = in_use_device_keys(tl["profile"].get("in_use"), tl["profile"].get("devices") or [],
+                                     tl["profile"].get("all_devices", True))
     tl["profile"] = {**tl["profile"], "persona": None, "has_plan": False, "source": "", "in_use": None,
                      "devices": person_devices(tl["profile"].get("devices") or [], cutoff_keys),
                      "phase_labels": {"baseline": "Usual weeks", "current": "Recent"}}
@@ -757,7 +759,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             if person:     # source and device names of scripted runs name the condition
                 cfg_json.update(source="", persona=None, in_use=None,
                                 devices=person_devices(cfg_json.get("devices") or [],
-                                                       in_use_device_keys(p.in_use, cfg_json.get("devices") or [])))
+                                                       in_use_device_keys(p.in_use, cfg_json.get("devices") or [],
+                                                                          p.all_devices)))
             out.append({"id": p.id, "name": p.name, "condition": "" if person else meta["condition"],
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,
@@ -926,7 +929,7 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
                                         [k for key in PER_DEVICE_FIELDS for k in activity.get(key) or {}],
                                         cutoff_keys=in_use_device_keys(p.in_use, [{"ip": d.ip, "label": d.label}
-                                                                                  for d in p.devices]))
+                                                                                  for d in p.devices], p.all_devices))
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
             for key in PER_DEVICE_FIELDS[1:]:
                 if key in activity:
@@ -1180,21 +1183,21 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
 
     def _save(body: ProfileBody, pid: str, old: Profile | None) -> dict[str, Any]:
         devices = [Device(d.ip.strip(), d.label.strip()) for d in body.devices]
+        # in_use is set by calibrate.py, not by the form: kept while the source stays the same; the laptop
+        # night rule's devices follow their addresses, and the ones that no longer match are reported
+        in_use, dropped = (carry_in_use(old.in_use, old.devices, devices, body.all_devices, pid)
+                           if old and old.source == body.source else (None, []))
         p = Profile(id=pid, name=body.name.strip(), source=body.source, all_devices=body.all_devices,
                     devices=devices,
                     baseline_first=body.baseline_first or None, baseline_last=body.baseline_last or None,
                     persona=old.persona if old and old.source == body.source else None,
-                    reference=body.reference or None,
-                    # set by calibrate.py, not by the form: kept while the source stays the same; the
-                    # laptop night rule's devices follow their address when a device is renamed or removed
-                    in_use=carry_in_use(old.in_use, old.devices, devices) if old and old.source == body.source
-                    else None)
+                    reference=body.reference or None, in_use=in_use)
         try:
             profiles.upsert(p)
         except ValueError as e:
             raise HTTPException(422, str(e))
         pending = not any(True for _ in DayStore(settings.cache_dir).days(p.cache_name))
-        return {**p.to_json(), "pending": pending}
+        return {**p.to_json(), "pending": pending, "night_isolated_dropped": dropped}
 
     @app.post("/api/profiles")
     def create_profile(body: ProfileBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:

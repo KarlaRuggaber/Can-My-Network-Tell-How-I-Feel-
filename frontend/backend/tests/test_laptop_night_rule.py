@@ -165,8 +165,11 @@ def test_listed_devices_are_resolved_to_the_record_keys():
     named device, stray spaces and doubles still reach the right device; an unknown name is rejected."""
     devs = [Device("10.42.0.21", "karla_phone"), Device("10.42.0.22", "karla_laptop")]
     as_dicts = [{"ip": d.ip, "label": d.label} for d in devs]
-    keys, unmatched = resolve_devices([" karla_laptop", "10.42.0.22", "10.42.0.23", "karla_tablet", ""], as_dicts)
+    entries = [" karla_laptop", "10.42.0.22", "10.42.0.23", "karla_tablet", ""]
+    keys, unmatched = resolve_devices(entries, as_dicts, all_devices=False)
     assert keys == ["karla_laptop"] and unmatched == ["10.42.0.23", "karla_tablet"]   # .23: a typo for .22
+    keys, unmatched = resolve_devices(entries, as_dicts, all_devices=True)            # .23 may be unlisted
+    assert keys == ["karla_laptop", "10.42.0.23"] and unmatched == ["karla_tablet"]
     p = Profile("karla", "Karla", "gw_karla_a", devices=devs,
                 in_use={"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["10.42.0.22 "]})
     assert p.resolved_in_use["night_isolated_devices"] == ["karla_laptop"]
@@ -319,15 +322,16 @@ def test_renaming_or_removing_the_laptop_in_the_form_still_saves(tmp_path):
                                            "devices": renamed[:1]})
     assert r.status_code == 200, r.text
     assert ProfileStore(s).get("karla").in_use["night_isolated_devices"] == []                 # removed: left out
+    assert r.json()["night_isolated_dropped"] == ["karla_macbook"]                             # and the form is told
 
 
 def test_carry_over_follows_the_address():
     from cmn_frontend.profiles import carry_in_use
     old = [Device("10.42.0.22", "karla_laptop"), Device("10.42.0.30", "")]
     new = [Device("10.42.0.22", ""), Device("10.42.0.30", "desk")]
-    out = carry_in_use({"rule": "orgs", "night_isolated_devices": ["karla_laptop", "10.42.0.30"]}, old, new)
-    assert out["night_isolated_devices"] == ["10.42.0.22", "desk"]
-    assert carry_in_use({"rule": "orgs"}, old, new) == {"rule": "orgs"}
+    out, dropped = carry_in_use({"rule": "orgs", "night_isolated_devices": ["karla_laptop", "10.42.0.30"]}, old, new)
+    assert out["night_isolated_devices"] == ["10.42.0.22", "desk"] and dropped == []
+    assert carry_in_use({"rule": "orgs"}, old, new) == ({"rule": "orgs"}, [])
 
 
 def test_a_profile_without_a_device_list_takes_names_as_they_are():
@@ -356,3 +360,42 @@ def test_eval_stops_on_a_device_it_does_not_know():
     with pytest.raises(ValueError, match="karla_laptop not in the features"):
         ev.predict(feat, rule, ev.grid_of(["2026-12-02"]), ["karla_laptop"])
     assert not ev.predict(feat, rule, ev.grid_of(["2026-12-02"]), ["10.42.0.22"])[("2026-12-02", slot("01:00"))]
+
+
+# ── fourth review (05.12.): first device list, two addresses, partial lists, reporting what was dropped ──
+
+def test_a_profile_that_gets_its_first_device_list_still_saves():
+    from cmn_frontend.profiles import carry_in_use
+    in_use = {"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["anna_laptop", "laptop"]}
+    out, dropped = carry_in_use(in_use, [], [Device("10.42.0.40", "laptop")], True, "anna")
+    assert out["night_isolated_devices"] == ["laptop"] and dropped == ["anna_laptop"]
+    validate(Profile("anna", "Anna", "gw_anna_a", devices=[Device("10.42.0.40", "laptop")], in_use=out),
+             ["gw_anna_a"])
+
+
+def test_a_device_with_two_addresses_stays_when_one_goes():
+    from cmn_frontend.profiles import carry_in_use
+    old = [Device("10.42.0.21", "phone"), Device("10.8.0.2", "phone")]
+    out, dropped = carry_in_use({"night_isolated_devices": ["phone"]}, old, [Device("10.42.0.21", "phone")])
+    assert out["night_isolated_devices"] == ["phone"] and dropped == []
+
+
+def test_bare_ips_are_strict_only_for_a_profile_that_picks_its_devices():
+    """A profile that takes all devices of its source but lists only some keeps unlisted ones under their
+    IP in the day records, so an unlisted IP is fine there; a profile that picks its devices knows all."""
+    in_use = {"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["10.42.0.22"]}
+    whole = Profile("k", "K", "gw_k_a", all_devices=True, devices=[Device("10.42.0.21", "phone")], in_use=in_use)
+    validate(whole, ["gw_k_a"])
+    assert whole.resolved_in_use["night_isolated_devices"] == ["10.42.0.22"]
+    picked = Profile("k", "K", "gw_k_a", all_devices=False, devices=[Device("10.42.0.21", "phone")], in_use=in_use)
+    with pytest.raises(ValueError, match="picks its devices"):
+        validate(picked, ["gw_k_a"])
+
+
+def test_a_dropped_device_is_logged_with_its_profile(caplog):
+    from cmn_frontend.profiles import carry_in_use
+    with caplog.at_level("WARNING"):
+        _, dropped = carry_in_use({"night_isolated_devices": ["karla_laptop"]}, [Device("10.42.0.22", "karla_laptop")],
+                                  [Device("10.42.0.21", "karla_phone")], True, "karla")
+    assert dropped == ["karla_laptop"]
+    assert any("profile karla" in r.getMessage() and "karla_laptop" in r.getMessage() for r in caplog.records)
