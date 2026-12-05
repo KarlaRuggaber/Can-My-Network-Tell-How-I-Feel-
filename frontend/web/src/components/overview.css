@@ -107,3 +107,13 @@ span.wt-day { cursor: default; }
 .day-by-day-head { margin-top: 18px; display: flex; align-items: baseline; gap: 14px; }
 .day-by-day-head .chart-title { margin: 0; }
 
+
+/* --- Day and night: the day labels beside the chart are buttons (keyboard), one 20 px row per day --- */
+.dh-chart { position: relative; }
+.dh-days { position: absolute; left: 0; z-index: 1; display: flex; flex-direction: column; }
+.dh-day { height: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 2px; font: inherit; font-size: 10px; color: var(--text2); background: none; border: none; border-radius: 3px; cursor: pointer; white-space: nowrap; }
+.dh-day:hover { color: var(--text); text-decoration: underline; }
+.dh-day:focus-visible { outline: 2px solid var(--ink); outline-offset: -1px; }
+.dh-day-on { color: var(--text); font-weight: 700; }
+.dh-base { background: var(--t1-baseline, rgba(120,110,100,0.08)); color: var(--ink); padding: 2px 4px; border-radius: 3px; }
+.dh-sofar { font-size: 9px; }

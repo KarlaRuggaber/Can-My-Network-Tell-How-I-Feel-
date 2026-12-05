@@ -7,6 +7,17 @@ export function fmtNum(v: unknown, digits = 2): string {
   return v.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? 0 : digits });
 }
 
+/** A score between 0 and 1 (a daily likelihood, the threshold θ) as a whole percentage. Rounded down, so a day just
+ * below the threshold never shows as the threshold itself (L = 0.496 with θ = 0.50 is 49, not 50). */
+export function pctOf(v: number): number {
+  return Math.floor(v * 100 + 1e-9);   // + 1e-9: 0.58 * 100 is 57.999…
+}
+
+/** The same with the unit, for text: "45 %"; "–" without a value. */
+export function fmtPct(v: unknown): string {
+  return typeof v === "number" && Number.isFinite(v) ? `${pctOf(v)} %` : "–";
+}
+
 export function fmtDay(iso: string): string {
   const d = new Date(iso + "T00:00:00");
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit" });

@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import type { Config, CritKey, Day, MetricSpec, Timeline } from "../api";
 import { axisName, BAND_LABELS, baselineMarkArea, intensityColor, mergeMarkAreas, usualBand } from "../lib/chart";
-import { fmtDay, fmtNum } from "../lib/format";
+import { fmtDay, fmtNum, fmtPct, pctOf } from "../lib/format";
 import { C } from "../theme";
 import { Chart } from "./Chart";
 import { Collapsible } from "./Collapsible";
@@ -199,14 +199,14 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
       ...b,
       grid: { left: 64, right: 12, top: 28, bottom: 28 },
       yAxis: {
-        type: "value", min: 0, max: 1, splitNumber: 4, ...axisName("likelihood", "0–1", 34),
-        axisLabel: { color: C.text2, fontSize: 10 }, splitLine: { lineStyle: { color: C.grid } },
+        type: "value", min: 0, max: 1, splitNumber: 4, ...axisName("likelihood", "%", 34),
+        axisLabel: { color: C.text2, fontSize: 10, formatter: (v: number) => String(pctOf(v)) }, splitLine: { lineStyle: { color: C.grid } },
       },
       tooltip: {
         ...b.tooltip,
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0].dataIndex; const d = tl.days[i];
-          return `<b>${d.date}</b>, ${d.phase === "current" ? period : d.phase}<br/>likelihood ${fmtNum(L[i])}${present[i] ? `, <b style="color:${C.alert}">${presentLabel}</b>` : ""}`;
+          return `<b>${d.date}</b>, ${d.phase === "current" ? period : d.phase}<br/>likelihood ${fmtPct(L[i])}${present[i] ? `, <b style="color:${C.alert}">${presentLabel}</b>` : ""}`;
         },
       },
       series: [{
@@ -217,7 +217,7 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
         markLine: {
           silent: true, symbol: "none",
           data: [
-            { yAxis: theta, lineStyle: { color: C.muted, type: "dashed", width: 1 }, label: { formatter: `threshold ${theta.toFixed(2)}`, color: C.text2, fontSize: 10, position: "insideEndTop" } },
+            { yAxis: theta, lineStyle: { color: C.muted, type: "dashed", width: 1 }, label: { formatter: `threshold ${fmtPct(theta)}`, color: C.text2, fontSize: 10, position: "insideEndTop" } },
             ...selLine(b._sel),
           ],
         },
@@ -250,7 +250,7 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
           <p style={{ margin: 0 }}>
             L<sub>{crit}</sub> = Σ w × μ(metric). Each metric's daily value is turned into a score μ between 0 and 1
             (0 below lo, rising to 1 at mid, staying 1 up to hi; inverted metrics count when they are low) and weighted
-            with w. A criterion is present when L ≥ θ = {theta.toFixed(2)} on enough days. z = (value − baseline mean) / baseline SD.
+            with w. A criterion is present when L ≥ θ = {theta.toFixed(2)} ({fmtPct(theta)}) on enough days. z = (value − baseline mean) / baseline SD.
             A day counts as an outlier in the sentence above when μ ≥ {OUTLIER_MU}.
           </p>
           {why.items.length > 0 && (
@@ -276,7 +276,7 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
       <ChartKey items={[
         { swatch: sw.line(C.ink), label: `daily likelihood ${crit}` },
         { swatch: sw.dot(C.alert), label: presentLabel },
-        { swatch: sw.line(C.muted, true), label: `threshold for "present" (${theta.toFixed(2)})` },
+        { swatch: sw.line(C.muted, true), label: `threshold for "present" (${fmtPct(theta)})` },
         ...(hasBaseline ? [{ swatch: sw.band(C.baselineShade), label: BAND_LABELS.baseline }] : []),
       ]} />
 

@@ -394,6 +394,7 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
             fewer minutes in use <span className="strip-ramp" aria-hidden="true">{C.intensity.map((c) => <i key={c} style={{ background: c }} />)}</span> more
           </span>
           <span><i className="key-empty-hour" /> no use (asleep, away or devices off look the same)</span>
+          <span><i className="key-night-cols" /> night 22–06 (outside the lines)</span>
           {baselineKey}
           <span><i className="key-nodata" /> no data</span>
         </p>
@@ -486,7 +487,8 @@ const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hh = (h: number) => String(h).padStart(2, "0");
 
 /** Day × hour grid (actogram style, the design of the former Details chart "When the devices were online"):
- * one row per day, oldest at the top, one cell per hour, darker = more minutes in use; a click selects the day. */
+ * one row per day, oldest at the top, one cell per hour, darker = more minutes in use; lines at 06 and 22 mark the night.
+ * The day labels are buttons beside the chart (one 20 px row each), so a day can be picked with the keyboard too. */
 export function DayHourGrid({ days, selectedDay, onSelectDay }: {
   days: Day[]; selectedDay: string | null; onSelectDay: (d: string) => void;
 }) {
@@ -499,7 +501,7 @@ export function DayHourGrid({ days, selectedDay, onSelectDay }: {
     });
     return {
       animation: false,
-      grid: { left: 96, right: 12, top: 8, bottom: 44 },
+      grid: { left: DH_LABEL_W, right: 12, top: DH_TOP, bottom: 44 },
       tooltip: {
         formatter: (p: { data: number[] }) => {
           const [h, y, m] = p.data;
@@ -507,7 +509,7 @@ export function DayHourGrid({ days, selectedDay, onSelectDay }: {
           const o = d.observed;
           const head = `<b>${d.weekday} ${fmtDay(d.date)}</b>${d.phase === "baseline" ? ", baseline" : ""}${d.complete ? "" : ", still being recorded"}`;
           if (m < 0 || !o) return `${head}<br/>no data`;
-          return `${head}<br/>${hh(h)}:00–${hh(h + 1)}:00: ${m} min in use<br/>in use that day: ${fmtHours(o.online_hours)}`;
+          return `${head}<br/>${hh(h)}:00–${hh(h + 1)}:00: ${m} min in use<br/>in use that day: ${fmtHours(o.online_hours)}${d.complete ? "" : " so far"}`;
         },
       },
       xAxis: {
@@ -515,38 +517,58 @@ export function DayHourGrid({ days, selectedDay, onSelectDay }: {
         ...axisName("clock time", "hour of day"), nameRotate: 0, nameGap: 26,
         axisLabel: AXIS_LABEL, axisTick: { show: false }, axisLine: { show: false },
       },
-      yAxis: {
-        type: "category", inverse: true,
-        data: days.map((d) => `${d.weekday.slice(0, 2)} ${fmtDay(d.date)}`),
-        // baseline days get the neutral baseline shade behind their label; the current period stays plain
-        axisLabel: {
-          ...AXIS_LABEL,
-          formatter: (v: string, i: number) => (days[i]?.phase === "baseline" ? `{base|${v}}` : v),
-          rich: { base: { backgroundColor: C.baselineShade, color: C.ink, padding: [2, 4], borderRadius: 3, fontSize: 10 } },
-        }, axisTick: { show: false }, axisLine: { show: false },
-      },
+      // the day labels are the buttons beside the chart
+      yAxis: { type: "category", inverse: true, data: days.map((d) => d.date), axisLabel: { show: false }, axisTick: { show: false }, axisLine: { show: false } },
       series: [{
         type: "custom", data, encode: { x: 0, y: 1, tooltip: [2] },
         renderItem: (_: unknown, api: { value: (i: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
           const [cx, cy] = api.coord([api.value(0), api.value(1)]);
           const [w, h] = api.size([1, 1]);
+          const hour = api.value(0);
           const m = api.value(2);
           const isSel = api.value(1) === sel;
-          return {
+          const cell = {
             type: "rect",
             shape: { x: cx - w / 2 + 1, y: cy - h / 2 + 1, width: w - 2, height: h - 2, r: 3 },
             style: m < 0
               ? { fill: "rgba(0,0,0,0)", stroke: isSel ? C.text : C.muted, lineWidth: 1, lineDash: isSel ? null : [1, 2] }
               : { fill: hourColor(m, C.intensity), stroke: isSel ? C.text : null, lineWidth: isSel ? 1 : 0 },
           };
+          if (hour !== 6 && hour !== 22) return cell;
+          // night: before the line at 06 and after the line at 22 (one line through all rows)
+          const x = cx - w / 2;
+          return { type: "group", children: [cell,
+            { type: "line", shape: { x1: x, y1: cy - h / 2, x2: x, y2: cy + h / 2 }, style: { stroke: C.ink, lineWidth: 1.5 }, silent: true }] };
         },
       }],
     };
   }, [days, selectedDay]);
   if (!days.length) return null;
-  return <Chart option={option} height={46 + days.length * 20} ariaLabel="Minutes in use per hour, one row per day"
-    onClick={(p) => { const y = (p.data as number[])?.[1]; if (days[y]) onSelectDay(days[y].date); }} />;
+  return (
+    <div className="dh-chart">
+      <div className="dh-days" style={{ top: DH_TOP, width: DH_LABEL_W - 4 }}>
+        {days.map((d) => {
+          const o = d.observed;
+          const name = `${d.weekday} ${fmtDay(d.date)}`;
+          const on = d.date === selectedDay;
+          return (
+            <button key={d.date} type="button" className={`dh-day${on ? " dh-day-on" : ""}`} aria-pressed={on}
+              aria-label={`${name}: ${o?.has_data ? `${fmtHours(o.online_hours)} in use` : "no data"}${d.complete ? "" : ", still being recorded"}`}
+              onClick={() => onSelectDay(d.date)}>
+              {!d.complete && <span className="dh-sofar">so far</span>}
+              <span className={d.phase === "baseline" ? "dh-base" : ""}>{d.weekday.slice(0, 2)} {fmtDay(d.date)}</span>
+            </button>
+          );
+        })}
+      </div>
+      <Chart option={option} height={DH_TOP + 44 + days.length * DH_ROW} ariaLabel="Minutes in use per hour, one row per day"
+        onClick={(p) => { const y = (p.data as number[])?.[1]; if (days[y]) onSelectDay(days[y].date); }} />
+    </div>
+  );
 }
+const DH_LABEL_W = 110;   // the day buttons' column
+const DH_TOP = 8;
+const DH_ROW = 20;        // one day; the buttons have the same height, so they line up with the rows
 
 /** Percentile line for tooltips (clinicians): "later than 85 % of reference nights". */
 function pctLine(d: Day, key: string): string {

@@ -64,7 +64,8 @@ export function UnscoredMetrics({ tl, cfg, selectedDay, onSelectDay, onAsk }: Pr
   const zero = metrics.filter((k) => !varying.includes(k) && !missing.includes(k));
 
   return (
-    <Collapsible label="charts of the other criteria" defaultOpen={flags.length > 0} className="other-criteria"
+    // the key reopens it when a C9 signal appears later (a reloaded timeline keeps the page mounted)
+    <Collapsible key={flags.length > 0 ? "flag" : "none"} label="charts of the other criteria" defaultOpen={flags.length > 0} className="other-criteria"
       head={<>
         <h3 className="chart-title">Other criteria (not scored)</h3>
         <span className="muted small">{crits.map((c) => `${c} ${cfg.criterion_names[c]}`).join(", ")}</span>
