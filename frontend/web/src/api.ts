@@ -192,6 +192,8 @@ export interface Observed {
     active_hostless?: number | null;
     /** Organisation rule: a device's own cutoff (by device name), e.g. a laptop left on at night. */
     active_device_cutoffs?: Record<string, number> | null;
+    /** Organisation rule: devices (by name) whose lone 5 minutes between 00:00 and 06:00 do not count (laptop night rule). */
+    active_night_isolated?: string[] | null;
     /** Why the organisation rule is (not) used: ok, off, no_data, missing (days not recomputed yet), outdated (older lists). */
     active_rule_reason?: "ok" | "off" | "no_data" | "missing" | "outdated" | null;
     deviation_z: number; flag_days: number; flag_window: number;

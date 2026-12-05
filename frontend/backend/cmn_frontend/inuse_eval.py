@@ -109,6 +109,7 @@ class Rule:
     family: str
     test: Callable[[pd.DataFrame], pd.Series]   # per device-slot row -> in use
     summed: bool = False                         # the packet rule sums the devices (as the portal)
+    night_isolated: bool = False                 # laptop night rule: lone hits between 00:00 and 06:00 dropped
 
 
 def candidate_rules() -> list[Rule]:
@@ -122,6 +123,10 @@ def candidate_rules() -> list[Rule]:
         r.append(Rule(f"orgs with lookups >= {k}", "organisations with DNS lookups (PR 47)",
                       lambda f, k=k: f["orgs_dns"] >= k))
         r.append(Rule(f"orgs >= {k}", "organisations (portal)", lambda f, k=k: f["orgs"] >= k))
+    for k in range(1, 16):
+        # the laptop night rule (process/LaptopNightRule.md): score a laptop on its own (--devices) with its cutoff
+        r.append(Rule(f"orgs >= {k}, lone night slots dropped", "organisations, laptop night rule",
+                      lambda f, k=k: f["orgs"] >= k, night_isolated=True))
     for k in range(1, 13):
         r.append(Rule(f"orgs with 3+ packets >= {k}", "organisations with 3+ packets",
                       lambda f, k=k: f["orgs_min3"] >= k))
@@ -139,6 +144,18 @@ def candidate_rules() -> list[Rule]:
     return r
 
 
+def drop_isolated_night_rows(feat: pd.DataFrame, hit: pd.Series) -> pd.Series:
+    """The laptop night rule on per device-slot rows: a hit between 00:00 and 06:00 stays only when the
+    same device also hit in the slot right before or after it. Neighbours are looked up by (date, device,
+    slot +- 1), not taken from the next row: a slot without a row had no traffic and counts as no hit,
+    and nothing is looked up in the day before or after (as observed.drop_isolated_night)."""
+    hit = hit.astype(bool)
+    on = set(zip(feat.loc[hit, "date"], feat.loc[hit, "device"], feat.loc[hit, "slot"].astype(int)))
+    keep = [not (h and s < NIGHT_SLOTS and (d, dev, s - 1) not in on and (d, dev, s + 1) not in on)
+            for h, d, dev, s in zip(hit, feat["date"], feat["device"], feat["slot"].astype(int))]
+    return hit & pd.Series(keep, index=hit.index)
+
+
 def predict(feat: pd.DataFrame, rule: Rule, grid: pd.MultiIndex) -> pd.Series:
     """In use per (date, slot): any device meets the rule (packets: the sum over devices)."""
     if feat.empty:
@@ -147,7 +164,10 @@ def predict(feat: pd.DataFrame, rule: Rule, grid: pd.MultiIndex) -> pd.Series:
         per_slot = feat.groupby(["date", "slot"])[FEATURES].sum()
         hit = rule.test(per_slot)
     else:
-        hit = rule.test(feat).groupby([feat["date"], feat["slot"]]).any()
+        rows = rule.test(feat)
+        if rule.night_isolated:
+            rows = drop_isolated_night_rows(feat, rows)
+        hit = rows.groupby([feat["date"], feat["slot"]]).any()
     return hit.reindex(grid, fill_value=False).astype(bool)
 
 

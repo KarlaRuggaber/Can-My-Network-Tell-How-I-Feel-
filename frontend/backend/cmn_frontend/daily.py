@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import orgs, sites
+from .observed import drop_isolated_night
 
 # Columns the metric code reads; the rest of a partition (e.g. Capture File) is not loaded.
 _ACTIVITY_BIN_MIN = 5
@@ -145,6 +146,7 @@ class InUseOptions:
     device_cutoffs: tuple[tuple[str, int], ...] = ()
     hostless: int = 0
     timing_from_use: bool = False
+    night_isolated: tuple[str, ...] = ()     # laptop night rule (process/LaptopNightRule.md)
 
     @classmethod
     def of(cls, in_use: dict[str, Any] | None) -> "InUseOptions":
@@ -159,13 +161,17 @@ class InUseOptions:
                    cutoff if timing else 0,
                    tuple(sorted((str(k), int(v)) for k, v in (in_use.get("device_cutoffs") or {}).items())) if timing else (),
                    int(in_use.get("hostless") or 0) if timing else 0,
-                   timing)
+                   timing,
+                   tuple(sorted(set(str(d) for d in in_use.get("night_isolated_devices") or []))) if timing else ())
 
     def signature(self) -> str:
         """Stored with the day record; a new calibration, filter or rule setting recomputes the days."""
         sig = f"{orgs.signature(self.exclude)}{'-cf' if self.criteria_filter else ''}"
         if self.timing_from_use:
-            rule = repr((self.cutoff, self.device_cutoffs, self.hostless, sorted(TIMING_FEATURES)))
+            parts: tuple = (self.cutoff, self.device_cutoffs, self.hostless, sorted(TIMING_FEATURES))
+            if self.night_isolated:       # only when set, so nobody else's days are recomputed
+                parts += (("night_isolated", self.night_isolated),)
+            rule = repr(parts)
             sig += "-t" + hashlib.md5(rule.encode()).hexdigest()[:6]
         return sig
 
@@ -199,7 +205,9 @@ TIMING_FEATURES = frozenset({
 
 def active_slots(bins: dict[str, Any], options: InUseOptions) -> dict[str, np.ndarray]:
     """Per device (by name) the slots it was in use in, by the person's organisation rule (the device's
-    own cutoff, else the person's; hostless packets too when set)."""
+    own cutoff, else the person's; hostless packets too when set). For the devices of the laptop night
+    rule (options.night_isolated) a lone slot between 00:00 and 06:00 does not count, after the
+    hostless packets, as in the portal (observed._orgs_active)."""
     n_bins = 24 * 60 // _ACTIVITY_BIN_MIN
     cutoffs = dict(options.device_cutoffs)
     hostless = bins.get("orgs_hostless_devices") or {}
@@ -208,6 +216,8 @@ def active_slots(bins: dict[str, Any], options: InUseOptions) -> dict[str, np.nd
         a = np.asarray((bins.get("orgs_devices") or {}).get(dev, [0] * n_bins)) >= cutoffs.get(dev, options.cutoff)
         if options.hostless and dev in hostless:
             a = a | (np.asarray(hostless[dev]) >= options.hostless)
+        if dev in options.night_isolated:
+            a = np.asarray(drop_isolated_night(a.tolist(), _ACTIVITY_BIN_MIN), dtype=bool)
         active[dev] = a
     return active
 
@@ -429,6 +439,8 @@ def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: Metri
                 row[k] = use_row.get(k, float("nan"))
         timing = {"cutoff": options.cutoff, "device_cutoffs": dict(options.device_cutoffs),
                   "hostless": options.hostless, "packets": int(keep.sum())}
+        if options.night_isolated:
+            timing["night_isolated"] = list(options.night_isolated)
     n_kept = int(len(df_day))
     del df_day
     gc.collect()

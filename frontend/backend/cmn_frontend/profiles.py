@@ -54,7 +54,9 @@ class Profile:
     # CMN_ACTIVE_ORGS default. Keys: rule ("packets" | "orgs"), cutoff (organisations per 5 min),
     # exclude (the person's own background hosts), hostless (packets without a hostname per 5 min
     # that also count, for calls and games; 0: off), device_cutoffs (device name or IP -> its own
-    # cutoff, e.g. a laptop left on at night), criteria_filter (bool), timing_from_use (bool, default
+    # cutoff, e.g. a laptop left on at night), night_isolated_devices (device names or IPs whose lone
+    # slots between 00:00 and 06:00 do not count: open tabs refreshing on a laptop that did not sleep,
+    # process/LaptopNightRule.md), criteria_filter (bool), timing_from_use (bool, default
     # on with the organisation rule and a cutoff: the criteria's timing features from the in-use
     # slots, daily.TIMING_FEATURES), calibration (report).
     in_use: dict[str, Any] | None = None
@@ -158,6 +160,9 @@ def validate_in_use(in_use: dict[str, Any]) -> None:
     if dc is not None and (not isinstance(dc, dict) or not all(
             isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 50 for k, v in dc.items())):
         raise ValueError("in_use.device_cutoffs: device name or IP -> a whole number from 1 to 50")
+    night = in_use.get("night_isolated_devices")
+    if night is not None and (not isinstance(night, list) or not all(isinstance(d, str) and d.strip() for d in night)):
+        raise ValueError("in_use.night_isolated_devices: a list of device names or IPs")
     hostless = in_use.get("hostless")
     if hostless is not None and (isinstance(hostless, bool) or not isinstance(hostless, int) or hostless < 0):
         raise ValueError("in_use.hostless: packets without a hostname per 5 minutes (0: off)")

@@ -1,7 +1,9 @@
-# Laptop night rule (proposal, not implemented)
+# Laptop night rule
 
 Status 05.12.2026: reviewed by Thierry on 04.12. (PR 73), his points and answers are worked in below.
-Nothing in the code or on the HP has been changed yet.
+Plan steps 1 to 4 are implemented in PR 73 (setting, shared rule in portal, day view and export,
+candidate in `inuse_eval.py`, tests). Not switched on for anyone yet: steps 5 and 6 (check against the
+MacBook's Screen Time, then switch on for Karla on the HP) are still open.
 Background: [BackgroundTraffic.md](BackgroundTraffic.md) (organisation rule, calibration, Screen Time checks).
 
 ## The problem

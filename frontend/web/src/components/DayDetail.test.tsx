@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hourlyInUse, inUseExplanation, orgsInUse } from "./DayDetail";
+import { dropIsolatedNight, hourlyInUse, inUseExplanation, orgsInUse } from "./DayDetail";
 
 describe("in use per device", () => {
   it("counts the same slots as the overview, for packets or organisations", () => {
@@ -32,5 +32,20 @@ describe("in use per device", () => {
     const text = inUseExplanation("orgs", 50, 6, "ok", undefined, { karla_laptop: 11 });
     expect(text).toContain("own cutoff");
     expect(text).toContain("11");
+  });
+
+  it("drops a laptop's lone slots at night, as the overview (laptop night rule)", () => {
+    const at = (...hhmm: string[]) => {
+      const s = Array<number>(288).fill(0);
+      hhmm.forEach((t) => { s[(Number(t.slice(0, 2)) * 60 + Number(t.slice(3))) / 5] = 1; });
+      return s;
+    };
+    const kept = (s: number[]) => s.flatMap((v, i) => (v ? [i] : []));
+    expect(kept(dropIsolatedNight(at("01:00", "02:05", "02:10", "14:00"), 5))).toEqual([25, 26, 168]);
+    expect(kept(dropIsolatedNight(at("05:55", "06:00"), 5))).toEqual([71, 72]);   // neighbour after 06:00 counts
+    expect(kept(dropIsolatedNight(at("00:00"), 5))).toEqual([]);                  // no look into the day before
+    const text = inUseExplanation("orgs", 50, 7, "ok", undefined, { karla_laptop: 7 }, ["karla_laptop"]);
+    expect(text).toContain("For the laptop, a single 5 minutes between 00:00 and 06:00");
+    expect(inUseExplanation("orgs", 50, 7, "ok", undefined, undefined, ["Device 2"])).toContain("For Device 2,");
   });
 });

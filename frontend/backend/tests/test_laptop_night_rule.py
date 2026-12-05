@@ -1,0 +1,219 @@
+"""The laptop night rule (process/LaptopNightRule.md): for listed devices, a lone slot in use between
+00:00 and 06:00 does not count. Open browser tabs on a laptop that did not sleep refresh about once an
+hour and reach just enough organisations for one slot (Karla, night of 01./02.12.)."""
+
+import pandas as pd
+import pytest
+
+from cmn_frontend import api, daily
+from cmn_frontend import inuse_eval as ev
+from cmn_frontend import observed as ob
+from cmn_frontend.profiles import validate_in_use
+
+BINS = ob.BINS_PER_DAY
+
+
+def slot(hhmm: str) -> int:
+    return (int(hhmm[:2]) * 60 + int(hhmm[3:])) // 5
+
+
+def slots(*times: str) -> list[bool]:
+    a = [False] * BINS
+    for t in times:
+        a[slot(t)] = True
+    return a
+
+
+def on(a: list[bool]) -> list[str]:
+    return [f"{i * 5 // 60:02d}:{i * 5 % 60:02d}" for i, x in enumerate(a) if x]
+
+
+def counts(**at: int) -> list[int]:
+    """Organisations per slot, e.g. counts(h0100=7) puts 7 at 01:00."""
+    c = [0] * BINS
+    for k, v in at.items():
+        c[slot(f"{k[1:3]}:{k[3:5]}")] = v
+    return c
+
+
+def activity(laptop: list[int], phone: list[int] | None = None, **extra) -> dict:
+    phone = phone or [0] * BINS
+    per = {"karla_laptop": laptop, "karla_phone": phone}
+    return {"total": [1] * BINS, "orgs": [max(x, y) for x, y in zip(laptop, phone)], "orgs_devices": per,
+            "orgs_version": "v", **extra}
+
+
+# ── the helper ───────────────────────────────────────────────────────────────────────────────
+
+def test_a_lone_night_slot_is_dropped_two_in_a_row_stay():
+    a = slots("01:00", "02:05", "02:10", "03:45")
+    assert on(ob.drop_isolated_night(a)) == ["02:05", "02:10"]
+
+
+def test_daytime_is_unchanged():
+    a = slots("06:00", "09:00", "13:30", "23:55")
+    assert ob.drop_isolated_night(a) == a
+
+
+def test_edges_of_the_window():
+    # neighbours are looked up over the whole day: 05:55 stays when 06:00 is in use
+    assert on(ob.drop_isolated_night(slots("05:55", "06:00"))) == ["05:55", "06:00"]
+    assert on(ob.drop_isolated_night(slots("05:55"))) == []
+    assert on(ob.drop_isolated_night(slots("00:00", "00:05"))) == ["00:00", "00:05"]
+    # never looked up in the day before: a lone 00:00 goes even if 23:55 the day before was in use
+    assert on(ob.drop_isolated_night(slots("00:00"))) == []
+
+
+# ── the portal (observed) ────────────────────────────────────────────────────────────────────
+
+def test_only_listed_devices_lose_their_lone_night_slots():
+    a = activity(counts(h0100=7, h0205=7, h0345=9, h1400=8), counts(h0300=6))
+    cut = {"karla_laptop": 7, "karla_phone": 6}
+    before = ob._orgs_active(a, 7, device_cutoffs=cut)
+    assert on(before) == ["01:00", "02:05", "03:00", "03:45", "14:00"]
+    after = ob._orgs_active(a, 7, device_cutoffs=cut, night_isolated=["karla_laptop"])
+    assert on(after) == ["03:00", "14:00"]            # the phone's check at 03:00 and the laptop by day stay
+
+
+def test_a_device_that_is_not_there_changes_nothing():
+    """With the list set, the slots are built per device (with each device's own hostless packets). For
+    devices that are not listed this gives the same as the combined counts."""
+    host = {"karla_laptop": counts(h0330=400), "karla_phone": counts(h0400=200), "10.42.9.9": counts(h0500=500)}
+    a = activity(counts(h0100=7, h1000=12), counts(h0300=6), orgs_hostless=[max(v) for v in zip(*host.values())],
+                 orgs_hostless_devices=host)
+    for kw in ({}, {"device_cutoffs": {"karla_laptop": 7, "karla_phone": 6}}):
+        assert ob._orgs_active(a, 6, 300, night_isolated=["nobody"], **kw) == ob._orgs_active(a, 6, 300, **kw)
+
+
+def test_hostless_counts_before_the_rule():
+    """A lone night slot that counts only through the laptop's packets without a hostname is dropped too,
+    in the portal and in the export alike; a call over several slots stays."""
+    host = {"karla_laptop": counts(h0200=500, h1500=500, h1505=500)}
+    a = activity(counts(), orgs_hostless=host["karla_laptop"], orgs_hostless_devices=host)
+    act = ob._orgs_active(a, 7, 300, night_isolated=["karla_laptop"])
+    assert on(act) == ["15:00", "15:05"]
+    opts = daily.InUseOptions.of({"rule": "orgs", "cutoff": 7, "hostless": 300,
+                                  "night_isolated_devices": ["karla_laptop"]})
+    exported = daily.active_slots(a, opts)
+    assert on(exported["karla_laptop"].tolist()) == ["15:00", "15:05"]
+
+
+def test_portal_and_export_give_the_same_slots():
+    a = activity(counts(h0010=9, h0015=8, h0400=7, h0555=7, h0600=8, h1200=7), counts(h0130=6, h0300=9))
+    in_use = {"rule": "orgs", "cutoff": 7, "device_cutoffs": {"karla_laptop": 7, "karla_phone": 6},
+              "night_isolated_devices": ["karla_laptop"]}
+    opts = daily.InUseOptions.of(in_use)
+    per_device = daily.active_slots(a, opts)
+    combined = [any(v[i] for v in per_device.values()) for i in range(BINS)]
+    portal = ob._orgs_active(a, 7, device_cutoffs=in_use["device_cutoffs"], night_isolated=["karla_laptop"])
+    assert combined == portal
+    assert on(per_device["karla_laptop"].tolist()) == ["00:10", "00:15", "05:55", "06:00", "12:00"]
+    assert on(per_device["karla_phone"].tolist()) == ["01:30", "03:00"]
+
+
+def test_a_lone_laptop_slot_after_0500_no_longer_ends_the_quiet_window():
+    """Before 05:00 a short use never ends the quiet window; between 05:00 and 06:00 it does, so there the
+    rule moves "back online" to the next real use."""
+    prev = activity(counts(h2200=9, h2205=9))
+    today = activity(counts(h0530=7, h0700=9, h0705=9))
+    cut = {"karla_laptop": 7}
+    q = ob.quiet_window(ob._orgs_active(prev, 7, device_cutoffs=cut), ob._orgs_active(today, 7, device_cutoffs=cut))
+    assert q["quiet_end"] == 5 * 60 + 30
+    q = ob.quiet_window(ob._orgs_active(prev, 7, device_cutoffs=cut, night_isolated=["karla_laptop"]),
+                        ob._orgs_active(today, 7, device_cutoffs=cut, night_isolated=["karla_laptop"]))
+    assert q["quiet_end"] == 7 * 60
+
+
+def test_status_needs_the_counts_per_device():
+    a = activity(counts(h0100=7))
+    plain = {k: v for k, v in a.items() if k != "orgs_devices"}
+    assert ob.orgs_status([a], 7, "v", night_isolated=["karla_laptop"]) == "ok"
+    assert ob.orgs_status([plain], 7, "v", night_isolated=["karla_laptop"]) == "missing"
+    with_host = {**a, "orgs_hostless": [0] * BINS}
+    assert ob.orgs_status([with_host], 7, "v", 300, night_isolated=["karla_laptop"]) == "missing"
+    assert ob.orgs_status([with_host], 7, "v", 300) == "ok"                       # without the rule as before
+
+
+def test_build_reports_the_rule_and_counts_fewer_night_minutes():
+    days = [{"date": "2026-12-02", "phase": "baseline", "complete": True, "metrics": {}}]
+    a = [activity(counts(h0100=7, h0205=7, h0345=9, h1400=8, h1405=8))]
+    cut = {"karla_laptop": 7, "karla_phone": 6}
+    before = ob.build([dict(d) for d in days], a, {}, active_orgs=7, orgs_version="v", device_cutoffs=cut)
+    after_days = [dict(d) for d in days]
+    after = ob.build(after_days, a, {}, active_orgs=7, orgs_version="v", device_cutoffs=cut,
+                     night_isolated=["karla_laptop"])
+    assert after["params"]["active_night_isolated"] == ["karla_laptop"]
+    assert before["params"]["active_night_isolated"] is None
+    assert after_days[0]["observed"]["night_minutes"] == 0.0
+    assert after_days[0]["observed"]["online_hours"] == pytest.approx(10 / 60)
+
+
+# ── profile, export options, person view ─────────────────────────────────────────────────────
+
+def test_profile_setting_is_validated():
+    validate_in_use({"rule": "orgs", "cutoff": 7, "night_isolated_devices": ["karla_laptop", "10.42.0.22"]})
+    for bad in ({"night_isolated_devices": "karla_laptop"}, {"night_isolated_devices": [""]},
+                {"night_isolated_devices": [3]}):
+        with pytest.raises(ValueError):
+            validate_in_use(bad)
+
+
+def test_switching_it_on_recomputes_only_that_person():
+    base = {"rule": "orgs", "cutoff": 7, "device_cutoffs": {"karla_laptop": 7}}
+    plain = daily.InUseOptions.of(base)
+    listed = daily.InUseOptions.of({**base, "night_isolated_devices": ["karla_laptop"]})
+    assert plain.night_isolated == () and listed.night_isolated == ("karla_laptop",)
+    assert plain.signature() != listed.signature()
+    # the signature without the setting is the one every existing day record carries
+    assert plain.signature() == daily.InUseOptions(plain.exclude, False, 7, (("karla_laptop", 7),), 0, True).signature()
+    # the packet rule has no in-use slots for the criteria, so the setting does nothing there
+    assert daily.InUseOptions.of({"rule": "packets", "night_isolated_devices": ["karla_laptop"]}).night_isolated == ()
+
+
+def test_in_use_rule_passes_the_list_on():
+    from cmn_frontend.profiles import Profile
+    p = Profile("karla", "Karla", "gw_karla_a", in_use={"rule": "orgs", "cutoff": 7,
+                                                         "night_isolated_devices": ["karla_laptop"]})
+    assert api.in_use_rule(p)["night_isolated"] == ["karla_laptop"]
+    assert api.in_use_rule(Profile("x", "X", "gw_x"))["night_isolated"] is None
+
+
+def test_the_person_sees_device_numbers_not_names():
+    devs = [{"ip": "10.42.0.21", "label": "karla_phone"}, {"ip": "10.42.0.22", "label": "karla_laptop"}]
+    in_use = {"rule": "orgs", "cutoff": 7, "device_cutoffs": {"karla_phone": 6},
+              "night_isolated_devices": ["karla_laptop"]}
+    tl = {"persona": {"id": "karla", "name": "Karla"}, "profile": {"devices": devs, "in_use": in_use},
+          "days": [], "observed": {"params": {"active_device_cutoffs": {"karla_phone": 6},
+                                              "active_night_isolated": ["karla_laptop"]},
+                                   "flags": [], "tracks": [], "reference": None}}
+    out = api.for_person(tl)
+    assert "karla_laptop" not in str(out)
+    assert out["observed"]["params"]["active_night_isolated"] == ["Device 2"]
+    assert out["observed"]["params"]["active_device_cutoffs"] == {"Device 1": 6}
+    assert [d["label"] for d in out["profile"]["devices"]] == ["Device 1", "Device 2"]
+
+
+# ── the evaluation (inuse_eval) ──────────────────────────────────────────────────────────────
+
+def test_eval_looks_up_neighbours_by_slot_not_by_row():
+    """One row per device and slot with traffic: the next row can be an hour later, a slot without a row
+    had no traffic, and another device's slot is no neighbour."""
+    feat = pd.DataFrame({
+        "date": ["2026-12-02"] * 6,
+        "device": ["laptop", "laptop", "laptop", "laptop", "phone", "laptop"],
+        "slot": [slot("01:00"), slot("02:05"), slot("02:10"), slot("03:45"), slot("03:50"), slot("09:00")],
+        "orgs": [7, 7, 8, 9, 9, 7]})
+    hit = ev.drop_isolated_night_rows(feat, feat["orgs"] >= 7)
+    assert hit.tolist() == [False, True, True, False, False, True]   # the phone row is not listed but also lone
+
+
+def test_eval_has_the_rule_as_a_candidate():
+    rules = [r for r in ev.candidate_rules() if r.night_isolated]
+    assert any(r.name == "orgs >= 7, lone night slots dropped" for r in rules)
+    feat = pd.DataFrame({"date": ["2026-12-02"] * 3, "device": ["laptop"] * 3,
+                         "slot": [slot("01:00"), slot("14:00"), slot("14:05")], "orgs": [7, 7, 7],
+                         **{f: [0, 0, 0] for f in ev.FEATURES if f != "orgs"}})
+    grid = ev.grid_of(["2026-12-02"])
+    rule = next(r for r in rules if r.name == "orgs >= 7, lone night slots dropped")
+    pred = ev.predict(feat, rule, grid)
+    assert not pred[("2026-12-02", slot("01:00"))] and pred[("2026-12-02", slot("14:00"))]
