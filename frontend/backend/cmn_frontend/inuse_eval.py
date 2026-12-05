@@ -93,7 +93,7 @@ def features(dataset: str, first: date, last: date, devices: list[str] | None = 
         files = by_day.get(day, [])
         df = daily.prepare_day(daily.read_traffic(files), day, code) if files else pd.DataFrame()
         df = daily.filter_devices(df, devices) if not df.empty else df
-        f = slot_features(df, day, devices or ())
+        f = slot_features(df, day, devices or (), exclude)
         f.insert(0, "date", day.isoformat())
         frames.append(f)
         print(f"{day}: {len(df)} packets, {len(f)} device slots with traffic", file=sys.stderr)

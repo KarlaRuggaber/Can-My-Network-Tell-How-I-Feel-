@@ -1,9 +1,9 @@
 # Laptop night rule
 
 Status 05.12.2026: reviewed by Thierry on 04.12. (PR 73), his points and answers are worked in below.
-Plan steps 1 to 4 are implemented in PR 73 (setting, shared rule in portal, day view and export,
-candidate in `inuse_eval.py`, tests). Not switched on for anyone yet: steps 5 and 6 (check against the
-MacBook's Screen Time, then switch on for Karla on the HP) are still open.
+Plan steps 1 to 5 are done in PR 73 (setting, shared rule in portal, day view and export, candidate in
+`inuse_eval.py`, tests, and the check against the MacBook's Screen Time, see below). Not switched on for
+anyone yet: step 6 (switch on for Karla on the HP) is still open.
 Background: [BackgroundTraffic.md](BackgroundTraffic.md) (organisation rule, calibration, Screen Time checks).
 
 ## The problem
@@ -106,6 +106,45 @@ organisations), which only Karla can say was real or not.
 
 The quiet window does not change on any of these days: all dropped slots lie before 05:00, where the
 window already ignores them. Neither Karla nor Thierry has `hostless` set today.
+
+## Check against Screen Time (05.12.)
+
+Karla's MacBook Screen Time for 02.–04.12. (hourly bars read from the screenshots; they add up to the
+shown day totals: 6 h 51, 5 h 49, 9 h 17). The MacBook shows no use at all between 01:00 and 08:00 on
+any of the three days, and 7 minutes at 00:xx on 03.12.
+
+Features from `inuse_eval features gw_karla_a --from 2026-12-02 --to 2026-12-04 --devices 10.42.0.22
+--exclude <her 43 calibrated hosts>`, in a separate container on the HP (branch code mounted read-only,
+all data read-only, no network, `/tmp/night-eval`). The laptop is not on the VPN, so only the 49 hours in
+which it had traffic at home are judged (11 of them used, 18 of them between 00:00 and 06:00, 1 of those
+used). An hour counts as used from 1 minute of Screen Time.
+
+**Bug found on the way:** `inuse_eval.features` accepted `--exclude` but never passed it to
+`slot_features`, so a person's calibrated hosts were counted anyway (on 02.12. about 5 organisations
+more per slot than the portal). Fixed in this PR with a test; after the fix the evaluation's counts
+match the portal's day record slot for slot (02.12., 00:00–06:00).
+
+| Laptop rule | False alarms (hours) | of these 00–06 | Missed (hours) | Minutes in use on these hours (Screen Time 335) |
+| --- | --- | --- | --- | --- |
+| organisations ≥ 7 (today) | 14 | 4 | 0 | 480 |
+| **≥ 7, laptop night rule** | **10** | **0** | **0** | **460** |
+| ≥ 8 | 5 | 1 | 1 | 405 |
+| ≥ 8, laptop night rule | 4 | 0 | 1 | 400 |
+| ≥ 7, lone slots dropped all day (not implemented) | 4 | 0 | 2 | 380 |
+
+- **The night rule does what it should:** all 4 night false alarms go (02.12. 01, 02, 03 o'clock,
+  03.12. 04 o'clock), and the real use at 00:xx on 03.12. stays. Nothing is missed.
+- **What it leaves:** 10 false-alarm hours outside 00:00–06:00, in the early morning (06:10, and 07:xx
+  on all three days, before Karla starts using the MacBook at 08:00) and in the evening (17:55–22:45).
+  Most of these are lone slots too, so the same tabs are refreshing while the laptop lies unused, just
+  outside the window.
+- **Raising the cutoff to 8** removes most of them but misses an hour of real use (and fits these
+  three days only).
+- **Dropping lone laptop slots all day** would take the false alarms from 10 to 4, but misses 2 hours
+  of real use and is a different rule from the one agreed. A question for Thierry, not part of this PR.
+
+Caveat: three days, one laptop, read by eye from the bars. The 06:00–08:00 slots matter for the quiet
+window ("back online"), so the morning is the part worth a second look.
 
 ## Implementation plan
 

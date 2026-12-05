@@ -617,8 +617,13 @@ day view in `DayDetail.tsx`) and in the export (`daily.active_slots`) alike, and
 `inuse_eval.py` ("orgs >= k, lone night slots dropped"; score a laptop on its own with `--devices`).
 
 On Karla's records it would drop all three slots on 02.12. and the lone 04:00 slot on 03.12., and keep
-the real use just after midnight on 03.12. Not switched on yet: first `inuse_eval.py` against the
-MacBook's Screen Time for 02.–04.12.
+the real use just after midnight on 03.12. Against the MacBook's Screen Time for 02.–04.12. (49 hours
+with traffic): false alarms 14 → 10, all 4 between 00:00 and 06:00 gone, nothing missed; the rest are
+lone refreshes in the early morning and evening, outside the window (LaptopNightRule.md). Not switched
+on yet.
+
+`inuse_eval.features` did not pass `--exclude` on (a person's calibrated hosts were counted anyway);
+fixed on 05.12., its counts now match the portal's day records.
 
 
 ## Limitations
