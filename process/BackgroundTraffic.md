@@ -604,6 +604,32 @@ almost 01:00). On 30.11. the iOS refresh at 05:00 ends the night in both layers:
 05:02 instead of about 07:00.
 
 
+## Laptop night rule (05.12.)
+
+On the night of 01./02.12. Karla's MacBook counted as in use at 01:00, 02:05 and 03:45 while she was
+asleep: open browser tabs (LinkedIn, MediaMarkt, Vivenu, Galaxus) refreshing about once an hour reached
+7 to 9 organisations, just enough for the laptop's cutoff of 7. The Sunday calibration could not learn
+them, since those tabs were not open then. Details, alternatives and Thierry's review:
+[LaptopNightRule.md](LaptopNightRule.md).
+
+**The rule (opt-in per profile, `in_use.night_isolated_devices`):** for the listed devices, a slot in
+use between 00:00 and 06:00 counts only when the slot right before or after it, on the same device, is
+in use too. Neighbours are looked up over the whole day (05:55 stays when 06:00 is in use), never in the
+day before. It runs per device after the hostless packets, in the portal (`observed._orgs_active`, the
+day view in `DayDetail.tsx`) and in the export (`daily.active_slots`) alike, and is a candidate in
+`inuse_eval.py` ("orgs >= k, lone night slots dropped", applied only to the devices named with
+`--night-devices`, or to the only device in the features; otherwise not scored).
+
+On Karla's records it would drop all three slots on 02.12. and the lone 04:00 slot on 03.12., and keep
+the real use just after midnight on 03.12. Against the MacBook's Screen Time for 02.–04.12. (49 hours
+with traffic): false alarms 14 → 10, all 4 between 00:00 and 06:00 gone, nothing missed; the rest are
+lone refreshes in the early morning and evening, outside the window (LaptopNightRule.md). Not switched
+on yet.
+
+`inuse_eval.features` did not pass `--exclude` on (a person's calibrated hosts were counted anyway);
+fixed on 05.12., its counts now match the portal's day records.
+
+
 ## Limitations
 
 - **Single-service use stays the main weakness.** Even with `hostless`, messaging, studying and short

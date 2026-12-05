@@ -33,7 +33,7 @@ from . import sources as based_on   # the route function `sources` below would s
 from .notes import NoteStore
 from .groundtruth import blocks_on_day, day_summary, load_devices, load_plan, phase_by_day
 from .personas import PHASE_LABEL, persona_meta
-from .profiles import Device, Profile, ProfileStore, attention_summary
+from .profiles import Device, Profile, ProfileStore, attention_summary, carry_in_use, resolve_devices
 from .settings import PRODUCT_NAME, Settings, load_settings
 from .store import DayStore
 
@@ -119,14 +119,16 @@ def in_use_rule(p: Profile) -> dict[str, Any]:
     `version` is the signature the person's day records must carry (their own excluded hosts)."""
     iu = p.in_use or {}
     rule = iu.get("rule")
-    packets = {"rule": "packets", "cutoff": 0, "version": None, "hostless": 0, "device_cutoffs": None}
+    packets = {"rule": "packets", "cutoff": 0, "version": None, "hostless": 0, "device_cutoffs": None,
+               "night_isolated": None}
     if rule == "packets" or (rule is None and p.persona):
         return packets
     cutoff = int(iu.get("cutoff") or observed.active_orgs() or (observed.DEFAULT_ACTIVE_ORGS if rule == "orgs" else 0))
     if cutoff <= 0:
         return packets
     return {"rule": "orgs", "cutoff": cutoff, "version": orgs.signature(iu.get("exclude") or ()),
-            "hostless": int(iu.get("hostless") or 0), "device_cutoffs": iu.get("device_cutoffs") or None}
+            "hostless": int(iu.get("hostless") or 0), "device_cutoffs": iu.get("device_cutoffs") or None,
+            "night_isolated": (p.resolved_in_use or {}).get("night_isolated_devices") or None}
 
 
 def orgs_cutoff(p: Profile) -> int:
@@ -201,11 +203,12 @@ def build_timeline(profile: Profile, settings: Settings, cfg: fasl.FaslConfig,
                          lambda k: labels.get(k, k),
                          reference=typical_reference(settings, profile, reference_source, age_band, can_see,
                                                      rule=observed.effective_rule(activity, rule["cutoff"], rule["version"],
-                                                                                  rule["hostless"], rule["device_cutoffs"])),
+                                                                                  rule["hostless"], rule["device_cutoffs"],
+                                                                                  rule["night_isolated"] or ())),
                          day_types=day_types, focus=clinical.get("focus"), normals=clinical.get("normals"),
                          changes=care_mod.change_flags_on(care.get("clinical")),   # one rule: the care plan's (K5)
                          active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"],
-                         device_cutoffs=rule["device_cutoffs"])
+                         device_cutoffs=rule["device_cutoffs"], night_isolated=rule["night_isolated"])
     if obs.get("reference") is not None:
         obs["reference"]["available"] = list(REFERENCE_SOURCES)
     if help_sites is not None:                                   # professionals: which site it was
@@ -260,7 +263,7 @@ def _reference_values(p: Profile, settings: Settings) -> tuple[dict[str, list[fl
                  for d in days}
     out = observed.build(days, [rec.get("activity") for _, rec in records], {}, day_types=day_types,
                          active_orgs=rule["cutoff"], orgs_version=rule["version"], active_hostless=rule["hostless"],
-                         device_cutoffs=rule["device_cutoffs"])
+                         device_cutoffs=rule["device_cutoffs"], night_isolated=rule["night_isolated"])
     mode = p.reference_mode
     vals = observed.track_values(
         days, lambda d: d["complete"] and d["observed"]["has_data"] and d["observed"]["day_type"] != "away_period"
@@ -505,6 +508,16 @@ def person_device_names(profile_devices: list[dict[str, Any]], keys: Any,
     return {k: f"Device {i + 1}" for i, k in enumerate(dict.fromkeys(order))}
 
 
+def in_use_device_keys(in_use: dict[str, Any] | None, devices: list[dict[str, Any]],
+                       all_devices: bool = True) -> list[str]:
+    """The devices a person's in-use settings name (their own cutoff, the laptop night rule, resolved to
+    the day records' keys): numbered right after the profile's devices by person_device_names, the same
+    way in every view (overview, person list, day view)."""
+    iu = in_use or {}
+    night, _ = resolve_devices(iu.get("night_isolated_devices"), devices, all_devices)
+    return sorted(set(iu.get("device_cutoffs") or {}) | set(night))
+
+
 def person_devices(profile_devices: list[dict[str, Any]], cutoff_keys: Any = ()) -> list[dict[str, str]]:
     """The profile's device list as the person sees it: one entry per device ("Device 1", ... as in
     person_device_names; a phone with a WiFi and a VPN address is one device), no addresses."""
@@ -520,17 +533,22 @@ def for_person(tl: dict[str, Any]) -> dict[str, Any]:
     suggest symptoms (no expectation or placebo effect). The second period is called "Recent".
     """
     tl = dict(tl)
-    cutoffs = ((tl.get("observed") or {}).get("params") or {}).get("active_device_cutoffs")
-    if cutoffs:    # device names of scripted runs name the condition: renamed as in the day view
-        names = person_device_names(tl["profile"].get("devices") or [], (), cutoff_keys=cutoffs)
-        tl["observed"] = {**tl["observed"], "params": {**tl["observed"]["params"],
-                          "active_device_cutoffs": {names[k]: v for k, v in cutoffs.items()}}}
+    params = (tl.get("observed") or {}).get("params") or {}
+    cutoffs = params.get("active_device_cutoffs")
+    night = params.get("active_night_isolated")
+    if cutoffs or night:    # device names of scripted runs name the condition: renamed as in the day view
+        names = person_device_names(tl["profile"].get("devices") or [], (),
+                                    cutoff_keys=sorted(set(cutoffs or {}) | set(night or [])))
+        renamed = {"active_device_cutoffs": {names[k]: v for k, v in cutoffs.items()} if cutoffs else cutoffs,
+                   "active_night_isolated": [names[k] for k in night] if night else night}
+        tl["observed"] = {**tl["observed"], "params": {**tl["observed"]["params"], **renamed}}
     tl["persona"] = {"id": tl["persona"]["id"], "name": tl["persona"]["name"], "source": "",
                      "scripted": False, "condition": "", "summary": "", "profile": None,
                      "baseline_profile": None, "expected": {}, "episode": None}
     # in_use names the devices and holds the hosts learned on the calibration night (the rule
     # itself is in observed.params), so it stays with clinicians and parents
-    cutoff_keys = ((tl["profile"].get("in_use") or {}).get("device_cutoffs") or {})
+    cutoff_keys = in_use_device_keys(tl["profile"].get("in_use"), tl["profile"].get("devices") or [],
+                                     tl["profile"].get("all_devices", True))
     tl["profile"] = {**tl["profile"], "persona": None, "has_plan": False, "source": "", "in_use": None,
                      "devices": person_devices(tl["profile"].get("devices") or [], cutoff_keys),
                      "phase_labels": {"baseline": "Usual weeks", "current": "Recent"}}
@@ -744,7 +762,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             if person:     # source and device names of scripted runs name the condition
                 cfg_json.update(source="", persona=None, in_use=None,
                                 devices=person_devices(cfg_json.get("devices") or [],
-                                                       (p.in_use or {}).get("device_cutoffs") or {}))
+                                                       in_use_device_keys(p.in_use, cfg_json.get("devices") or [],
+                                                                          p.all_devices)))
             out.append({"id": p.id, "name": p.name, "condition": "" if person else meta["condition"],
                         "source": "" if person else p.source, "scripted": False if person else meta["scripted"], "n_days": len(days), "config": cfg_json,
                         "first_day": days[0].isoformat() if days else None,
@@ -912,7 +931,8 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
             activity = {k: v for k, v in activity.items() if k != "site_visits"}   # never crisis sites for the person
             names = person_device_names([{"ip": d.ip, "label": d.label} for d in p.devices],
                                         [k for key in PER_DEVICE_FIELDS for k in activity.get(key) or {}],
-                                        cutoff_keys=in_use_rule(p)["device_cutoffs"] or ())
+                                        cutoff_keys=in_use_device_keys(p.in_use, [{"ip": d.ip, "label": d.label}
+                                                                                  for d in p.devices], p.all_devices))
             activity["devices"] = {names[d]: v for d, v in activity.get("devices", {}).items()}
             for key in PER_DEVICE_FIELDS[1:]:
                 if key in activity:
@@ -1165,19 +1185,25 @@ def create_app(settings: Settings | None = None, llm_client: Any = None,
                  "assigned_to": assigned.get(ip, [])} for ip in ips]
 
     def _save(body: ProfileBody, pid: str, old: Profile | None) -> dict[str, Any]:
+        devices = [Device(d.ip.strip(), d.label.strip()) for d in body.devices]
+        # in_use is set by calibrate.py, not by the form: kept while the source stays the same; the laptop
+        # night rule's devices follow their addresses, and the ones that no longer match are reported
+        source_names = {ip: d["device"] for ip, d in load_devices(settings.devices_csv).items()
+                        if d.get("dataset") == body.source and d.get("device")}       # as export_dataset
+        in_use, dropped = (carry_in_use(old.in_use, old.devices, devices, body.all_devices, pid, old.all_devices,
+                                        source_names)
+                           if old and old.source == body.source else (None, []))
         p = Profile(id=pid, name=body.name.strip(), source=body.source, all_devices=body.all_devices,
-                    devices=[Device(d.ip.strip(), d.label.strip()) for d in body.devices],
+                    devices=devices,
                     baseline_first=body.baseline_first or None, baseline_last=body.baseline_last or None,
                     persona=old.persona if old and old.source == body.source else None,
-                    reference=body.reference or None,
-                    # set by calibrate.py, not by the form: kept while the source stays the same
-                    in_use=old.in_use if old and old.source == body.source else None)
+                    reference=body.reference or None, in_use=in_use)
         try:
             profiles.upsert(p)
         except ValueError as e:
             raise HTTPException(422, str(e))
         pending = not any(True for _ in DayStore(settings.cache_dir).days(p.cache_name))
-        return {**p.to_json(), "pending": pending}
+        return {**p.to_json(), "pending": pending, "night_isolated_dropped": dropped}
 
     @app.post("/api/profiles")
     def create_profile(body: ProfileBody, user: auth.User = Depends(multi_user)) -> dict[str, Any]:

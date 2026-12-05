@@ -172,14 +172,14 @@ def tasks(settings: Settings, datasets: list[str] | None) -> list[tuple]:
     # a whole-source profile also names the devices (real people are not in the runner's devices.csv)
     out: list[tuple] = [(ds, None, ds,
                          ({d.ip: d.label or d.ip for d in whole[ds].devices} or None) if ds in whole else None,
-                         whole[ds].in_use if ds in whole else None) for ds in sources]
+                         whole[ds].resolved_in_use if ds in whole else None) for ds in sources]
     seen = set()
     for p in profiles:
         if p.view_key == "all" or p.source not in sources or p.cache_name in seen:
             continue
         seen.add(p.cache_name)
         out.append((p.source, p.device_ips, p.cache_name, {d.ip: d.label or d.ip for d in p.devices},
-                    p.in_use))
+                    p.resolved_in_use))
     return out
 
 
