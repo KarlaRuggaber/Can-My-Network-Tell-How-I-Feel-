@@ -249,11 +249,13 @@ def _sites(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str], bins: 
 
 
 def prepare_day(df: pd.DataFrame, day: date, code: MetricCode,
-                options: InUseOptions = NO_OPTIONS) -> pd.DataFrame:
+                options: InUseOptions = NO_OPTIONS, kinds: Any = None) -> pd.DataFrame:
     """Timestamp normalisation, day filter, hostname enrichment, background removal (as the page).
 
     With options.criteria_filter (real people, opt-in), the phone's mail/calendar sync and operating
-    system services are removed as well, so the timing and sleep criteria see the person's use."""
+    system services are removed as well, so the timing and sleep criteria see the person's use.
+    With `kinds` (sites.Categories, the variant CMN_CRITERIA_SITE_KINDS) each row gets its website's kind
+    (sites.site_kinds) for the criteria."""
     if df.empty:
         return df
     df = df.copy()
@@ -268,6 +270,8 @@ def prepare_day(df: pd.DataFrame, day: date, code: MetricCode,
     if options.criteria_filter and not df.empty:
         df = df.loc[~orgs.criteria_background_mask(df, options.exclude)]
     df = df.dropna(subset=["Timestamp"]).sort_values("Timestamp")
+    if kinds is not None:
+        df[sites.SITE_KIND_COL] = sites.site_kinds(df, kinds)
     return df
 
 
@@ -438,13 +442,14 @@ def _prev_evening(prev_files: list[Path] | None, day: date, code: MetricCode, ip
 
 def compute_day(files: list[Path], day: date, history: pd.DataFrame, code: MetricCode,
                 ip_to_device: dict[str, str], ips: list[str] | None = None,
-                options: InUseOptions = NO_OPTIONS, prev_files: list[Path] | None = None) -> dict[str, Any]:
+                options: InUseOptions = NO_OPTIONS, prev_files: list[Path] | None = None,
+                kinds: Any = None) -> dict[str, Any]:
     """The day record. `prev_files`: the day before's partitions from 22:00 (prev_evening_files), for the
-    night window of sleep onset and wake; None when that day has no partitions."""
+    night window of sleep onset and wake; None when that day has no partitions. `kinds`: see prepare_day."""
     prev_all, prev_used = _prev_evening(prev_files, day, code, ip_to_device, ips, options)
     raw = read_partitions(files)
     n_raw = int(len(raw))
-    df_day = prepare_day(raw, day, code, options)
+    df_day = prepare_day(raw, day, code, options, kinds)
     del raw
     local_ips = local_ip_counts(df_day)
     df_day = filter_devices(df_day, ips)

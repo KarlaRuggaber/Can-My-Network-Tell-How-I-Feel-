@@ -37,6 +37,8 @@ for scripted personas, the expected outcomes.
 
 from __future__ import annotations
 
+import dataclasses
+
 import base64
 import binascii
 import hashlib
@@ -665,6 +667,8 @@ def build_context(tl: dict[str, Any], cfg: fasl.FaslConfig, person_view: bool,
     (professionals' services and sites are added to it separately: services_context, sites_context);
     the routine's device names as the person wrote them, and (clinicians and parents only) the clinical
     setup and the day notes."""
+    if tl.get("criteria") is not None:   # the criteria this person is scored with (fasl.person_config)
+        cfg = dataclasses.replace(cfg, criteria=tl["criteria"])
     configured = [c for c in fasl.CRIT_KEYS if cfg.configured(c)]
     if person_view:   # everyday descriptions instead of the metric code's technical labels
         metric_labels = {**metric_labels, **PLAIN_METRICS}

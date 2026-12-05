@@ -86,6 +86,25 @@ def partitions_by_day(dataset_dir: Path) -> dict[date, list[Path]]:
     return out
 
 
+_SITE_KINDS: dict = {}     # "cats": sites.Categories when the site-kinds variant is on (site_kinds)
+
+
+def site_kinds(home: Path) -> None:
+    """Variant: give the criteria the portal's site classification (frontend/backend/cmn_frontend/sites.py), in this
+    process only. `home` holds what is known about hostnames: site_lists.sqlite (the public lists, built locally) and,
+    if there is one, site_categories.json (stored answers of a model). Each day's rows then get the column
+    metrics.common.SITE_KIND_COL, so a site of kind "social" counts as a network in F1_DistinctSocial and
+    F2_MeanSocialDurSec, next to the thesis list; chat and productivity stay on the thesis lists. The app's files are
+    not changed."""
+    backend = Path(__file__).resolve().parents[2] / "frontend" / "backend"
+    if str(backend) not in sys.path:
+        sys.path.insert(0, str(backend))
+    import metrics.common as common
+    from cmn_frontend import sites
+    _SITE_KINDS["cats"] = sites.Categories.load(Path(home), common)
+    _SITE_KINDS["sites"] = sites
+
+
 def load_day(files: list[Path], day: date) -> pd.DataFrame:
     """The page's `_load_day_dataframe_cached`: read, derive Timestamp, keep the day, add hostnames, drop background."""
     frames = []
@@ -104,6 +123,8 @@ def load_day(files: list[Path], day: date) -> pd.DataFrame:
     out["Hour"] = out["Timestamp"].dt.hour
     out = drop_background(enrich_with_hostnames(out))
     out = out.dropna(subset=["Timestamp"]).sort_values("Timestamp")
+    if "cats" in _SITE_KINDS:
+        out[_SITE_KINDS["sites"].SITE_KIND_COL] = _SITE_KINDS["sites"].site_kinds(out, _SITE_KINDS["cats"])
     return out
 
 

@@ -13,7 +13,11 @@ from datetime import datetime
 # Constants / curated sets used by feature resolvers
 # ──────────────────────────────────────────────────────────────────────────────
 
-MSG_PORTS = [5222, 5223, 443]  # XMPP / TLS (most chats multiplex on 443)
+# XMPP and XMPP over TLS. The thesis also had 443 here ("most chats multiplex on 443"), but 443 is all HTTPS, so
+# every web page counted as chat: on the gateway run 150 of about 155 "distinct social" domains a day
+# (F1_DistinctSocial) and most of the upstream "chat" rate (C2_F4) were ordinary web traffic
+# (profiles/thesis-alignment.md B13). Chat over 443 is found by its domain (SOCIAL_SLDS).
+MSG_PORTS = [5222, 5223]
 
 SOCIAL_SLDS = {
     "facebook.com","fbcdn.net","instagram.com","whatsapp.com","snapchat.com",
@@ -57,9 +61,41 @@ PRODUCTIVITY_SHARED_HOSTS = {
 }
 
 
+# Variant (05.12., profiles/thesis-alignment.md "Site kinds in the criteria"): the caller may add a column with the
+# kind of each row's website from the portal's site classification (frontend/backend/cmn_frontend/sites.py: the
+# thesis lists, public lists, stored answers of a model). Then a site of kind "social" also counts as a social network
+# for F1_DistinctSocial and F2_MeanSocialDurSec (social_site_mask); chat and productivity stay on the thesis lists (the
+# evaluation of 05.12. in process/AISiteCategories.md: counted as chat or productivity, the kinds turned C2 the wrong
+# way). Without the column (the thesis app, the evaluation's default) nothing changes.
+SITE_KIND_COL = "SiteKind"
+
+
+def _kind_is(df: pd.DataFrame, kind: str) -> pd.Series | bool:
+    if df is None or SITE_KIND_COL not in df.columns:
+        return False
+    return (df[SITE_KIND_COL] == kind).fillna(False).astype(bool)
+
+
+def social_mask(df: pd.DataFrame) -> pd.Series:
+    """Rows to a social or messaging site where people write: SLD in SOCIAL_SLDS (the thesis list). The basis of
+    chat_mask; the site kinds do not count here (variant evaluated 05.12., process/AISiteCategories.md: a network's
+    video servers counted as chat turned C2 the wrong way)."""
+    mask = pd.Series(False, index=df.index)
+    if "SLD" in df.columns:
+        mask |= df["SLD"].isin(SOCIAL_SLDS)
+    return mask
+
+
+def social_site_mask(df: pd.DataFrame) -> pd.Series:
+    """Rows to a social network in the wider sense, for the "how many networks, how long" metrics (F1, F2):
+    social_mask, or (variant) a site of kind "social", whose content servers count as well."""
+    return social_mask(df) | _kind_is(df, "social")
+
+
 def productivity_mask(df: pd.DataFrame) -> pd.Series:
     """Rows that count as a productivity-site hit (C2_F6): SLD in PRODUCTIVITY_SLDS, and for the
-    shared domains in PRODUCTIVITY_SHARED_HOSTS only their productivity hosts."""
+    shared domains in PRODUCTIVITY_SHARED_HOSTS only their productivity hosts. The site kind "work_study" does not
+    count (variant evaluated 05.12.: it cost the SAD persona C2)."""
     if df is None or df.empty or "SLD" not in df.columns:
         return pd.Series(False, index=getattr(df, "index", None), dtype=bool)
     sld = df["SLD"]
@@ -519,10 +555,8 @@ def circular_std_minutes(timestamps: List[datetime]) -> float | None:
     return float(std_rad * (1440.0/(2*np.pi)))
 
 def chat_mask(df: pd.DataFrame) -> pd.Series:
-    """Heuristic chat subset: social SLDs OR known messaging ports."""
-    mask = pd.Series(False, index=df.index)
-    if "SLD" in df.columns:
-        mask |= df["SLD"].isin(SOCIAL_SLDS)
+    """Heuristic chat subset: social sites (social_mask) OR known messaging ports."""
+    mask = social_mask(df)
     if "Destination Port" in df.columns:
         mask |= df["Destination Port"].isin(MSG_PORTS)
     return mask
@@ -954,6 +988,36 @@ def find_night_idle_gap(df: pd.DataFrame, min_gap_min: int = 30, day=None,
     return best if best else (None, None, None)
 
 
+def longest_inactivity_hours(df: pd.DataFrame, day=None, prev: pd.DataFrame | None = None) -> float:
+    """Longest pause between two packets, in hours (C1 LongestInactivityHours, the basis of C4_F4).
+
+    The thesis took it within the calendar day, so a quiet night was cut at midnight: the pause from the
+    evening's last packet to 00:00 was lost, and a night without any packet before 00:00 started only there
+    (profiles/thesis-alignment.md B14). With `prev` (the day before's rows from 22:00, prev_evening) the pauses
+    run from 22:00 of the day before, as the night window of C4_F1/C4_F2 does: from that evening's last packet,
+    or from 22:00 when the devices were already quiet then. With `day` but without `prev` (the day before is not
+    known: a person's first day, a day after an outage) they run from 00:00 of `day`, as that night window does then;
+    the calendar-day value (the thesis', without `day` and `prev`) would put 2 to 4 h next to 8 h nights in one
+    history (review of PR 76). A pause after the day's last packet never counts: the night after belongs to the next day."""
+    if df is None or "Timestamp" not in df.columns:
+        return np.nan
+    ts = pd.to_datetime(df["Timestamp"], errors="coerce").dropna()
+    if prev is not None:
+        if day is None:
+            day = ts.min() if not ts.empty else None
+        if day is not None:
+            start = pd.Timestamp(day).normalize() - pd.Timedelta(hours=24 - NIGHT_FROM_HOUR)
+            before = pd.to_datetime(prev["Timestamp"], errors="coerce").dropna() if "Timestamp" in prev.columns else ts.iloc[:0]
+            ts = pd.concat([pd.Series([start]), before[before >= start], ts], ignore_index=True)
+    elif day is not None:
+        ts = pd.concat([pd.Series([pd.Timestamp(day).normalize()]), ts], ignore_index=True)
+    ts = ts.sort_values()
+    if ts.shape[0] < 2:
+        return np.nan
+    gaps_s = np.diff(ts.values).astype("timedelta64[s]").astype(int)
+    return float(np.max(gaps_s) / 3600.0) if gaps_s.size else np.nan
+
+
 def wake_after_0400_min(wake: pd.Timestamp, day=None) -> float:
     """Minutes from 04:00 of the day to the wake (0 before 04:00)."""
     day = pd.Timestamp(day if day is not None else wake).normalize()
@@ -1168,7 +1232,7 @@ def _fn_post_chat_count(df: pd.DataFrame, *_):
     up_mask = outbound_mask(df)
     small = (df["Length"].fillna(0) <= 300)
     msgp = df["Destination Port"].isin(MSG_PORTS) if "Destination Port" in df.columns else False
-    sldp = df["SLD"].isin(SOCIAL_SLDS) if "SLD" in df.columns else False
+    sldp = social_mask(df)
     mask = (up_mask & small & (msgp | sldp))
     return (float(int(mask.sum())), {})
 
@@ -1257,7 +1321,7 @@ def _fn_negative_self_search_ratio(df: pd.DataFrame, *_):
 def _fn_social_outgoing_share_upstream(df: pd.DataFrame, *_):
     if "SLD" not in df.columns:
         return (np.nan, {})
-    soc = df[df["SLD"].isin(SOCIAL_SLDS)]
+    soc = df[social_mask(df)]
     if soc.empty:
         return (np.nan, {})
     if {"Source IP","Destination IP","Length"}.issubset(soc.columns):

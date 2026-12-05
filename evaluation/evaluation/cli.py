@@ -12,6 +12,8 @@ def cmd_daily(args) -> int:
     from . import daily
     if args.peer_external:
         daily.peer_external()
+    if args.site_kinds:
+        daily.site_kinds(Path(args.site_kinds).expanduser())
     days = None
     if args.day:
         days = [daily.parse_day(d) for d in args.day]
@@ -52,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--last", help="last day")
     d.add_argument("--peer-external", action="store_true",
                    help="variant: count the peer stack (10.43.0.0/24) as internet, so calls and games are up/download")
+    d.add_argument("--site-kinds", metavar="HOME",
+                   help="variant: the portal's site classification in the criteria (social, work_study), from HOME "
+                        "(site_lists.sqlite, site_categories.json), e.g. ~/cmn-data/site-lists")
     d.set_defaults(func=cmd_daily)
     c = sub.add_parser("compare", help="baseline vs. clinical phase per persona, against expectations.yaml")
     c.add_argument("--eval", default="~/cmn-data/eval", help="folder with <dataset>.daily.csv")
@@ -66,8 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--rule", choices=["median-p90", "p90-sd"], default="median-p90",
                    help="median-p90: mu 0 at the baseline median, 1 at its 90th percentile; "
                         "p90-sd: 0 at the 90th percentile, 1 one SD further")
-    k.add_argument("--scope", choices=["pooled", "per-dataset"], default="pooled",
-                   help="pooled: one config from all baselines; per-dataset: one per persona from its own baseline")
+    k.add_argument("--scope", choices=["pooled", "per-dataset", "people"], default="pooled",
+                   help="pooled: one config from all baselines; per-dataset: one per persona from its own baseline; "
+                        "people: the C4 the portal scores real people with (fasl_config_people.json)")
     k.add_argument("--out", help="config file (pooled; default: the app's fasl_config_gateway.json) or folder "
                                  "(per-dataset; default: evaluation/configs/own-<rule>/)")
     k.set_defaults(func=cmd_calibrate)
