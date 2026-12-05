@@ -41,6 +41,8 @@ python3 -m evaluation compare --config ../app_pcap_to_dsm5/app/fasl_config_gatew
 # stricter rule: add --rule p90-sd to calibrate
 # variant: calls and games to the peer stack (10.43.0.0/24) counted as internet up/download
 python3 -m evaluation daily --peer-external --first 2026-10-25 --last 2026-11-22 --out ~/cmn-data/eval-peer
+python3 -m evaluation daily --site-kinds ~/cmn-data/site-lists --out ~/cmn-data/eval-kinds   # variant: site classification in the criteria
+python3 -m evaluation calibrate --eval ~/cmn-data/eval-kinds --scope people   # -> app_pcap_to_dsm5/app/fasl_config_people.json (C1, C4 for real people; a table with --site-kinds)
 python3 -m evaluation compare --eval ~/cmn-data/eval-peer --out ~/cmn-data/eval-peer/report.md
 ```
 
@@ -53,6 +55,7 @@ python3 -m evaluation compare --eval ~/cmn-data/eval-peer --out ~/cmn-data/eval-
 - **Change of a metric:** Cliff's d = P(clinical > baseline) − P(clinical < baseline); |d| ≥ 0.33 (medium effect) counts as a change. It is rank-based, so outliers and skewed metrics (packet counts) don't dominate, and it works with 14 vs. 14 days. The run of 13.11 had only 4 clinical days and was preliminary; the final result (27.11) is below.
 - **Verdict** against `expectations.yaml`: *as expected*, *opposite*, *no change*, and for metrics that should stay put *unchanged (ok)* or *changed (expected none)*.
 - **Two configs** (thesis-alignment §4): the original thesis config (`fasl_config.json`) shows how the Dataset-B tuning transfers; a calibrated gateway config (tuned on the baseline days only) shows whether the logic works once calibrated. The calibration is a separate decision.
+- **Site-kinds variant** (`--site-kinds HOME`): the portal's site classification (process/AISiteCategories.md) in the criteria: a site of kind "social" counts as a network in `F1_DistinctSocial` and `F2_MeanSocialDurSec`, next to the thesis list; chat and productivity stay on the thesis lists. HOME holds the public lists (`site_lists.sqlite`) and the stored model answers (`site_categories.json`), if any. Result of 05.12. (process/AISiteCategories.md): counted as chat and productivity (first version) the kinds turned C2 the wrong way for MDD and SAD; for the networks only they leave every criterion as with the thesis lists.
 - **Peer variant** (`--peer-external`): the app counts upload/download only between a private and a public address. The runner's calls and games go to the peer stack on the gateway (10.43.0.0/24, private), so the app ignores them in every up/down metric (`up_bytes_today`, `F4_DownUpRatio`, `C6_F4`, …); with real Zoom/Discord servers they would count. The variant treats that network as public in the evaluation process only (the app is unchanged). Over the whole run (25.10–22.11) it changes the up/down metrics, not the criteria: `F4_DownUpRatio` goes from *opposite* to *no change* (MDD) and *as expected* (SAD).
 
 ## Results (live run 25.10–22.11, run of 27.11)
@@ -125,7 +128,7 @@ SAD (student → social-anxiety-moderate):
 - **Bands from the baseline days only** (26.10–08.11), never from the clinical phase.
 - **One-sided, open bands** (outer end 1e9): a value far beyond the indicator point stays μ ≈ 1 (B4).
 - **Directions as the thesis defines them**, which fixes C1_F1 and C1_F7 (B9).
-- **C4_F2 left out** (artifact, B3); its weight goes to `C4_F1` onset delay (.35) and `C4_F5` nocturnal micro-sessions (.30).
+- **C4 as the thesis has it** in the gateway and own-baseline configs (C4_F2 back since its night window crosses midnight, B3). Real people get another C4 and a new `F1_DistinctSocial` band (`--scope people`, thesis-alignment §4 item 2).
 - **C6 added** with the DEFAULT_CFG weights; `C6_F9` has no values in the run and is left out (its weight moves to `C6_F8`).
 - **Core = C1 + C2** (B2). **C9** stays out of the gate and is reported as a flag (B8), with the portal's threshold (`observed.sensitive_metrics`, imported): a day is flagged when any measurable C9 metric is above the person's baseline (mean + 2 SD, or above zero when it was always 0 before); `C9_F4` is not measurable and never counts. Every report has that line. Two differences to note: this is stricter than thesis-alignment §4, which shows *any* crisis-line hit; and it is not the portal's flag in every detail, since the portal takes the baseline from complete days only and drops a hit without a matching site visit, so a borderline day can differ.
 - Two rules, because there is no clinical data to tune on: `median-p90` (μ = 0 at the baseline median, 1 at its 90th percentile) and `p90-sd` (0 at the 90th percentile, 1 one SD further).

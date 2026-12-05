@@ -235,6 +235,52 @@ def day_sites(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str] | No
     return out
 
 
+# ── Site kinds in the criteria (variant, 05.12.) ─────────────────────────────────────────────
+
+# With CMN_CRITERIA_SITE_KINDS=1 the export gives the thesis metrics the kind of each row's website, as the column
+# metrics.common.SITE_KIND_COL: a site of kind "social" counts as a social network for F1_DistinctSocial (C1) and
+# F2_MeanSocialDurSec, next to the thesis list; chat and productivity stay on the thesis lists (evaluated 05.12.,
+# process/AISiteCategories.md). A day is computed again when one
+# of its sites gets another of these kinds (kinds_of), e.g. after the hourly classifier answered. Off by default:
+# profiles/thesis-alignment.md "Site kinds in the criteria" has the evaluation on the scripted personas.
+SITE_KIND_COL = "SiteKind"                    # as metrics.common.SITE_KIND_COL
+CRITERIA_KINDS = ("social",)
+
+
+def criteria_kinds_on() -> bool:
+    return os.environ.get("CMN_CRITERIA_SITE_KINDS", "") in ("1", "true", "yes")
+
+
+def _clean_names(df_day: pd.DataFrame) -> tuple[np.ndarray, list[str | None]]:
+    """Codes per row and the cleaned hostname per code, as day_sites cleans them (None: no site)."""
+    codes, names = pd.factorize(df_day["ResolvedHost"])
+    heads = orgs.cname_heads(df_day)
+    clean: list[str | None] = []
+    for n in names:
+        h = orgs.normalise_host(n)
+        h = orgs._head(h, heads) if h else None
+        clean.append(clean_host(h) if h and orgs.counted_organisation(h) is not None else None)
+    return codes, clean
+
+
+def site_kinds(df_day: pd.DataFrame, cats: "Categories") -> pd.Series:
+    """Per row the kind of its website when it is one of CRITERIA_KINDS, else None (also DNS rows: a lookup is no
+    visit)."""
+    if df_day.empty or "ResolvedHost" not in df_day.columns:
+        return pd.Series([None] * len(df_day), index=df_day.index, dtype=object)
+    codes, clean = _clean_names(df_day)
+    kind = [k if c and (k := cats.of(c)) in CRITERIA_KINDS else None for c in clean]
+    out = np.array(kind + [None], dtype=object)[codes]
+    out[orgs.is_dns(df_day)] = None
+    return pd.Series(out, index=df_day.index, dtype=object)
+
+
+def kinds_of(hosts: Iterable[str], cats: "Categories") -> dict[str, str]:
+    """{host: kind} of the hosts with one of CRITERIA_KINDS: stored with a day record, so the export sees when a
+    site of that day got another kind."""
+    return {h: k for h in sorted(hosts) if (k := cats.of(h)) in CRITERIA_KINDS}
+
+
 # ── Stored answers ───────────────────────────────────────────────────────────────────────────
 
 class SiteStore:

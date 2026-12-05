@@ -56,8 +56,10 @@ def test_timing_features_come_from_the_slots_in_use(tmp_path):
     assert a["LongestInactivityHours"] < 0.1 and a["ActiveNightMinutes"] >= 150
     # in-use slots: idle from 10:00 to 22:00, ten minutes of use at night, asleep after 00:20
     assert 11.9 < b["LongestInactivityHours"] < 12.1 and b["ActiveNightMinutes"] == 10
-    assert a["C4_F1_OnsetDelayFrom2200Min"] > 400                # all traffic: the first 30-minute gap after 04:59
+    # all traffic: no pause of 30 minutes at night (the thesis took 04:59 -> 22:00 of the same day, B3)
+    assert a["C4_F1_OnsetDelayFrom2200Min"] is None and a["C4_F2_WakeAfter0400Min"] is None   # NaN in the record
     assert 135 <= b["C4_F1_OnsetDelayFrom2200Min"] <= 145         # in use: asleep at 00:20
+    assert 300 <= b["C4_F2_WakeAfter0400Min"] <= 301              # ... and awake at 09:00
     assert a["C6_F8_FirstActivityMin"] < 245 and 540 <= b["C6_F8_FirstActivityMin"] <= 541   # 04:0x vs 09:00
     assert a["C4_F7_DaytimeIdleRatio0818"] < 0.6 and b["C4_F7_DaytimeIdleRatio0818"] > 0.85
     # what was used is counted on all traffic, unchanged
@@ -92,3 +94,29 @@ def test_each_device_keeps_only_its_own_slots_in_use():
     assert keep.tolist() == [True, True, False, False, False]  # the laptop's background in that slot goes
     dc = daily.InUseOptions.of({"rule": "orgs", "cutoff": 6, "device_cutoffs": {"phone": 10}})
     assert not daily.in_use_rows(df, DAY, bins, {PHONE: "phone", "10.42.2.30": "laptop"}, dc).any()
+
+
+def _use_file(tmp_path, day, hhmm, minutes):
+    """Use of 8 sites every minute for `minutes` from hhmm, in a partition named after its start."""
+    t0 = datetime.combine(day, datetime.min.time()) + timedelta(hours=int(hhmm[:2]), minutes=int(hhmm[2:]))
+    rows = [_dns(t0, h, f"9.9.9.{i + 1}") for i, h in enumerate(SITES)]
+    for m in range(minutes):
+        rows += [r for i in range(len(SITES)) for r in _pkt(t0 + timedelta(minutes=m, seconds=5 * i), f"9.9.9.{i + 1}")]
+    p = tmp_path / f"gw_test_real__{day:%Y%m%d}_{hhmm}.parquet"
+    pd.DataFrame(rows).to_parquet(p, index=False)
+    return p
+
+
+def test_the_night_window_starts_the_evening_before(tmp_path):
+    code = daily.load_metric_code(load_settings().app_dir)
+    prev_day = DAY - timedelta(days=1)
+    prev = [_use_file(tmp_path, prev_day, "2000", 30), _use_file(tmp_path, prev_day, "2300", 30)]
+    files = [_use_file(tmp_path, DAY, "0730", 60)]
+    assert daily.prev_evening_files(prev) == prev[1:]                 # only partitions from 22:00
+    names = {PHONE: "phone"}
+    alone = daily.compute_day(files, DAY, history_frame([]), code, names, [PHONE])["metrics"]
+    both = daily.compute_day(files, DAY, history_frame([]), code, names, [PHONE],
+                             prev_files=daily.prev_evening_files(prev))["metrics"]
+    assert alone["C4_F1_OnsetDelayFrom2200Min"] is None               # quiet since 00:00 at least: onset unknown
+    assert 89 <= both["C4_F1_OnsetDelayFrom2200Min"] <= 90             # asleep at 23:29
+    assert alone["C4_F2_WakeAfter0400Min"] == both["C4_F2_WakeAfter0400Min"] == 210.0   # awake at 07:30

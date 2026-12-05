@@ -127,9 +127,27 @@ def test_build_config_drops_constant_metrics_and_keeps_weight_sum():
     cols["C6_F9_ActivationDelayVsBase28d"] = [np.nan] * 14
     cfg = calibrate.build_config(pd.DataFrame(cols), "median-p90", "test")
     assert list(cfg["C6"]) == ["C6_F8_FirstActivityMin"] and cfg["C6"]["C6_F8_FirstActivityMin"]["w"] == 1.0
-    assert "C4_F2_WakeAfter0400Min" not in cfg["C4"] and cfg["core_symptoms"] == ["C1", "C2"]
+    # C4 as the thesis has it (C4_F2 back since the night window crosses midnight, B3)
+    assert list(cfg["C4"])[0] == "C4_F2_WakeAfter0400Min" and cfg["core_symptoms"] == ["C1", "C2"]
     assert sum(s["w"] for s in cfg["C1"].values()) == pytest.approx(1.0)
     assert cfg["C9"] == {} and "C6_F9_ActivationDelayVsBase28d" in cfg["_calibration"]["left_out"]
+
+
+def test_people_config_c4_without_f2_and_f5_and_a_new_f1_band():
+    cols = {m: np.linspace(1, 14, 14) for ms in calibrate.SPEC.values() for m in ms}
+    cols.update({m: np.linspace(1, 14, 14) for m in calibrate.PEOPLE_C4})
+    thesis = {"C1": {"F1_DistinctSocial": {"w": 0.25, "bom": "", "mf": {"type": "tri", "lo": 20.0, "mid": 80.0,
+                                                                        "hi": 80.0, "invert": False}},
+                     "F6_Fano": {"w": 0.10, "bom": "", "mf": {"type": "tri", "lo": 100.0, "mid": 1000.0,
+                                                              "hi": 1000.0, "invert": False}}}}
+    cfg = calibrate.build_people(pd.DataFrame(cols), "median-p90", "test", thesis)
+    assert set(cfg) == {"C1", "C4", "_calibration"}
+    assert list(cfg["C4"])[0] == "C4_F1_OnsetDelayFrom2200Min"
+    assert not {"C4_F2_WakeAfter0400Min", "C4_F5_NocturnalMicroSessionCount0106"} & set(cfg["C4"])
+    assert sum(s["w"] for s in cfg["C4"].values()) == pytest.approx(1.0)
+    f1 = cfg["C1"]["F1_DistinctSocial"]
+    assert f1["w"] == 0.25 and f1["mf"]["hi"] == 7.5 and f1["mf"]["mid"] < 7.5      # fewer networks is worse
+    assert cfg["C1"]["F6_Fano"] == thesis["C1"]["F6_Fano"]                           # the rest of C1: the thesis's
 
 
 def test_c9_flag_line_lists_hit_days_per_phase():

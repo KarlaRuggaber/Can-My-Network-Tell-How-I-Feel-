@@ -14,8 +14,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 112.7,
-        "hi": 156.5,
+        "mid": 4.0,
+        "hi": 5.0,
         "invert": false
       }
     },
@@ -82,8 +82,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 6.0,
-        "hi": 7.0,
+        "mid": 7.0,
+        "hi": 8.5,
         "invert": false
       }
     },
@@ -93,37 +93,37 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 6842.04,
-        "hi": 8572.76,
+        "mid": 1382.2,
+        "hi": 1828.06,
         "invert": false
       }
     }
   },
   "C4": {
-    "C4_F1_OnsetDelayFrom2200Min": {
-      "w": 0.49,
+    "C4_F2_WakeAfter0400Min": {
+      "w": 0.65,
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 145.706,
-        "mid": 168.928,
+        "lo": 154.353,
+        "mid": 279.1,
         "hi": 1000000000.0,
         "invert": false
       }
     },
     "C4_F4_SleepDurationZAbs30d": {
-      "w": 0.28,
+      "w": 0.2,
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 0.937385,
-        "mid": 1.43348,
+        "lo": 0.902223,
+        "mid": 1.24177,
         "hi": 1000000000.0,
         "invert": false
       }
     },
     "C4_F7_DaytimeIdleRatio0818": {
-      "w": 0.07,
+      "w": 0.05,
       "bom": "",
       "mf": {
         "type": "tri",
@@ -134,7 +134,7 @@
       }
     },
     "C4_F8_NightDayTrafficRatioBytes": {
-      "w": 0.21,
+      "w": 0.15,
       "bom": "",
       "mf": {
         "type": "tri",
@@ -186,8 +186,8 @@
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 0.0001855,
-        "mid": 0.0002825,
+        "lo": 0.000219,
+        "mid": 0.00024805,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -204,9 +204,7 @@
     "baseline_days": 14,
     "left_out": [
       "C2_F6_ProductivityHits",
-      "C4_F5_NocturnalMicroSessionCount0106",
-      "C6_F9_ActivationDelayVsBase28d",
-      "C4_F2_WakeAfter0400Min (artifact, thesis-alignment B3)"
+      "C6_F9_ActivationDelayVsBase28d"
     ],
     "note": "bands from baseline days only; C9 is reported as a flag outside the gate"
   }

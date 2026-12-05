@@ -25,7 +25,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from metrics.base_features import compute_daily_base_record  # noqa: E402
-from metrics.common import drop_background, enrich_with_hostnames  # noqa: E402
+from metrics.common import NIGHT_FROM_HOUR, drop_background, enrich_with_hostnames, prev_evening  # noqa: E402
 from metrics.criterion1 import Criterion1  # noqa: E402
 from metrics.criterion2 import Criterion2  # noqa: E402
 from metrics.criterion3 import Criterion3  # noqa: E402
@@ -86,6 +86,25 @@ def partitions_by_day(dataset_dir: Path) -> dict[date, list[Path]]:
     return out
 
 
+_SITE_KINDS: dict = {}     # "cats": sites.Categories when the site-kinds variant is on (site_kinds)
+
+
+def site_kinds(home: Path) -> None:
+    """Variant: give the criteria the portal's site classification (frontend/backend/cmn_frontend/sites.py), in this
+    process only. `home` holds what is known about hostnames: site_lists.sqlite (the public lists, built locally) and,
+    if there is one, site_categories.json (stored answers of a model). Each day's rows then get the column
+    metrics.common.SITE_KIND_COL, so a site of kind "social" counts as a network in F1_DistinctSocial and
+    F2_MeanSocialDurSec, next to the thesis list; chat and productivity stay on the thesis lists. The app's files are
+    not changed."""
+    backend = Path(__file__).resolve().parents[2] / "frontend" / "backend"
+    if str(backend) not in sys.path:
+        sys.path.insert(0, str(backend))
+    import metrics.common as common
+    from cmn_frontend import sites
+    _SITE_KINDS["cats"] = sites.Categories.load(Path(home), common)
+    _SITE_KINDS["sites"] = sites
+
+
 def load_day(files: list[Path], day: date) -> pd.DataFrame:
     """The page's `_load_day_dataframe_cached`: read, derive Timestamp, keep the day, add hostnames, drop background."""
     frames = []
@@ -104,6 +123,8 @@ def load_day(files: list[Path], day: date) -> pd.DataFrame:
     out["Hour"] = out["Timestamp"].dt.hour
     out = drop_background(enrich_with_hostnames(out))
     out = out.dropna(subset=["Timestamp"]).sort_values("Timestamp")
+    if "cats" in _SITE_KINDS:
+        out[_SITE_KINDS["sites"].SITE_KIND_COL] = _SITE_KINDS["sites"].site_kinds(out, _SITE_KINDS["cats"])
     return out
 
 
@@ -129,7 +150,11 @@ def compute_dataset(dataset_dir: Path, days: list[date] | None = None, log=_log)
         today = compute_daily_base_record(df_day)
         today["Date"] = pd.Timestamp(d)
         history = pd.DataFrame(rows).sort_values("Date") if rows else pd.DataFrame(columns=["Date"])
-        aux_ctx = {"today_row": today, "ALL_DAILY": history}
+        # the night window of sleep onset and wake (C4) starts at 22:00 the day before
+        prev = [p for p in by_day.get(d - timedelta(days=1), [])
+                if int(_PARTITION_RE.search(p.name).group(2)[:2]) >= NIGHT_FROM_HOUR]
+        aux_ctx = {"today_row": today, "ALL_DAILY": history,
+                   "prev_evening": prev_evening(load_day(prev, d - timedelta(days=1))) if prev else None}
         aux_ctx.update({k: today.get(v) for k, v in AUX_KEYS.items()})
         for crit in criteria:
             try:

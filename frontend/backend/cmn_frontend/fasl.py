@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -314,6 +314,18 @@ def load_config(path: Path) -> FaslConfig:
         core=[str(c) for c in core],
         criteria={c: dict(raw.get(c) or {}) for c in CRIT_KEYS},
     )
+
+
+def person_config(cfg: FaslConfig, people: Path | None, scripted: bool) -> FaslConfig:
+    """The config a person is scored with. Scripted personas: `cfg` as it is, their profiles follow the original
+    thesis. Everyone else: the criteria in `people` (fasl_config_people.json, made by `python -m evaluation calibrate
+    --scope people`: C4 without C4_F2, with sleep onset and night checks; profiles/thesis-alignment.md §4) replace
+    `cfg`'s; without that file `cfg` as it is."""
+    if scripted or people is None or not Path(people).is_file():
+        return cfg
+    raw = json.loads(Path(people).read_text(encoding="utf-8"))
+    criteria = {**cfg.criteria, **{c: dict(raw[c]) for c in CRIT_KEYS if c in raw}}
+    return replace(cfg, criteria=criteria)
 
 
 def score_days(rows: Iterable[Mapping[str, Any]], cfg: FaslConfig) -> list[dict[str, Any]]:

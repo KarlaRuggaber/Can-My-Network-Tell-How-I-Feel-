@@ -39,7 +39,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .base_features import compute_daily_base_record
-from .common import drop_background, enrich_with_hostnames
+from .common import NIGHT_FROM_HOUR, drop_background, enrich_with_hostnames, prev_evening
 from .criterion1 import Criterion1
 from .criterion2 import Criterion2
 from .criterion3 import Criterion3
@@ -102,10 +102,15 @@ def available_days(processed_dir: str | Path, base_names: Iterable[str]) -> list
 
 
 def fingerprint_for_day(processed_dir: str | Path, base_names: Iterable[str], day) -> str:
-    """md5 over the day's partition files (name|size|mtime): changes when the ingest adds or rewrites one."""
-    parts = []
+    """md5 over the day's partition files and the day before's from 22:00 (name|size|mtime; the night window
+    of sleep onset and wake starts then): changes when the ingest adds or rewrites one. The "night" tag
+    recomputes the days cached before the night window crossed midnight."""
+    day = pd.to_datetime(day).normalize()
+    prev = day - pd.Timedelta(days=1)
+    parts = ["night:22-12"]
     for bn in base_names:
-        for p in day_partition_files(processed_dir, bn, day):
+        files = [p for p in day_partition_files(processed_dir, bn, prev) if partition_start(p).hour >= NIGHT_FROM_HOUR]
+        for p in files + day_partition_files(processed_dir, bn, day):
             try:
                 s = os.stat(p)
             except OSError:
@@ -165,12 +170,15 @@ def safe_read_parquet(fp: str, columns: list[str] | None = None) -> pd.DataFrame
             return None
 
 
-def read_dataset_day(processed_dir: str | Path, base_name: str, day) -> pd.DataFrame:
-    """One dataset's rows of a calendar day (local time), only the columns the metrics use."""
+def read_dataset_day(processed_dir: str | Path, base_name: str, day, from_hour: int = 0) -> pd.DataFrame:
+    """One dataset's rows of a calendar day (local time), only the columns the metrics use; with
+    `from_hour` only the partitions from that hour on."""
     day = pd.to_datetime(day).normalize()
     nxt = day + pd.Timedelta(days=1)
     frames = []
     for fp in day_partition_files(processed_dir, base_name, day):
+        if from_hour and partition_start(fp).hour < from_hour:
+            continue
         dfp = safe_read_parquet(fp, _columns_in(fp))
         if dfp is None:
             continue
@@ -190,9 +198,9 @@ def read_dataset_day(processed_dir: str | Path, base_name: str, day) -> pd.DataF
     return df
 
 
-def load_day(processed_dir: str | Path, base_names: Iterable[str], day) -> pd.DataFrame:
-    """The selection's rows of a day, with hostnames and without machine background."""
-    frames = [f for f in (read_dataset_day(processed_dir, bn, day) for bn in base_names) if not f.empty]
+def load_day(processed_dir: str | Path, base_names: Iterable[str], day, from_hour: int = 0) -> pd.DataFrame:
+    """The selection's rows of a day, with hostnames and without machine background (from `from_hour`)."""
+    frames = [f for f in (read_dataset_day(processed_dir, bn, day, from_hour) for bn in base_names) if not f.empty]
     if not frames:
         return pd.DataFrame(columns=EMPTY_DAY_COLUMNS)
     df = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
@@ -215,7 +223,9 @@ def compute_day_record(processed_dir: str | Path, base_names: list[str], day,
     release_memory()
     rec["Date"] = pd.to_datetime(day).normalize()
     history = pd.DataFrame(history_rows or [])
-    aux_ctx = dict(today_row=rec, ALL_DAILY=history)
+    # the night window of sleep onset and wake (C4) starts at 22:00 the day before
+    prev = load_day(processed_dir, base_names, pd.to_datetime(day).normalize() - pd.Timedelta(days=1), NIGHT_FROM_HOUR)
+    aux_ctx = dict(today_row=rec, ALL_DAILY=history, prev_evening=prev_evening(prev) if not prev.empty else None)
     for cls in CRITERIA:
         try:
             metrics = cls().compute(df, rec, aux_ctx, history)

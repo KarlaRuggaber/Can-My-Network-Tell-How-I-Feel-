@@ -31,7 +31,8 @@ counted as a self-harm forum (`C9_F4` counted every `reddit.com` packet; fixed o
 5. **Shown to professionals only** (`users professional <name> on`): the assistant gets the sites by kind, and visits to
    help sites that are on no list are added to the mental-health visits.
 
-It changes no score, no flag and not the "in use" count (trackers are part of why that works). There is no "harmful"
+It changes no score, no flag and not the "in use" count (trackers are part of why that works); since 05.12. the criteria
+can use it as a variant, off by default (`CMN_CRITERIA_SITE_KINDS`, see "Site kinds in the criteria" below). There is no "harmful"
 category: without labels nobody could say how often it is wrong.
 
 ## The false marker in the thesis metric (`C9_F4`)
@@ -272,3 +273,90 @@ hostnames where the model named no service.
 1. For what no list and no name decides: perhaps the title of the homepage (one more request to the site, only with consent).
 2. Test that on other new sites. 3. More people's sites, with their consent. 4. The same test with the
 local model. 5. Review and deploy.
+
+## Site kinds in the criteria (variant, 05.12.)
+
+The thesis criteria know social and messaging sites only from `SOCIAL_SLDS` (23 domains, matched on the last two labels),
+and work and study from `PRODUCTIVITY_SLDS`. Port 443 used to make every web page "chat" (thesis-alignment B13); without
+it, `F1_DistinctSocial` is about 5 a day, and a network or messenger on no list is invisible to C1, C2, C5 and C7.
+
+- **What it does:** with `CMN_CRITERIA_SITE_KINDS=1` the export gives each row the kind of its website
+  (`sites.site_kinds`, column `metrics.common.SITE_KIND_COL`). A site of kind "social" then counts as a social network
+  for `F1_DistinctSocial` (C1) and `F2_MeanSocialDurSec` (`common.social_site_mask`), next to the thesis list. Chat
+  (`social_mask`, `chat_mask`) and productivity hits stay on the thesis lists. That is the result of the evaluation
+  below; the first version also counted "social" as chat and "work_study" as productivity. Without the column the
+  thesis code behaves as before.
+- **Late answers:** the classifier runs an hour after the export. Each day record keeps the kinds of its sites
+  (`site_kinds`); when one of them changes, that day is computed again. The days after it stay (review of PR 76):
+  the kinds count only in F1 and F2, and no later day reads those from its history. Switching the variant on or off
+  recomputes every day, and the evaluation's tables (computed without kinds) are not used.
+- **Consent:** only the sites of people who agreed are sent to a model; other people's sites get a kind from the
+  lists or from an answer that someone else's consent brought. Nothing of theirs is sent.
+- **Evaluation:** `python -m evaluation daily --site-kinds HOME` does the same for the scripted personas (HOME holds
+  `site_lists.sqlite` and, if there is one, `site_categories.json`). With the public lists alone it changes nothing:
+  on 03.11. (insomnia persona) they know 4 social sites, all already on the thesis list, and 145 of the 271 sites stay
+  unknown, among them TikTok's, Reddit's media and LinkedIn's hosts.
+
+### Result with the model's answers (05.12.)
+
+The three personas' 581 hostnames that no list decided (all 29 days, cleaned as for the portal, no time or device)
+went to Haiku 5.5 through the portal's classifier on the HP: every host answered, $0.06. 83 social (52 of them content
+servers of TikTok, Reddit, Instagram, Facebook, Discord, LinkedIn or walls.io), 27 work and study (Slack, Atlassian,
+Asana, GitHub, Office, arXiv, Scholar), 103 unknown. The answers stay on the laptop (`~/cmn-data/site-lists`), not in
+the portal's store. Recomputed 25.10.–22.11., compared with the run on the thesis lists (`~/cmn-data/eval-0512` and
+`eval-kinds`):
+
+- **Metrics:** 13 of 85 change for each persona, all on the social, chat or productivity masks. `F1_DistinctSocial`
+  rises from about 5 to 11–15 a day, `C6_F5_PostChatCount` about 3.5-fold, `C2_F6_ProductivityHits` from 0 (insomnia)
+  or a few thousand to 50,000–140,000, `C2_F4_MeanUpstreamRateBps` about 2.5-fold. The insomnia persona now has
+  productivity hits at all (it had none: its work sites are on no thesis list).
+- **What gets better:** MDD `C2_F6_ProductivityHits` goes down more clearly (Cliff's d −0.37 → −0.74),
+  `C2_F3_ChatSessionCount` stays "down as expected" (−0.56 → −0.60).
+- **What gets worse:** MDD `C2_F4_MeanUpstreamRateBps` was meant to fall (less posting) and now rises (−0.24 → +0.56,
+  opposite). The social content servers count as chat, so watching more TikTok and Reddit video in the clinical phase
+  sends more upstream bytes (acknowledgements, telemetry) inside "chat sessions". The same happens to SAD
+  `C2_F7_SocialOutgoingShareUp` (opposite, +0.48 → +0.59) and `C2_F6` (now "up", expected unchanged).
+- **Criteria (own baseline, median-p90, days L ≥ θ baseline → clinical):**
+
+  | Persona | Criterion | Thesis lists | With site kinds |
+  | --- | --- | --- | --- |
+  | MDD (expected C2 present) | C2 | 2 → 5 | 2 → 0 |
+  | MDD | C1 | 2 → 6, present | 1 → 6, present |
+  | SAD (expected C2 elevated) | C2 | 3 → 6, present | 2 → 2 |
+  | SAD | C1 | 0 → 1 | 1 → 1 |
+  | Insomnia | all | unchanged | unchanged |
+
+  Episodes: none in either run (MDD 2 of 9 present with the core, as before). Pooled baseline: MDD C2 3 → 3 becomes
+  1 → 1; SAD C2 1 → 0 stays; the thesis config gives 0 days everywhere in both runs.
+- **Why:** a site's kind is not the thesis's notion of chat. The thesis lists name places where people write; the
+  kind "social" also covers the video and image servers of a network, where people mostly watch.
+
+### Narrower: site kinds for the networks only (05.12.)
+
+Second run: "social" counts only where the thesis asks how many networks and how long (`F1_DistinctSocial`,
+`F2_MeanSocialDurSec`); chat on the thesis list. Recomputed (`~/cmn-data/eval-kinds-net`), with "work_study" still as
+productivity: exactly 3 of 85 metrics differ from the thesis lists (F1, F2, `C2_F6_ProductivityHits`), every chat metric
+is identical. Since only these columns differ, the two parts were separated by putting them into the thesis-list
+tables one at a time (`eval-kinds-f1`, `eval-kinds-prod`; exact, no other column depends on them). Own baseline,
+days L ≥ θ baseline → clinical:
+
+| Persona | Criterion | Thesis lists | Broad (first run) | F1/F2 and productivity | F1/F2 only | Productivity only |
+| --- | --- | --- | --- | --- | --- | --- |
+| MDD | C2 | 2 → 5 | 2 → 0 | 2 → 4 | 2 → 5 | 2 → 4 |
+| MDD | C1 | 2 → 6, present | 1 → 6, present | 1 → 6, present | 1 → 6, present | 2 → 6, present |
+| SAD | C2 | 3 → 6, present | 2 → 2 | 2 → 3 | 3 → 6, present | 2 → 3 |
+| SAD | C1 | 0 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 0 → 1 |
+| Insomnia | C2 | 2 → 2 | 2 → 2 | 2 → 1 | 2 → 2 | 2 → 1 |
+
+Pooled baseline the same picture: F1/F2 only leaves C2 as with the thesis lists (MDD 3 → 3), productivity costs it
+(MDD 1 → 1). `F1_DistinctSocial` keeps its effect for MDD (d −0.71 → −0.70) at about 2.5 times the count (5 → 12–14
+networks a day, more like a real person's). The work sites raise the productivity hits about 25-fold, and SAD's go up
+in the clinical phase (d +0.34, expected unchanged; the persona studies more).
+
+- **Result:** the site kinds no longer harm the criteria when they count for the networks only; they do not improve
+  detection on the personas either (C1 ±1 baseline day, no episode changes). Productivity from the site kinds harms C2
+  and is not used. The code is now this version (F1/F2 only).
+- **Decision (05.12.):** on for the real people (`frontend/deploy/portal-export-real`), where networks on no thesis
+  list (Bluesky, Threads and Discord's media, all classified "social" for the personas) would otherwise be invisible
+  to F1. The simulated people keep the thesis lists: their records come from the evaluation tables, and the portal
+  shows them as the thesis computes them. The code's default stays off.

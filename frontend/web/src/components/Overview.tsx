@@ -348,6 +348,7 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
   const uStart = usualRange(obs, "quiet_start");
   const uEnd = usualRange(obs, "quiet_end");
 
+  // the legends are <div>s, not <p>s: the "?" is a <details>, which may not sit in a paragraph
   const rangeKeys = (typicalFirst: boolean) => {
     const usual = <span key="u"><i className="key-usual" /> usual range ({whose} own usual weeks, mean ± 1 SD)</span>;
     const typical = hasRef ? <span key="t"><i className="key-typical" /> typical range (other people's usual weeks, middle two thirds)</span> : null;
@@ -410,13 +411,13 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
         <p className="sub">{person ? "" : "The longest stretch without use overlapping 00:00–06:00; a short check at night does not end it. "}
           Asleep, away or switched off look the same from the network: this is not sleep. And the reverse: someone can sleep
           badly or lie awake without touching a device.</p>
-        <p className="sub band-key">
+        <div className="sub band-key">
           <span><i className="key-bar" /> quiet: went quiet → back online</span>
           {rangeKeys(purpose === "assessment")}
           {baselineKey}
           <span><i className="kdot kdot-night" /> use during the quiet window</span>
           {!person && <span><i className="key-bar key-bar-diff" /> clearly different from the usual{hasRef ? " or typical" : ""} range</span>}
-        </p>
+        </div>
         <QuietWindows tl={tl} days={days} person={person} different={quietDifferent} selectedDay={selectedDay} onSelectDay={onSelectDay} />
       </Collapsible>
 
@@ -426,11 +427,11 @@ function Charts({ tl, person, selectedDay, onSelectDay, focus }: {
           {allOpen ? "Close all" : "Open all"}
         </button>
       </div>
-      <p className="sub band-key">
+      <div className="sub band-key">
         {rangeKeys(purpose === "assessment")}
         {baselineKey}
         {differentKey}
-      </p>
+      </div>
       <p className="chart-drag-hint phone-only">Showing the last 7 days. Drag a chart sideways for earlier days; all open rows move together.</p>
       <div className="track-rows">
         {rows.map((t) => {

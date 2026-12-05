@@ -14,8 +14,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 140.0,
-        "hi": 158.5,
+        "mid": 5.0,
+        "hi": 6.0,
         "invert": false
       }
     },
@@ -82,8 +82,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 7.6,
-        "hi": 14.0,
+        "mid": 10.2,
+        "hi": 17.5,
         "invert": false
       }
     },
@@ -93,8 +93,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 8071.79,
-        "hi": 9666.77,
+        "mid": 2162.41,
+        "hi": 2701.37,
         "invert": false
       }
     },
@@ -111,24 +111,13 @@
     }
   },
   "C4": {
-    "C4_F1_OnsetDelayFrom2200Min": {
-      "w": 0.35,
+    "C4_F2_WakeAfter0400Min": {
+      "w": 0.65,
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 157.092,
-        "mid": 196.658,
-        "hi": 1000000000.0,
-        "invert": false
-      }
-    },
-    "C4_F5_NocturnalMicroSessionCount0106": {
-      "w": 0.3,
-      "bom": "",
-      "mf": {
-        "type": "tri",
-        "lo": 0.0,
-        "mid": 1.0,
+        "lo": 316.441,
+        "mid": 422.174,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -138,8 +127,8 @@
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 0.629484,
-        "mid": 1.55854,
+        "lo": 0.681419,
+        "mid": 1.65297,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -208,8 +197,8 @@
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 0.0002605,
-        "mid": 0.0002775,
+        "lo": 0.0002535,
+        "mid": 0.0002816,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -225,8 +214,7 @@
     "source": "own baseline: gw_social_anxiety_a",
     "baseline_days": 14,
     "left_out": [
-      "C6_F9_ActivationDelayVsBase28d",
-      "C4_F2_WakeAfter0400Min (artifact, thesis-alignment B3)"
+      "C6_F9_ActivationDelayVsBase28d"
     ],
     "note": "bands from baseline days only; C9 is reported as a flag outside the gate"
   }

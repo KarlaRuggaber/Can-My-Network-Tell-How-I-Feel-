@@ -19,10 +19,10 @@ import logging
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from . import daily
+from . import daily, sites
 from .groundtruth import load_devices
 from .partitions import day_signature, list_datasets, partition_start, partitions_by_day
 from .settings import Settings, load_settings
@@ -67,9 +67,11 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
         devices = {ip: d["device"] for ip, d in load_devices(settings.devices_csv).items()
                    if d.get("dataset") == dataset}
     names_sig = names_signature(devices)
+    # the variant with the site classification in the criteria (sites.criteria_kinds_on)
+    kinds = _criteria_kinds(settings) if sites.criteria_kinds_on() else None
     table_path = settings.daily_tables / f"{dataset}.daily.csv"
-    # the evaluation's tables hold whole-source metrics: only usable without a device filter
-    table = {} if ips or options.criteria_filter else daily.load_daily_table(table_path)
+    # the evaluation's tables hold whole-source metrics without site kinds: only usable without a device filter
+    table = {} if ips or options.criteria_filter or kinds is not None else daily.load_daily_table(table_path)
     table_mtime = table_path.stat().st_mtime if table else 0.0
     table_sig = f"{table_mtime:.0f}" if table else ""
     first_table_day = min(table) if table else None
@@ -86,27 +88,37 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             stats["skipped"] += 1
             continue
         files = by_day[day]
-        sig = day_signature(files)
+        # the night window of sleep onset and wake starts at 22:00 the day before (C4)
+        prev_files = daily.prev_evening_files(by_day.get(day - timedelta(days=1), []))
+        sig = day_signature(prev_files + files)
         newest = max((p.stat().st_mtime for p in files), default=0.0)
         use_table = day in table and table_mtime >= newest
         source = "table" if use_table else "computed"
         cached = store.load(name, day)
-        if (not dirty and cached and cached.get("signature") == sig
+        same = (not dirty and cached and cached.get("signature") == sig
                 and cached.get("code_version") == version and cached.get("source") == source
                 and cached.get("in_use_signature") == opt_sig
                 and cached.get("names_signature") == names_sig
-                and (source == "computed" or cached.get("table_signature") == table_sig)):
+                and (source == "computed" or cached.get("table_signature") == table_sig))
+        same_kinds = bool(cached) and cached.get("site_kinds") == (None if kinds is None else sites.kinds_of(
+            ((cached.get("activity") or {}).get("sites") or {}), kinds))
+        if same and same_kinds:
             stats["cached"] += 1
             history.append(cached)
             continue
+        # Only the kinds changed (the hourly classifier answered): this day is computed again, the later ones stay.
+        # The kinds count only in F1_DistinctSocial and F2_MeanSocialDurSec, which no later day reads from its
+        # history (that holds onset, longest inactivity and first activity).
+        kinds_only = bool(same) and not same_kinds
         t0 = time.monotonic()
         if use_table:
             rec = daily.activity_for_day(files, day, code, devices, options)
             rec["metrics"] = table[day]
             stats["imported"] += 1
         else:
-            dirty = True  # later computed days see a changed history
-            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options)
+            dirty = dirty or not kinds_only  # later computed days see a changed history
+            rec = daily.compute_day(files, day, history_frame(history), code, devices, ips, options, prev_files,
+                                    kinds)
             stats["computed"] += 1
         last_start = max((partition_start(p) for p in files), default=None)
         rec.update({
@@ -119,6 +131,8 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
             "code_version": version,
             "in_use_signature": opt_sig,
             "names_signature": names_sig,
+            "site_kinds": None if kinds is None else sites.kinds_of(((rec.get("activity") or {}).get("sites") or {}),
+                                                                     kinds),
             "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "n_partitions": len(files),
             "last_partition_start": last_start.isoformat() if last_start else None,
@@ -130,6 +144,12 @@ def export_dataset(dataset: str, settings: Settings, code: daily.MetricCode | No
                  "metrics from daily table" if use_table else "metrics computed",
                  len(files), rec["packets_kept"], rec["seconds"])
     return stats
+
+
+def _criteria_kinds(settings: Settings) -> Any:
+    """The site classification for the criteria (sites.Categories): thesis lists, public lists, stored answers."""
+    from .api import site_categories
+    return site_categories(settings)
 
 
 def _init_worker() -> None:

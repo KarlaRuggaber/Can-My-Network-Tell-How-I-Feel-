@@ -10,6 +10,9 @@ from .base import make_metric, thresholds_text
 from .common import (
     outbound_mask, inbound_mask,  # light, fast utilities
     chat_mask,
+    social_site_mask,
+    longest_inactivity_hours,
+    prev_evening,
     sessions_from_timestamps,
     streaming_inbound_mask,
     is_inbound,
@@ -55,7 +58,7 @@ C1_DEFS: List[MetricDef] = [
         ok=6.0, higher_is_worse=False, fmt_tpl="{v:.2f} h",
         latex_formula=r"\mathrm{LIH}=\max(\Delta t)\,/\,3600",
         explanation_md=(
-            "Maximum gap between two successive packets within the day, converted to hours. Higher values indicate consolidated inactivity consistent with sleep."
+            "Maximum gap between two successive packets, converted to hours, from 22:00 of the day before (when that day is recorded) to the day's last packet, so a quiet night is not cut at midnight. Higher values indicate consolidated inactivity consistent with sleep."
         ),
     ),
     MetricDef(
@@ -328,14 +331,18 @@ def _longest_inactivity_hours(df: pd.DataFrame) -> float:
 def _chat_subset(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[chat_mask(df)].copy() if not df.empty else df
 
+def _social_subset(df: pd.DataFrame) -> pd.DataFrame:
+    """Chat rows and (variant) rows to a site of kind "social": the networks a person uses (F1, F2)."""
+    return df.loc[chat_mask(df) | social_site_mask(df)].copy() if not df.empty else df
+
 def _distinct_social_sld(df: pd.DataFrame) -> float:
-    d = _chat_subset(df)
+    d = _social_subset(df)
     if d.empty or "SLD" not in d.columns:
         return np.nan
     return float(d["SLD"].dropna().nunique())
 
 def _mean_social_session_sec(df: pd.DataFrame, gap_sec: int = 300) -> float:
-    d = _chat_subset(df)
+    d = _social_subset(df)
     if d.empty or "Timestamp" not in d.columns:
         return np.nan
     sess = sessions_from_timestamps(d, gap_sec=gap_sec)
@@ -524,6 +531,13 @@ class Criterion1:
 
         for k, v in today_fields.items():
             today.setdefault(k, v)
+
+        # Longest inactivity from 22:00 of the day before, or from 00:00 when that day is not known
+        # (common.longest_inactivity_hours); the base record has only the calendar day. C4_F4 reads this value
+        # from the day record.
+        prev = prev_evening(aux_ctx.get("prev_evening"))
+        if df_day is not None and not df_day.empty and today.get("Date") is not None:
+            today["LongestInactivityHours"] = longest_inactivity_hours(df_day, today.get("Date"), prev)
 
         metrics_out: List[Dict[str, Any]] = []
 

@@ -14,8 +14,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 124.2,
-        "hi": 159.0,
+        "mid": 4.1,
+        "hi": 6.0,
         "invert": false
       }
     },
@@ -82,8 +82,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 6.0,
-        "hi": 13.5,
+        "mid": 7.0,
+        "hi": 16.0,
         "invert": false
       }
     },
@@ -93,8 +93,8 @@
       "mf": {
         "type": "tri",
         "lo": -1000000000.0,
-        "mid": 7656.11,
-        "hi": 9135.74,
+        "mid": 1557.48,
+        "hi": 2314.37,
         "invert": false
       }
     },
@@ -111,24 +111,13 @@
     }
   },
   "C4": {
-    "C4_F1_OnsetDelayFrom2200Min": {
-      "w": 0.35,
+    "C4_F2_WakeAfter0400Min": {
+      "w": 0.65,
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 156.95,
-        "mid": 192.376,
-        "hi": 1000000000.0,
-        "invert": false
-      }
-    },
-    "C4_F5_NocturnalMicroSessionCount0106": {
-      "w": 0.3,
-      "bom": "",
-      "mf": {
-        "type": "tri",
-        "lo": 0.0,
-        "mid": 0.9,
+        "lo": 273.566,
+        "mid": 385.195,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -138,8 +127,8 @@
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 0.691397,
-        "mid": 1.46617,
+        "lo": 0.81338,
+        "mid": 1.52115,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -208,8 +197,8 @@
       "bom": "",
       "mf": {
         "type": "tri",
-        "lo": 0.0002445,
-        "mid": 0.0002799,
+        "lo": 0.0002475,
+        "mid": 0.0002839,
         "hi": 1000000000.0,
         "invert": false
       }
@@ -225,8 +214,7 @@
     "source": "pooled baseline: gw_insomnia_a, gw_mdd_suicidality_a, gw_social_anxiety_a",
     "baseline_days": 42,
     "left_out": [
-      "C6_F9_ActivationDelayVsBase28d",
-      "C4_F2_WakeAfter0400Min (artifact, thesis-alignment B3)"
+      "C6_F9_ActivationDelayVsBase28d"
     ],
     "note": "bands from baseline days only; C9 is reported as a flag outside the gate"
   }
