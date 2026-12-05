@@ -10,6 +10,7 @@ from .base import make_metric, thresholds_text
 from .common import (
     outbound_mask, inbound_mask,  # light, fast utilities
     chat_mask,
+    social_site_mask,
     longest_inactivity_hours,
     prev_evening,
     sessions_from_timestamps,
@@ -330,14 +331,18 @@ def _longest_inactivity_hours(df: pd.DataFrame) -> float:
 def _chat_subset(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[chat_mask(df)].copy() if not df.empty else df
 
+def _social_subset(df: pd.DataFrame) -> pd.DataFrame:
+    """Chat rows and (variant) rows to a site of kind "social": the networks a person uses (F1, F2)."""
+    return df.loc[chat_mask(df) | social_site_mask(df)].copy() if not df.empty else df
+
 def _distinct_social_sld(df: pd.DataFrame) -> float:
-    d = _chat_subset(df)
+    d = _social_subset(df)
     if d.empty or "SLD" not in d.columns:
         return np.nan
     return float(d["SLD"].dropna().nunique())
 
 def _mean_social_session_sec(df: pd.DataFrame, gap_sec: int = 300) -> float:
-    d = _chat_subset(df)
+    d = _social_subset(df)
     if d.empty or "Timestamp" not in d.columns:
         return np.nan
     sess = sessions_from_timestamps(d, gap_sec=gap_sec)

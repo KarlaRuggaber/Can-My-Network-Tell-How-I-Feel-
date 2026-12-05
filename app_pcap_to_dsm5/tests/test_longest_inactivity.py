@@ -80,12 +80,13 @@ def test_https_is_not_chat():
     assert chat_mask(df).tolist() == [False, True, True]
 
 
-def test_site_kinds_join_the_thesis_lists():
-    from metrics.common import SITE_KIND_COL, productivity_mask, social_mask
+def test_site_kinds_count_for_networks_not_for_chat():
+    from metrics.common import SITE_KIND_COL, productivity_mask, social_mask, social_site_mask
     df = pd.DataFrame({"SLD": ["example.org", "whatsapp.com", "example.net", "example.com"],
                        "Destination Port": [443, 443, 443, 443]})
-    assert social_mask(df).tolist() == [False, True, False, False]                 # without the column: the thesis
+    assert social_site_mask(df).tolist() == [False, True, False, False]            # without the column: the thesis
     df[SITE_KIND_COL] = ["social", None, "work_study", None]
-    assert social_mask(df).tolist() == [True, True, False, False]
-    assert chat_mask(df).tolist() == [True, True, False, False]
-    assert productivity_mask(df).tolist() == [False, False, True, False]
+    assert social_site_mask(df).tolist() == [True, True, False, False]             # F1, F2: networks in the wider sense
+    assert social_mask(df).tolist() == [False, True, False, False]                 # chat stays on the thesis list
+    assert chat_mask(df).tolist() == [False, True, False, False]
+    assert productivity_mask(df).tolist() == [False, False, False, False]          # work_study: thesis list only

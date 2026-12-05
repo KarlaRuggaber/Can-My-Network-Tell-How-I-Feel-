@@ -63,9 +63,10 @@ PRODUCTIVITY_SHARED_HOSTS = {
 
 # Variant (05.12., profiles/thesis-alignment.md "Site kinds in the criteria"): the caller may add a column with the
 # kind of each row's website from the portal's site classification (frontend/backend/cmn_frontend/sites.py: the
-# thesis lists, public lists, stored answers of a model). Then a site of kind "social" also counts as social and chat,
-# and one of kind "work_study" as a productivity hit, next to the thesis lists. Without the column (the thesis app,
-# the evaluation's default) nothing changes.
+# thesis lists, public lists, stored answers of a model). Then a site of kind "social" also counts as a social network
+# for F1_DistinctSocial and F2_MeanSocialDurSec (social_site_mask); chat and productivity stay on the thesis lists (the
+# evaluation of 05.12. in process/AISiteCategories.md: counted as chat or productivity, the kinds turned C2 the wrong
+# way). Without the column (the thesis app, the evaluation's default) nothing changes.
 SITE_KIND_COL = "SiteKind"
 
 
@@ -76,21 +77,29 @@ def _kind_is(df: pd.DataFrame, kind: str) -> pd.Series | bool:
 
 
 def social_mask(df: pd.DataFrame) -> pd.Series:
-    """Rows to a social or messaging site: SLD in SOCIAL_SLDS, or (variant) a site of kind "social"."""
+    """Rows to a social or messaging site where people write: SLD in SOCIAL_SLDS (the thesis list). The basis of
+    chat_mask; the site kinds do not count here (variant evaluated 05.12., process/AISiteCategories.md: a network's
+    video servers counted as chat turned C2 the wrong way)."""
     mask = pd.Series(False, index=df.index)
     if "SLD" in df.columns:
         mask |= df["SLD"].isin(SOCIAL_SLDS)
-    return mask | _kind_is(df, "social")
+    return mask
+
+
+def social_site_mask(df: pd.DataFrame) -> pd.Series:
+    """Rows to a social network in the wider sense, for the "how many networks, how long" metrics (F1, F2):
+    social_mask, or (variant) a site of kind "social", whose content servers count as well."""
+    return social_mask(df) | _kind_is(df, "social")
 
 
 def productivity_mask(df: pd.DataFrame) -> pd.Series:
     """Rows that count as a productivity-site hit (C2_F6): SLD in PRODUCTIVITY_SLDS, and for the
-    shared domains in PRODUCTIVITY_SHARED_HOSTS only their productivity hosts; (variant) also a site
-    of kind "work_study"."""
+    shared domains in PRODUCTIVITY_SHARED_HOSTS only their productivity hosts. The site kind "work_study" does not
+    count (variant evaluated 05.12.: it cost the SAD persona C2)."""
     if df is None or df.empty or "SLD" not in df.columns:
         return pd.Series(False, index=getattr(df, "index", None), dtype=bool)
     sld = df["SLD"]
-    plain = sld.isin(PRODUCTIVITY_SLDS - set(PRODUCTIVITY_SHARED_HOSTS)) | _kind_is(df, "work_study")
+    plain = sld.isin(PRODUCTIVITY_SLDS - set(PRODUCTIVITY_SHARED_HOSTS))
     shared = sld.isin(set(PRODUCTIVITY_SHARED_HOSTS))
     if not shared.any() or "ResolvedHost" not in df.columns:
         return plain
@@ -102,7 +111,7 @@ def productivity_mask(df: pd.DataFrame) -> pd.Series:
     ]
     out = plain.copy()
     out.loc[shared] = allowed
-    return out | _kind_is(df, "work_study")
+    return out
 
 
 # Machine background (26.10): requests a device sends by itself, without the user. They run

@@ -1,5 +1,5 @@
-"""Variant (CMN_CRITERIA_SITE_KINDS): the site classification's "social" and "work_study" in the criteria, next to the
-thesis lists; a day is computed again when one of its sites gets another kind."""
+"""Variant (CMN_CRITERIA_SITE_KINDS): the site classification's "social" in the network metrics (F1, F2), next to the
+thesis list; a day is computed again when one of its sites gets another kind."""
 
 import importlib
 from datetime import date
@@ -35,9 +35,9 @@ def test_site_kinds_per_row():
                       + _rows("web.whatsapp.com") + _rows("unknown.example") + _rows("mastodon.example", dns=True)
                       + _rows(None))
     # web.whatsapp.com: a host of a listed domain needs an answer (Categories.of); the thesis list counts its domain anyway
-    assert sites.site_kinds(df, cats).tolist() == ["social", "social", "work_study", None, None, None, None, None]
+    assert sites.site_kinds(df, cats).tolist() == ["social", "social", None, None, None, None, None, None]
     assert sites.kinds_of(["mastodon.example", "shop.example", "notes.example"], cats) == {
-        "mastodon.example": "social", "notes.example": "work_study"}
+        "mastodon.example": "social"}                     # work_study counts nowhere in the criteria
 
 
 def _day(s):

@@ -238,12 +238,13 @@ def day_sites(df_day: pd.DataFrame, day: date, ip_to_device: dict[str, str] | No
 # ── Site kinds in the criteria (variant, 05.12.) ─────────────────────────────────────────────
 
 # With CMN_CRITERIA_SITE_KINDS=1 the export gives the thesis metrics the kind of each row's website, as the column
-# metrics.common.SITE_KIND_COL: a site of kind "social" counts as social and chat (C1_F1, C2_F3, C2_F4, C5, C7, C8_F8),
-# one of kind "work_study" as a productivity hit (C2_F6), next to the thesis lists. A day is computed again when one
+# metrics.common.SITE_KIND_COL: a site of kind "social" counts as a social network for F1_DistinctSocial (C1) and
+# F2_MeanSocialDurSec, next to the thesis list; chat and productivity stay on the thesis lists (evaluated 05.12.,
+# process/AISiteCategories.md). A day is computed again when one
 # of its sites gets another of these kinds (kinds_of), e.g. after the hourly classifier answered. Off by default:
 # profiles/thesis-alignment.md "Site kinds in the criteria" has the evaluation on the scripted personas.
 SITE_KIND_COL = "SiteKind"                    # as metrics.common.SITE_KIND_COL
-CRITERIA_KINDS = ("social", "work_study")
+CRITERIA_KINDS = ("social",)
 
 
 def criteria_kinds_on() -> bool:

@@ -17,6 +17,7 @@ from .common import (
     MSG_PORTS,
     chat_mask,
     social_mask,
+    social_site_mask,
     sessions_from_timestamps,
     is_outbound,
     is_inbound,
@@ -197,15 +198,17 @@ def compute_daily_base_record(df_d: pd.DataFrame) -> dict:
 
     # ── TR: social / chat / productivity basics (C2 helpers)
     if "SLD" in d.columns:
-        soc_mask = social_mask(d) | (d["Destination Port"].isin(MSG_PORTS) if "Destination Port" in d.columns else False)
+        soc_mask = social_site_mask(d) | (d["Destination Port"].isin(MSG_PORTS) if "Destination Port" in d.columns else False)
         rec["F1_DistinctSocial"] = float(d.loc[soc_mask, "SLD"].dropna().nunique())
     else:
         rec["F1_DistinctSocial"] = float("nan")
 
     d_social = d.loc[chat_mask(d)].copy()
     sess_social = sessions_from_timestamps(d_social, gap_sec=300) if not d_social.empty else []
-    if sess_social:
-        secs = [(b - a).total_seconds() for a, b in sess_social]
+    d_networks = d.loc[chat_mask(d) | social_site_mask(d)]          # F2: chat and (variant) sites of kind "social"
+    sess_networks = sessions_from_timestamps(d_networks, gap_sec=300) if not d_networks.empty else []
+    if sess_networks:
+        secs = [(b - a).total_seconds() for a, b in sess_networks]
         rec["F2_MeanSocialDurSec"] = float(np.mean(secs)) if secs else float("nan")
     else:
         rec["F2_MeanSocialDurSec"] = float("nan")
