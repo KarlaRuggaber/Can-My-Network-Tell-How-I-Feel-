@@ -4,7 +4,6 @@ import { api, CRIT_KEYS, setUnauthorizedHandler } from "./api";
 import { CriteriaSummary, type PhaseView } from "./components/CriteriaSummary";
 import { DayDetail } from "./components/DayDetail";
 import { Heatmap } from "./components/Heatmap";
-import { HourlyHeatmap } from "./components/HourlyHeatmap";
 import { UnscoredMetrics } from "./components/UnscoredMetrics";
 import { Assistant, resetConversations, type AskRequest } from "./components/Assistant";
 import { CarePlan } from "./components/CarePlan";
@@ -398,13 +397,13 @@ function Portal({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     selected={activeCrit} onSelect={setCrit} />
                   <Heatmap tl={tl} cfg={cfg} present={present} episode={episode} theta={gate.theta}
                     rolling={rolling} M={gate.M} selectedDay={day} onSelectDay={setDay} onAsk={ask} />
-                  <HourlyHeatmap tl={tl} selectedDay={day} onSelectDay={setDay} step={3} />
                   {activeCrit && (
                     <MetricTrends tl={tl} cfg={cfg} crit={activeCrit} theta={gate.theta}
                       present={present[activeCrit] ?? []} presentLabel={rolling ? `present (rolling ${gate.M} days, mixes phases)` : "present in this phase"}
-                      selectedDay={day} onSelectDay={setDay} />
+                      selectedDay={day} onSelectDay={setDay}>
+                      <UnscoredMetrics tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} onAsk={ask} />
+                    </MetricTrends>
                   )}
-                  <UnscoredMetrics tl={tl} cfg={cfg} selectedDay={day} onSelectDay={setDay} step={5} onAsk={ask} />
                   {dayIndex >= 0 && (
                     <DayDetail profileId={tl.profile.id} day={tl.days[dayIndex]} cfg={cfg} present={present}
                       dayIndex={dayIndex} phaseLabels={labels} onAsk={ask}

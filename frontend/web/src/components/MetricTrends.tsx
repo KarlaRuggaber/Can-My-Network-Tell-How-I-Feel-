@@ -17,6 +17,8 @@ type Props = {
   presentLabel: string;
   selectedDay: string | null;
   onSelectDay: (d: string) => void;
+  /** Shown at the end of the section: the other (not scored) criteria. */
+  children?: ReactNode;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -182,7 +184,7 @@ const sw = {
   band: (color: string) => <i style={{ display: "inline-block", width: 16, height: 10, background: color, borderRadius: 2, margin: "0 5px 0 0", verticalAlign: -1 }} />,
 };
 
-export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, selectedDay, onSelectDay }: Props) {
+export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, selectedDay, onSelectDay, children }: Props) {
   const [model, setModel] = useState(false);
   const spec = cfg.criteria[crit] ?? {};
   const metrics = Object.entries(spec).sort((a, b) => b[1].w - a[1].w);
@@ -226,8 +228,8 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
   return (
     <section className="card">
       <div className="card-head">
-        <h2><span className="step">4</span>Why: {crit} {cfg.criterion_names[crit]}</h2>
-        <p className="sub">The likelihood over time, and the network metrics it is built from. Pick another criterion in the overview.</p>
+        <h2><span className="step">3</span>Why: {crit} {cfg.criterion_names[crit]}</h2>
+        <p className="sub">Pick another criterion in section 1.</p>
       </div>
 
       <div className="contrib" role="note" style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "10px 14px", margin: "0 0 12px" }}>
@@ -296,6 +298,7 @@ export function MetricTrends({ tl, cfg, crit, theta, present, presentLabel, sele
         ] : []),
       ]} />
       </Collapsible>
+      {children}
     </section>
   );
 }

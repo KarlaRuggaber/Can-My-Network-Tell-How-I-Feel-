@@ -183,7 +183,7 @@ export function DayDetail({ onAsk, profileId, day, cfg, present, dayIndex, phase
   return (
     <section className="card">
       <div className="card-head">
-        <h2><span className="step">6</span>{day.weekday} {fmtDay(day.date)} {day.phase === "baseline"
+        <h2><span className="step">4</span>{day.weekday} {fmtDay(day.date)} {day.phase === "baseline"
           ? <span className="pill pill-baseline">{phaseLabels.baseline.toLowerCase()}</span>
           : <span className="muted small" style={{ marginLeft: 8, fontFamily: "var(--sans)" }}>{(day.phase === "current" ? phaseLabels.current : day.phase).toLowerCase()}</span>}
           {!day.complete && <span className="pill pill-outline">still being recorded</span>}</h2>
